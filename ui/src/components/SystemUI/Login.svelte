@@ -3,7 +3,7 @@
 	import AppIcon from '🍎/components/SVG/AppIcon.svelte';
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import { LANGS, preferences, type Lang } from '🍎/state/preferences.svelte.ts';
-	import { login, pair_cancel, pair_start, pair_status } from '🍎/state/session.svelte.ts';
+	import { check_session, login, pair_cancel, pair_start, pair_status, session } from '🍎/state/session.svelte.ts';
 
 	let mode = $state<'pair' | 'token'>('pair');
 	let code = $state('');
@@ -11,6 +11,10 @@
 	let pair_id = '';
 	let confirm = $state<'code' | 'ok'>('code');
 	let poll: ReturnType<typeof setTimeout> | undefined;
+	// under the code: 'drain' = time left on this code, 'fill' = time until
+	// the next one, 'busy' = asking the device; restarted by bumping key
+	let bar = $state<{ kind: 'drain' | 'fill' | 'busy' | 'none'; secs: number; key: number }>({ kind: 'busy', secs: 0, key: 0 });
+	const set_bar = (kind: 'drain' | 'fill' | 'busy' | 'none', secs = 0) => (bar = { kind, secs, key: bar.key + 1 });
 	let alive = true;
 
 	let token = $state('');
@@ -26,10 +30,13 @@
 
 	async function start_pairing() {
 		clearTimeout(poll);
+		if (pair === 'waiting' || pair === 'denied') code = ''; // the old code is spent
+		set_bar('busy');
 		const res = await pair_start(preferences.lang, pair_id);
 		if (!alive || mode !== 'pair') return;
 		if (!res) {
 			pair = 'offline';
+			set_bar('busy');
 			poll = setTimeout(start_pairing, 3000);
 			return;
 		}
@@ -37,6 +44,7 @@
 			// try again by itself once the device is free / the wait is over
 			code = '';
 			pair = res.refused;
+			set_bar('fill', res.retryIn);
 			poll = setTimeout(start_pairing, res.retryIn * 1000);
 			return;
 		}
@@ -44,6 +52,7 @@
 		code = res.code;
 		confirm = res.confirm === 'ok' ? 'ok' : 'code';
 		pair = 'waiting';
+		set_bar('drain', res.expiresIn);
 		const check = async () => {
 			if (!alive || mode !== 'pair') return;
 			const s = await pair_status(pair_id);
@@ -51,9 +60,17 @@
 				pair_id = '';
 				return; // session flips and this view unmounts
 			}
-			if (s === 'denied') return void (pair = 'denied');
+			if (s === 'denied') {
+				set_bar('none');
+				return void (pair = 'denied');
+			}
 			if (s === 'unavailable') return void to_token();
-			if (s === 'expired') return void start_pairing(); // quietly issue a new code
+			if (s === 'expired') {
+				// signed in another way meanwhile (the device's QR code on this phone)
+				await check_session();
+				if (session.authed) return;
+				return void start_pairing(); // quietly issue a new code
+			}
 			poll = setTimeout(check, s === 'offline' ? 2000 : 600);
 		};
 		check();
@@ -129,8 +146,19 @@
 
 		{#if mode === 'pair'}
 			<div class="code" class:muted={pair !== 'waiting'} aria-live="polite">
-				{#key code}
-					<span class="digits">{code || '····'}</span>
+				{#if code}
+					{#key code}
+						<span class="digits">{code}</span>
+					{/key}
+				{:else}
+					<span class="digits dots" class:pulse={pair !== 'denied'} aria-label="····">
+						{#each [0, 1, 2, 3] as i (i)}<i style:animation-delay="{i * 140}ms">·</i>{/each}
+					</span>
+				{/if}
+			</div>
+			<div class="bar" class:hidden={bar.kind === 'none'} aria-hidden="true">
+				{#key bar.key}
+					<span class={bar.kind} style:animation-duration={bar.kind === 'busy' ? null : `${bar.secs}s`}></span>
 				{/key}
 			</div>
 			<p class="instruction">
@@ -306,6 +334,100 @@
 		font-variant-numeric: tabular-nums;
 		line-height: 1;
 		animation: digits-in 420ms var(--zd-ease-out);
+	}
+
+	.dots i {
+		display: inline-block;
+		font-style: normal;
+	}
+
+	.dots.pulse i {
+		animation: dot-pulse 1.1s ease-in-out infinite;
+	}
+
+	/* a hairline under the code: how long it is good for, or how long until the next */
+	.bar {
+		margin: 16px auto 0;
+		width: 132px;
+		height: 3px;
+		border-radius: 2px;
+		overflow: hidden;
+		background: color-mix(in srgb, var(--zd-text) 12%, transparent);
+		transition: opacity 240ms ease;
+
+		&.hidden {
+			opacity: 0;
+		}
+
+		span {
+			display: block;
+			height: 100%;
+			border-radius: inherit;
+			background: color-mix(in srgb, var(--zd-text) 55%, transparent);
+			transform-origin: left center;
+			animation-timing-function: linear;
+			animation-fill-mode: both;
+		}
+
+		.drain {
+			animation-name: bar-drain;
+		}
+
+		.fill {
+			animation-name: bar-fill;
+		}
+
+		.busy {
+			width: 36%;
+			animation: bar-busy 1.2s ease-in-out infinite;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.dots.pulse i,
+		.bar .busy {
+			animation: none;
+		}
+	}
+
+	@keyframes dot-pulse {
+		0%,
+		60%,
+		100% {
+			opacity: 0.35;
+			transform: translateY(0);
+		}
+		30% {
+			opacity: 1;
+			transform: translateY(-5px);
+		}
+	}
+
+	@keyframes bar-drain {
+		from {
+			transform: scaleX(1);
+		}
+		to {
+			transform: scaleX(0);
+		}
+	}
+
+	@keyframes bar-fill {
+		from {
+			transform: scaleX(0);
+		}
+		to {
+			transform: scaleX(1);
+		}
+	}
+
+	@keyframes bar-busy {
+		from {
+			transform: translateX(-100%);
+		}
+		to {
+			transform: translateX(280%);
+		}
 	}
 
 	.instruction {

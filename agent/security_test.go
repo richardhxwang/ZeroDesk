@@ -332,3 +332,92 @@ func TestActiveFilesDownload(t *testing.T) {
 		}
 	}
 }
+
+// The browser that asked last gets a new code at once after a reload or an
+// expired code; another browser at the same address still waits, and so
+// does the same browser once its request was denied on the device.
+func TestPairOwnerRenewsWithoutCooldown(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	s := newTestServer(t)
+	start := func(cookie string) (int, string) {
+		r := httptest.NewRequest("POST", "/api/pair/start", strings.NewReader(`{}`))
+		r.RemoteAddr = "192.168.1.10:5000"
+		if cookie != "" {
+			r.AddCookie(&http.Cookie{Name: pairOwnerCookie, Value: cookie})
+		}
+		w := httptest.NewRecorder()
+		s.handlePairStart(w, r)
+		for _, c := range w.Result().Cookies() {
+			if c.Name == pairOwnerCookie {
+				if !c.HttpOnly {
+					t.Fatal("pairing cookie readable by scripts")
+				}
+				return w.Code, c.Value
+			}
+		}
+		return w.Code, ""
+	}
+	end := func(denied bool) { // the prompt left the screen
+		s.pair.mu.Lock()
+		if s.pair.cancel != nil {
+			s.pair.cancel()
+		}
+		s.pair.id, s.pair.cancel, s.pair.denied = "", nil, denied
+		s.pair.mu.Unlock()
+	}
+	code, mine := start("")
+	if code != http.StatusOK || mine == "" {
+		t.Fatalf("first request: %d, cookie %q", code, mine)
+	}
+	end(false)               // reload (cancel) or expiry
+	for i := 0; i < 8; i++ { // more than the attempt limit
+		if code, _ := start(mine); code != http.StatusOK {
+			t.Fatalf("renewal %d by the same browser: %d", i, code)
+		}
+		end(false)
+	}
+	if code, _ := start(""); code != http.StatusTooManyRequests {
+		t.Fatalf("another browser at the same address skipped the cooldown: %d", code)
+	}
+	if code, _ := start(strings.Repeat("ab", 16)); code != http.StatusTooManyRequests {
+		t.Fatalf("a made-up pairing cookie skipped the cooldown: %d", code)
+	}
+	// denied on the device: the same browser waits like anyone else
+	s.pair.mu.Lock()
+	s.pair.owner, s.pair.denied = mine, true
+	s.pair.mu.Unlock()
+	if code, _ := start(mine); code != http.StatusTooManyRequests {
+		t.Fatalf("a denied browser asked again at once: %d", code)
+	}
+}
+
+// When the browser that asked to pair signs in by scanning the device's QR
+// code instead, its prompt is put away; another address's prompt stays.
+func TestQRSignInEndsOwnPrompt(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	s := newTestServer(t)
+	scan := func(ip string) {
+		k, err := currentQRKey(qrKeyPath(), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("GET", "/q/"+k.key, nil)
+		r.SetPathValue("key", k.key)
+		r.RemoteAddr = ip + ":5000"
+		s.handleQRLogin(httptest.NewRecorder(), r)
+	}
+	cancelled := false
+	s.pair.ip, s.pair.id, s.pair.expires, s.pair.cancel = "192.168.1.10", "x", time.Now().Add(time.Minute), func() { cancelled = true }
+	scan("192.168.1.11")
+	if cancelled || s.pair.id != "x" {
+		t.Fatal("a phone at another address put away someone else's prompt")
+	}
+	scan("192.168.1.10")
+	if !cancelled || s.pair.id != "" {
+		t.Fatal("the asking browser signed in by QR but its prompt stayed up")
+	}
+	if n := len(s.sessions.list()); n != 2 {
+		t.Fatalf("%d sessions, want 2", n)
+	}
+}

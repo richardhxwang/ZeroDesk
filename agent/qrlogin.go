@@ -131,6 +131,14 @@ func (s *server) handleQRLogin(w http.ResponseWriter, r *http.Request) {
 			log.Printf("pair: QR sign-in: %v", err)
 		} else {
 			log.Printf("pair: signed in with the device QR code (%s)", ip)
+			// the browser that asked to pair scanned the code instead: its
+			// prompt is no longer needed (its page sees the sign-in)
+			s.pair.mu.Lock()
+			if s.pair.cancel != nil && s.pair.ip == ip {
+				s.pair.cancel()
+				s.pair.id, s.pair.cancel = "", nil
+			}
+			s.pair.mu.Unlock()
 		}
 	} else {
 		log.Printf("pair: QR code not accepted, expired or already used (%s)", ip)
