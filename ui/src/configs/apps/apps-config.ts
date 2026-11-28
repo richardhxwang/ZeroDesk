@@ -80,7 +80,8 @@ export const apps_config = {
 		min_width: 360,
 		min_height: 420,
 		expandable: false,
-		native_for: 'zclaw',
+		// Zagent's own device app and the system ZClaw both open this window
+		native_for: ['zagent', 'zclaw'],
 		dock_when_running: true,
 	}),
 	recorder: create_app_config({

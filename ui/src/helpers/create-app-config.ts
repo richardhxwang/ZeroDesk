@@ -17,7 +17,8 @@ export type AppConfig = {
 	/** Break before this app in the dock */
 	dock_breaks_before?: boolean;
 	/** Native rewrite of this device app (desktop-file id); uses its icon and replaces its virtual screen */
-	native_for?: string;
+	/** device app id(s) this window replaces */
+	native_for?: string | string[];
 	/** Only in the Dock while running, like a macOS app that is not kept in the Dock */
 	dock_when_running?: boolean;
 	/** Hide the window chrome behind the content (content draws its own toolbar) */

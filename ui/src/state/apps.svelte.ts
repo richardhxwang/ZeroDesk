@@ -100,7 +100,7 @@ export const native_of: Record<string, BuiltinID> = {
 	...Object.fromEntries(
 		Object.entries(apps_config as Record<string, AppConfig>)
 			.filter(([, c]) => c.native_for)
-			.map(([id, c]) => [c.native_for!, id as BuiltinID]),
+			.flatMap(([id, c]) => [c.native_for!].flat().map((d) => [d, id as BuiltinID])),
 	),
 };
 
