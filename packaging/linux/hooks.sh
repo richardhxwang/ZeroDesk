@@ -20,6 +20,9 @@ ZD_DROPIN_DIR=/etc/systemd/system/zerodesk.service.d
 ZD_DROPIN=$ZD_DROPIN_DIR/user.conf
 ZD_CONFD=/etc/conf.d/zerodesk
 ZD_BIN=${ZD_BIN:-/usr/bin/zerodesk}
+# needrestart (Ubuntu, Debian) would restart the service straight after the
+# package manager, possibly from inside it; zd_deferred_restart does that
+ZD_NEEDRESTART=/etc/needrestart/conf.d/zerodesk-linux.conf
 
 zd_log() { echo "zerodesk: $*" >&2; }
 
@@ -124,11 +127,29 @@ zd_no_user_help() {
 # itself (Finder), and restarting the service from inside that install would
 # kill the package manager halfway.
 zd_deferred_restart() {
-	wait='for i in $(seq 60); do busy=; for p in dpkg apt apt-get rpm dnf yum zypper pacman; do pgrep -x $p >/dev/null 2>&1 && busy=1; done; [ -z "$busy" ] && break; sleep 1; done;'
-	if command -v systemd-run >/dev/null 2>&1 && \
-		systemd-run --quiet --collect --on-active=3 --unit="zerodesk-restart-$$" \
-			/bin/sh -c "$wait systemctl reset-failed $ZD_UNIT; systemctl try-restart $ZD_UNIT" 2>/dev/null; then
-		return 0
+	# the steps go in a file: older systemd-run (v252, EL9) mangles a command
+	# line with ';' or '$' in it
+	f=/run/zerodesk-restart.sh
+	if command -v systemd-run >/dev/null 2>&1 && cat > "$f" <<'ZDEOF'
+#!/bin/sh
+# written by the zerodesk-linux package; removes itself
+for i in $(seq 60); do
+	busy=""
+	for p in dpkg apt apt-get rpm dnf dnf5 yum zypper pacman; do
+		pgrep -x "$p" >/dev/null 2>&1 && busy=1
+	done
+	[ -z "$busy" ] && break
+	sleep 1
+done
+systemctl reset-failed zerodesk.service
+systemctl try-restart zerodesk.service
+rm -f /run/zerodesk-restart.sh
+ZDEOF
+	then
+		if systemd-run --quiet --collect --on-active=3 --unit="zerodesk-restart-$$" /bin/sh "$f" 2>/dev/null; then
+			return 0
+		fi
+		rm -f "$f"
 	fi
 	systemctl try-restart "$ZD_UNIT" >/dev/null 2>&1 || true
 }
@@ -154,6 +175,10 @@ zd_setup() {
 	fi
 	home=$(zd_passwd "$user" 6)
 	if zd_has_systemd; then
+		if [ -d "$(dirname "$ZD_NEEDRESTART")" ]; then
+			echo '$nrconf{override_rc}{qr(^zerodesk(\.service)?$)} = 0; # zerodesk-linux restarts itself after an upgrade' \
+				> "$ZD_NEEDRESTART" 2>/dev/null || true
+		fi
 		systemctl daemon-reload >/dev/null 2>&1 || true
 		if [ -n "$fresh" ] || [ "$mode" = install ]; then
 			systemctl enable "$ZD_UNIT" >/dev/null 2>&1 || true
@@ -195,7 +220,7 @@ zd_stop() {
 
 # zd_cleanup: after the files are gone; the user's ~/.config/zerodesk stays
 zd_cleanup() {
-	rm -f "$ZD_DROPIN" "$ZD_CONFD" 2>/dev/null
+	rm -f "$ZD_DROPIN" "$ZD_CONFD" "$ZD_NEEDRESTART" 2>/dev/null
 	rmdir "$ZD_DROPIN_DIR" 2>/dev/null
 	rm -f /var/log/zerodesk.log 2>/dev/null
 	if zd_has_systemd; then

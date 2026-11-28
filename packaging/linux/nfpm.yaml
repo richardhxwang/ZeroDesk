@@ -39,6 +39,14 @@ contents:
     dst: /etc/init.d/zerodesk
     file_info: { mode: 0755 }
     packager: apk
+  # owned, so that rpm removes them again
+  - dst: /usr/share/doc/zerodesk-linux
+    type: dir
+    file_info: { mode: 0755 }
+  - dst: /usr/share/licenses/zerodesk-linux
+    type: dir
+    file_info: { mode: 0755 }
+    packager: archlinux
   - src: ./README.md
     dst: /usr/share/doc/zerodesk-linux/README.md
     file_info: { mode: 0644 }

@@ -38,4 +38,4 @@ elif command -v openrc-run >/dev/null 2>&1 || [ -x /sbin/openrc-run ]; then
 fi
 
 zd_setup "$mode"
-echo "installed $ZD_BIN; remove with: sudo /usr/local/lib/zerodesk/uninstall.sh"
+echo "installed $ZD_BIN $("$ZD_BIN" -version 2>/dev/null); remove with: sudo /usr/local/lib/zerodesk/uninstall.sh"
