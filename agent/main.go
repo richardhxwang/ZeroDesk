@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -65,7 +66,12 @@ func main() {
 	kbdName := flag.String("kbd", "tca8418", "substring of the internal keyboard's input device name")
 	noAuth := flag.Bool("no-auth", false, "disable token check (development only)")
 	platformFlag := flag.String("platform", "auto", "auto, cp0 (CardputerZero) or generic (any other Linux machine)")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 	p, err := resolvePlatform(*platformFlag)
 	if err != nil {
 		log.Fatal(err)

@@ -2,19 +2,20 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-**A desktop and App Store for your CardputerZero, in your computer's or phone's browser.**
+**A desktop for your CardputerZero and your Linux computers, in your computer's or phone's browser.**
 
-ZeroDesk lets you use the M5Stack CardputerZero from any computer or phone on the same network. On a computer it is a full desktop with windows and a Dock; on a phone it is a home screen of apps. Install and update apps from the built-in App Store, control the hardware (camera, compass, IR, LoRa, GPS, NFC, Sub-GHz) in native windows, manage files in Finder, run a Terminal, change settings, play music and the piano, record voice memos, and use the CardputerZero's own screen and apps with your mouse and keyboard. Nothing to install on the computer or phone.
+ZeroDesk runs on the M5Stack CardputerZero, or on any Linux computer (preview), and you use it from any computer or phone on the same network. On a computer it is a full desktop with windows and a Dock; on a phone it is a home screen of apps. Install and update CardputerZero apps from the built-in App Store, control the hardware (camera, compass, IR, LoRa, GPS, NFC, Sub-GHz) in native windows, manage files in Finder, run a Terminal, change settings, play music and the piano, record voice memos, and use the CardputerZero's own screen and apps with your mouse and keyboard. Connect several devices and use their windows side by side on one desktop. Nothing to install on the computer or phone you open it from.
 
 ![ZeroDesk: opening Finder and Piano from the Dock and Apps](docs/media/hero.webp)
 
 ## Contents
 
 - [Features](#features)
-  - [App Store](#app-store) · [Install apps like on a Mac](#install-apps-like-on-a-mac) · [Hardware in windows](#hardware-in-windows) · [On your phone](#on-your-phone)
+  - [Several devices on one desktop](#several-devices-on-one-desktop) · [Linux computers](#linux-computers-preview) · [App Store](#app-store) · [Install apps like on a Mac](#install-apps-like-on-a-mac) · [Hardware in windows](#hardware-in-windows) · [On your phone](#on-your-phone)
 - [What you need](#what-you-need)
 - [Install](#install)
 - [First connection](#first-connection)
+- [Connect another device](#connect-another-device)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Troubleshooting and FAQ](#troubleshooting-and-faq)
 - [Security and privacy](#security-and-privacy)
@@ -26,6 +27,16 @@ ZeroDesk lets you use the M5Stack CardputerZero from any computer or phone on th
 - [License](#license)
 
 ## Features
+
+### Several devices on one desktop
+
+Connect your other ZeroDesk devices in **Settings → Devices**, for example a CardputerZero and a Linux PC. Their windows open on the desktop you are using, next to its own: the **Devices** menu lists each device with its Finder, Terminal, Settings and About, and for a CardputerZero also its screen, Linux desktop and App Store. A window of another device has the device's name in its title, and its Dock icon carries a small screen badge. On a desktop whose own machine has no CardputerZero screen, the Cardputer and App Store icons in the Dock open those of the connected CardputerZero.
+
+![Two devices on one desktop: a Terminal of each, and the Devices menu](docs/media/devices.webp)
+
+### Linux computers (preview)
+
+On a Linux computer, ZeroDesk shows the machine's files in Finder, a Terminal, its installed desktop apps (each opens in the computer's graphical session, when there is one), the Linux desktop window (a Wayland session with wayvnc installed), Music, Piano and Voice Memos (when the computer has a microphone), and Settings for network, appearance, Terminal, connected devices and date and time. The CardputerZero's screen, hardware windows and App Store appear when you connect a CardputerZero.
 
 ### App Store
 
@@ -105,7 +116,7 @@ Records with the CardputerZero's microphone. Scrub through the waveform, skip 15
 
 ### Settings
 
-Wi-Fi, network, battery, general (restart, developer options), appearance (light and dark, wallpaper: built-in pictures with light and dark versions or your own photo, language), Terminal, display brightness and sleep, sound, expansion-port power, and date and time.
+Wi-Fi, network, connected devices, battery, general (signed-in browsers, names, restart, developer options), appearance (light and dark, wallpaper: built-in pictures with light and dark versions or your own photo, language), Terminal, display brightness and sleep, sound, expansion-port power, and date and time. On a Linux computer, only the panes that apply to it.
 
 ![Settings](docs/media/settings.webp)
 
@@ -117,7 +128,7 @@ The **Cardputer** window shows the device's own screen live, and you use it like
 
 ### Linux desktop
 
-The device's graphical Linux desktop in a window.
+The device's graphical Linux desktop in a window. On a Linux computer this needs a Wayland session and `wayvnc`.
 
 ![Linux desktop](docs/media/linux.webp)
 
@@ -132,9 +143,10 @@ Apps you install on the CardputerZero (from its App Store or as `.deb` files) ap
 
 ## What you need
 
-- A CardputerZero with its standard system (the image with the APPLaunch launcher, Debian 13).
-- The CardputerZero and your computer on the same network (Wi-Fi or Ethernet).
-- A current browser on the computer: Chrome, Edge, Safari or Firefox.
+- **CardputerZero:** its standard system (the image with the APPLaunch launcher, Debian 13).
+- **Linux computer (preview):** a 64-bit x86 or ARM machine with systemd (Debian, Ubuntu, Fedora, openSUSE, Arch and others; see [Install](#install)). A desktop session is optional.
+- The device and the computer or phone you use it from on the same network (Wi-Fi or Ethernet).
+- A current browser: Chrome, Edge, Safari or Firefox.
 
 ## Install
 
@@ -166,6 +178,8 @@ ZeroDesk starts right away and every time the device starts. It needs about 6 MB
 
 ## First connection
 
+### CardputerZero
+
 On a phone, the quickest way: open **ZeroDesk** in the device's launcher and scan the code on its screen with your phone's camera. The code works once and changes every two minutes.
 
 1. **Open the address.** In the browser on your computer, go to **http://cardputerzero.local**. If that page does not open, use the device's IP address instead (the launcher's **IP Panel** app shows it): `http://<ip-address>`.
@@ -173,15 +187,35 @@ On a phone, the quickest way: open **ZeroDesk** in the device's launcher and sca
 
    ![The browser asks to confirm on the device](docs/media/pair-browser.jpg)
 
-3. **Confirm on the device.** The CardputerZero shows the same code. Press **OK** on its keyboard within 60 seconds; any other key declines.
+3. **Confirm on the device.** The CardputerZero shows which browser is asking. Type the four digits on its keyboard and press **OK** within 60 seconds. (If you chose **Press OK** in Settings → General → Confirm Connections, the device shows the same four digits instead; compare them and press OK.) Any other key declines.
 
    ![The confirmation on the CardputerZero's screen](docs/media/pair-device.png)
 
 4. **Done.** The desktop opens. This browser stays connected until you log out (menu bar or Settings → General → Log Out).
 
-Can't press a key on the device right now? Choose **Use an access token** and enter the token stored on the device in `~/.config/zerodesk/token` (for example `cat ~/.config/zerodesk/token` over SSH).
+Can't use the device's keyboard right now? Choose **Use an access token** and enter the token stored on the device in `~/.config/zerodesk/token` (for example `cat ~/.config/zerodesk/token` over SSH).
 
 ![Connecting with an access token](docs/media/pair-token.jpg)
+
+Signed in before 0.5? Connect again once: [docs/notes/security-0.5.md](docs/notes/security-0.5.md) explains what changed.
+
+### Linux computer
+
+Open `http://<computer-name-or-address>:8686` and enter the access token, which is in `~/.config/zerodesk/token` of the user ZeroDesk runs as:
+
+```bash
+cat ~/.config/zerodesk/token
+```
+
+A Linux computer has no screen of its own to confirm a code on, so it does not offer pairing.
+
+## Connect another device
+
+1. On the device you want to add, open **Settings → Devices** and copy **This device's access token** (or read `~/.config/zerodesk/token` there).
+2. On the desktop you use, open **Settings → Devices** (or **Devices → Connect a Device…** in the menu bar), enter the other device's address (`cardputerzero.local`, an IP address, or `name:port`; port 8686 is assumed) and the token, and click **Connect**.
+3. Its windows are now in the **Devices** menu. Click a device in Settings → Devices to open its Finder; use the ⋯ button to rename or remove it.
+
+The desktop you use reaches the other device itself, so the other device only needs to be reachable from that machine, not from your browser.
 
 ## Keyboard shortcuts
 
@@ -228,11 +262,16 @@ Can't press a key on the device right now? Choose **Use an access token** and en
 
 **Does ZeroDesk change how the device works on its own?** No. The launcher and its apps keep working as before.
 
+**A connected device shows "Unreachable".** The desktop you use could not reach it: check that it is on, that ZeroDesk runs there, and that its address still works from the machine you connected it to. If someone chose **Sign Out All** on that device, its access token changed: remove it in Settings → Devices and connect it again with the new token.
+
+**On a Linux computer, an app from Apps does not open.** Desktop apps open in the computer's graphical session; a server without one cannot show them. The message in ZeroDesk says which is the case.
+
 ## Security and privacy
 
-- **What is on the network:** ZeroDesk answers HTTP on ports 80 and 8686 of the CardputerZero. Every page and command except the login screen needs a signed-in browser.
+- **What is on the network:** ZeroDesk answers HTTP on ports 80 and 8686 of the CardputerZero, and on port 8686 of a Linux computer. Every page and command except the login screen needs a signed-in browser.
 - **How signing in works:** a browser gets in only after someone presses OK on the device itself, scans the one-time code shown on the device's screen, or enters the device's access token. The browser then keeps a session cookie that scripts cannot read and that is never sent to other sites. Log out to remove it.
 - **Encryption:** the connection is plain HTTP, like most devices on a home network. Use ZeroDesk on networks you trust.
+- **Connected devices:** the desktop you sign in to keeps the access tokens of the devices you connect (in `~/.config/zerodesk/peers.json`, readable only by its user) and talks to them for you; the tokens never reach the browser. Anyone signed in to that desktop can use the connected devices, so connect only devices you would let that desktop's users into. **Sign Out All** on a device replaces its token and cuts every desktop that connected with the old one.
 - **Privileges:** ZeroDesk runs as the device's normal user, never as root. Actions that need administrator rights ask for your password each time (GitHub edition: unless the device allows `sudo` without one); the password is used once and not stored.
 - **Apps with their own windows** run in an isolated frame: they cannot read your session or call ZeroDesk's functions except through the permissions they declare.
 - **Your data stays on the device.** ZeroDesk sends nothing about you anywhere. Outside requests: the App Store reads the official CardputerZero Store catalogue, icons, screenshots and packages from GitHub or the Store's China mirror (chosen with a country lookup at ipinfo.io, as the device's own Store does), and checks every package against the Store's checksum; the first use of Piano downloads the piano samples from a public sample library.
@@ -261,7 +300,7 @@ To also remove the access token and app data: `rm -rf ~/.config/zerodesk ~/.loca
 
 Contributions are welcome, from a typo fix to a new window for someone's app. Small fixes can go straight to a pull request; for bigger changes, open an issue first so we can agree on the approach before you put time into it.
 
-**Report a bug or suggest something.** Open an [issue](https://github.com/richardhxwang/ZeroDesk/issues) and say what you did, what you expected and what happened instead, with the ZeroDesk version (`dpkg-query -W zerodesk-cp0` on the device) and your browser. A screenshot or short recording helps a lot. Leave out your access token, the sign-in QR code and your network addresses.
+**Report a bug or suggest something.** Open an [issue](https://github.com/richardhxwang/ZeroDesk/issues) and say what you did, what you expected and what happened instead, with the ZeroDesk version (**About This Device**, or `zerodesk-cp0 -version` / `zerodesk -version`) and your browser. A screenshot or short recording helps a lot. Leave out your access token, the sign-in QR code and your network addresses.
 
 **Send a pull request.**
 
@@ -272,7 +311,7 @@ Contributions are welcome, from a typo fix to a new window for someone's app. Sm
 
 Issues, pull requests and commit messages can be in any language you're comfortable with; English and Chinese are both fine.
 
-**Other ways to help.** Translate ZeroDesk into your language (the strings are in [ui/src/state/i18n.svelte.ts](ui/src/state/i18n.svelte.ts)), give your own CardputerZero app a ZeroDesk window (see [For developers](#for-developers)), or try ZeroDesk on a device and tell us what felt wrong.
+**Other ways to help.** Translate ZeroDesk into your language (one file per language in [ui/src/state/i18n/](ui/src/state/i18n/)), give your own CardputerZero app a ZeroDesk window (see [For developers](#for-developers)), or try ZeroDesk on a device and tell us what felt wrong.
 
 ## Acknowledgements
 

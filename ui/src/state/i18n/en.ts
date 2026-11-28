@@ -289,6 +289,7 @@ export const en = {
 	'about.model': 'M5Stack CardputerZero',
 	'about.chip': 'Processor',
 	'about.chip_value': 'Raspberry Pi CM0 · 4-core 1 GHz',
+	'about.cores': '{n} cores',
 	'about.memory': 'Memory',
 	'about.storage': 'Storage',
 	'about.battery': 'Battery',

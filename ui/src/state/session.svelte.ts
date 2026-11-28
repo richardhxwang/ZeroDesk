@@ -16,6 +16,10 @@ export type SysInfo = {
 	tempC: number;
 	battery?: Record<string, string>;
 	addrs: { iface: string; addr: string }[];
+	/** the computer and its processor (agent 0.5 and later) */
+	model?: string;
+	cpu?: string;
+	cores?: number;
 	time: string;
 };
 

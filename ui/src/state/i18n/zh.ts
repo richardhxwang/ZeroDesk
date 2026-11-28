@@ -291,6 +291,7 @@ export const zh: Record<MsgKey, string> = {
 	'about.model': 'M5Stack CardputerZero',
 	'about.chip': '处理器',
 	'about.chip_value': 'Raspberry Pi CM0 · 4 核 1 GHz',
+	'about.cores': '{n} 核',
 	'about.memory': '内存',
 	'about.storage': '存储空间',
 	'about.battery': '电池',

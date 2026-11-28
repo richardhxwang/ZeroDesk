@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -17,6 +19,9 @@ type sysInfo struct {
 	Hostname   string            `json:"hostname"`
 	OS         string            `json:"os"`
 	Kernel     string            `json:"kernel"`
+	Model      string            `json:"model,omitempty"` // the computer, from the device tree or DMI
+	CPU        string            `json:"cpu,omitempty"`   // processor name, from /proc/cpuinfo
+	Cores      int               `json:"cores"`
 	UptimeSec  int64             `json:"uptimeSec"`
 	Load       [3]float64        `json:"load"`
 	MemTotalMB int64             `json:"memTotalMB"`
@@ -90,8 +95,10 @@ func handleSys(w http.ResponseWriter, r *http.Request) {
 	if t, err := strconv.ParseFloat(readTrim("/sys/class/thermal/thermal_zone0/temp"), 64); err == nil {
 		s.TempC = t / 1000
 	}
-	if ents, _ := os.ReadDir("/sys/class/power_supply"); len(ents) > 0 {
-		base := "/sys/class/power_supply/" + ents[0].Name() + "/"
+	s.Model = machineModel("/")
+	s.CPU = cpuModel(readTrim("/proc/cpuinfo"))
+	s.Cores = runtime.NumCPU()
+	if base := firstBattery("/sys/class/power_supply"); base != "" {
 		s.Battery = map[string]string{}
 		for _, k := range []string{"capacity", "status", "voltage_now", "current_now", "time_to_empty_now"} {
 			if v := readTrim(base + k); v != "" {
@@ -142,4 +149,61 @@ func handleDebInstall(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	writeAdminError(w, err, nil)
+}
+
+// firstBattery returns the first battery among the power supplies (a laptop
+// lists its charger too, often first), with a trailing slash, or "".
+func firstBattery(dir string) string {
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		base := filepath.Join(dir, e.Name()) + "/"
+		if t := readTrim(base + "type"); t == "Battery" || (t == "" && readTrim(base+"capacity") != "") {
+			return base
+		}
+	}
+	return ""
+}
+
+// machineModel names the computer: the device tree's model on ARM boards
+// ("Raspberry Pi Compute Module 0"), otherwise the DMI product name.
+func machineModel(root string) string {
+	if m := strings.TrimRight(readTrim(filepath.Join(root, "sys/firmware/devicetree/base/model")), "\x00"); m != "" {
+		return m
+	}
+	vendor := readTrim(filepath.Join(root, "sys/class/dmi/id/sys_vendor"))
+	product := readTrim(filepath.Join(root, "sys/class/dmi/id/product_name"))
+	for _, junk := range []string{"To Be Filled By O.E.M.", "System Product Name", "Default string"} {
+		if product == junk {
+			product = ""
+		}
+		if vendor == junk {
+			vendor = ""
+		}
+	}
+	if product == "" || strings.HasPrefix(product, vendor) {
+		return product
+	}
+	return strings.TrimSpace(vendor + " " + product)
+}
+
+// cpuModel reads the processor's name from /proc/cpuinfo: "model name" on
+// x86, "Model" or "Hardware" on ARM boards.
+func cpuModel(cpuinfo string) string {
+	found := map[string]string{}
+	for _, line := range strings.Split(cpuinfo, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if _, seen := found[k]; !seen && v != "" {
+			found[k] = v
+		}
+	}
+	for _, k := range []string{"model name", "Model", "Hardware", "cpu model"} {
+		if v := found[k]; v != "" {
+			return strings.Join(strings.Fields(v), " ")
+		}
+	}
+	return ""
 }

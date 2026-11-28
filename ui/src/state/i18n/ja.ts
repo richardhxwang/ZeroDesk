@@ -282,6 +282,7 @@ export const ja: Record<MsgKey, string> = {
 	'about.model': 'M5Stack CardputerZero',
 	'about.chip': 'プロセッサ',
 	'about.chip_value': 'Raspberry Pi CM0 · 4コア 1 GHz',
+	'about.cores': '{n} コア',
 	'about.memory': 'メモリ',
 	'about.storage': 'ストレージ',
 	'about.battery': 'バッテリー',

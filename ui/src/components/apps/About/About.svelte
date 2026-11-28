@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import AppIcon from '🍎/components/SVG/AppIcon.svelte';
 	import { format_bytes, format_uptime, t } from '🍎/state/i18n.svelte.ts';
+	import { caps } from '🍎/state/capabilities.svelte.ts';
 	import { session, type SysInfo } from '🍎/state/session.svelte.ts';
 	import Toolbar from '../common/Toolbar.svelte';
 
@@ -23,6 +24,13 @@
 		return () => clearInterval(timer);
 	});
 
+	// the CardputerZero is always the same machine; another Linux computer says what it is
+	const cp0 = $derived(caps.platform === 'cp0');
+	const model = $derived(cp0 ? t('about.model') : sys?.model || t('devices.platform_generic'));
+	const chip = $derived(
+		cp0 ? t('about.chip_value') : [sys?.cpu, sys?.cores ? t('about.cores', { n: sys.cores }) : ''].filter(Boolean).join(' · ') || '—',
+	);
+
 	const mem_used = $derived(sys ? 1 - sys.memAvailMB / sys.memTotalMB : 0);
 	const disk_used = $derived(sys ? 1 - sys.diskFree / sys.diskTotal : 0);
 	const batt = $derived(sys?.battery?.capacity ? +sys.battery.capacity : null);
@@ -38,23 +46,29 @@
 	<Toolbar bordered={false} />
 	<div class="content">
 		<div class="hero">
-			<AppIcon id="device" size={92} />
-			<h1>{sys?.hostname ?? 'CardputerZero'}</h1>
-			<p>{t('about.model')}</p>
+			<AppIcon id={cp0 ? 'device' : 'about'} size={92} />
+			<h1>{sys?.hostname ?? (cp0 ? 'CardputerZero' : '')}</h1>
+			<p>{model}</p>
 		</div>
 
 		{#if sys}
 			<dl class="specs">
 				<dt>{t('about.chip')}</dt>
-				<dd>{t('about.chip_value')}</dd>
+				<dd>{chip}</dd>
 				<dt>{t('about.system')}</dt>
 				<dd>{sys.os}</dd>
 				<dt>{t('about.network')}</dt>
 				<dd>{sys.addrs.map((a) => `${a.iface} ${a.addr}`).join('  ') || '—'}</dd>
 				<dt>{t('about.uptime')}</dt>
 				<dd>{format_uptime(sys.uptimeSec)}</dd>
-				<dt>{t('about.temp')}</dt>
-				<dd>{sys.tempC.toFixed(1)} °C</dd>
+				{#if sys.tempC}
+					<dt>{t('about.temp')}</dt>
+					<dd>{sys.tempC.toFixed(1)} °C</dd>
+				{/if}
+				{#if caps.agent_version}
+					<dt>ZeroDesk</dt>
+					<dd>{caps.agent_version}</dd>
+				{/if}
 			</dl>
 
 			<div class="meters">
