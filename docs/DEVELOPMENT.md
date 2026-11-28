@@ -6,7 +6,7 @@ Developer notes. End-user documentation is in the [README](../README.md).
 
 | Path | What |
 |---|---|
-| `agent/` | Device service (Go, single static arm64 binary). The web UI is embedded, so every front-end change needs a Go rebuild |
+| `agent/` | Device service (Go, single static binary). The web UI is embedded, so every front-end change needs a Go rebuild. Routes are in `routes.go` |
 | `agent/deploy/zerodesk.service` | systemd **user** unit, listens on `:8686` and `:80` |
 | `ui/` | Front end: Svelte 5 (runes) + Vite; the window shell started from [macOS Web](https://github.com/PuruVJ/macos-web) by PuruVJ (MIT, see `ui/LICENSE` and `THIRD_PARTY_NOTICES.md`). Path alias `🍎/` = `ui/src/`. Build output goes to `agent/web/` |
 | `packaging/` | Debian package (nfpm): `build-deb.sh`, the package's systemd user unit, maintainer scripts |
@@ -18,6 +18,25 @@ Developer notes. End-user documentation is in the [README](../README.md).
 | `docs/cardputer-settings.md` | Every device setting and the command or file behind it |
 | `docs/APP-SPEC.md` | Format for apps that ship a native ZeroDesk window |
 
+## Platforms
+
+The same binary runs on two kinds of machine (`agent/platform.go`): **cp0**, the CardputerZero (found by its `tca8418` keyboard, or `-platform cp0`), and **generic**, any other Linux computer. `GET /api/capabilities` (also inside `GET /api/session`) says what this machine offers: `device_screen`, `device_keyboard`, `launcher_apps`, `virtual_screen`, `desktop_apps`, `graphical_session`, `linux_desktop`, `store`, `microphone`, `zagent`. A window in `ui/src/configs/apps/apps-config.ts` with `requires: '<capability>'` is shown only where it is available (Dock, menus, Apps, phone); routes that make no sense on a generic machine answer `404 {"error":"not available on this machine"}` instead of falling through to the web UI. Before sign-in, `GET /api/hello` tells the sign-in page only the platform and whether pairing applies.
+
+On a generic machine:
+
+| | |
+|---|---|
+| Apps | freedesktop `.desktop` files from `$XDG_DATA_HOME` and `$XDG_DATA_DIRS` (`agent/xdgapps.go`); opened with `gio launch` (or `gtk-launch`) in a `systemd-run --user --scope`, in the user's graphical session (a Wayland or X socket that answers); `409` when neither launcher is installed |
+| Wallpaper | the running desktop's own picture (GNOME, KDE, Xfce, LXQt/pcmanfm), then the distribution's default |
+| Settings | Network, Devices, General, Appearance, Terminal, Date & Time |
+| Files read from the system | opened with `O_NONBLOCK` and checked to be regular files (`agent/servefile.go`), so a FIFO cannot hang a request |
+
+## Several devices on one desktop
+
+`agent/peers.go`. The desktop the browser signed in to keeps the other devices in `~/.config/zerodesk/peers.json` (0600: id, name, URL, token) and proxies `/d/<8-hex id>/…` to each with `httputil.ReverseProxy`: the browser's cookies, `Origin`, `Referer` and `Sec-Fetch-*` are dropped and the device's token goes in `X-ZeroDesk-Token`, so the other device sees a script with its token; `Set-Cookie` is dropped from answers and `Location` gets the prefix back; WebSockets pass through. Tokens never reach the browser (`GET /api/peers` lists devices without them).
+
+A window of another device (`PeerApp.svelte`) is a same-origin iframe of `/d/<id>/?embed=<window id>`, which mounts `Embed.svelte` instead of the desktop: just that window's content. Every absolute path the UI uses goes through `devpath()` (`ui/src/lib/base.ts`) so it carries the `/d/<id>` prefix there; `api()`, `post()` and `ws_url()` do it already, and links the agent sends back (icons, store assets) are prefixed where they are loaded. The embedded page asks the desktop around it to open or close windows with `postMessage({zerodesk: 'open' | 'close'})`; the desktop accepts it only from one of its own `iframe[data-peer]` frames. Window ids are `peer:<peer id>:<window id>`.
+
 ## Windows and their data sources
 
 | Window | Source |
@@ -26,9 +45,9 @@ Developer notes. End-user documentation is in the [README](../README.md).
 | Linux desktop | system wayvnc started on demand (127.0.0.1 only, stopped 20 s after the last viewer), shown with noVNC |
 | Finder | `/api/fs/*`, uploads stream to disk, `.deb` installs via `sudo dpkg -i` |
 | Terminal | pty + xterm.js |
-| Apps | `/usr/share/APPLaunch/applications/*.desktop`; opening one stops the launcher service, runs the app and restores the launcher when it exits |
-| Settings | `/api/settings`, `/api/wifi/*`, `/api/system/reboot` (see `docs/cardputer-settings.md`) |
-| Voice Memos | `/api/rec/*`, `/api/audio/peaks` |
+| Apps | CardputerZero: `/usr/share/APPLaunch/applications/*.desktop`; opening one stops the launcher service, runs the app and restores the launcher when it exits. Generic Linux: see [Platforms](#platforms) |
+| Settings | `/api/settings`, `/api/wifi/*`, `/api/system/reboot` (see `docs/cardputer-settings.md`). One component per pane in `ui/src/components/apps/Settings/`, sharing `settings_state.svelte.ts` and `settings.css` (scoped to `.settings .pane`) |
+| Voice Memos | `/api/rec/*`, `/api/audio/peaks` (shown where a sound card can record: capability `microphone`) |
 | Web apps | `/api/webapps/*` and `/x/<capability>/` (docs/APP-SPEC.md); backends as transient `zerodesk-app-<id>` user units |
 | Wallpaper | built-in pictures from the embedded UI; `/api/wallpaper` (the device's own Linux desktop wallpaper); `/api/wallpaper/custom` (GET/PUT/DELETE, the user's picture in `~/.local/share/zerodesk/wallpaper/custom`). The browser scales a picture to 2560 px on the long edge and sends WebP or JPEG, so the device never decodes images. Which wallpaper shows is a per-browser preference |
 | Piano | Splendid Grand Piano samples via `/api/piano/{name}` (fetched once by the device, cached in `~/.local/share/zerodesk/piano`) |
@@ -43,8 +62,10 @@ Developer notes. End-user documentation is in the [README](../README.md).
 
 ```bash
 cd ui && pnpm install && pnpm build
-cd ../agent && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o build/zerodesk .
+cd ../agent && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -X main.version=<version>' -o build/zerodesk .
 ```
+
+`GOARCH=amd64` for a PC. `zerodesk -version` prints the version. UI strings are in `ui/src/state/i18n/` (one file per language; `en.ts` is the reference and the fallback, and the other languages must have every key).
 
 ## Editions
 
@@ -110,11 +131,11 @@ echo 'net.ipv4.ip_unprivileged_port_start=80' | sudo tee /etc/sysctl.d/90-zerode
 
 A development install lives in `~/.local/bin/zerodesk` with a user unit in `~/.config/systemd/user/`. It and the package's system service both listen on 8686/80, so stop one before running the other.
 
-Web UI auth: cookie `zd_token` = contents of `~/.config/zerodesk/token` on the device. Never print or commit the token.
+Web UI auth: each browser has its own session (cookie `zd_session`, `agent/sessions.go`), made by pairing, the one-time QR code, or `POST /api/login {token}` with the contents of `~/.config/zerodesk/token`. Scripts send the token in `X-ZeroDesk-Token` instead. Never print or commit the token.
 
 ## Screenshot checks
 
-Before calling a UI change done, screenshot it in light and dark at 1440 and 375 px wide: Playwright with the local Chrome (`channel: 'chrome'`), `deviceScaleFactor: 2`, cookie `zd_token`, and `localStorage['zerodesk:preferences'] = {"appearance":"light"|"dark","theme":{"scheme":"light"|"dark"},"lang":"zh"}` via `addInitScript`. Screenshot `section.window.active` for app windows. Dock items have `aria-label`. Check for line overflow and visible scrollbars.
+Before calling a UI change done, screenshot it in light and dark at 1440 and 375 px wide: Playwright with the local Chrome (`channel: 'chrome'`), `deviceScaleFactor: 2`, a session from `POST /api/login {token}`, and `localStorage['zerodesk:preferences'] = {"appearance":"light"|"dark","theme":{"scheme":"light"|"dark"},"lang":"zh"}` via `addInitScript`. Screenshot `section.window.active` for app windows. Dock items have `aria-label`. Check for line overflow and visible scrollbars.
 
 ## UI rules
 
