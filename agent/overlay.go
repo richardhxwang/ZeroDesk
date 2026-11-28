@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"math"
 	"os"
+	"strings"
 	"syscall"
 
 	"golang.org/x/image/font"
@@ -101,6 +102,27 @@ func fillRoundRect(dst *image.RGBA, r image.Rectangle, radius float64, c color.R
 // browser and the device shows one slot per digit with what has been typed
 // so far. When pairing is set to confirm with OK, the device shows the code
 // (show) to compare with the browser.
+// fitTitle joins the prompt title and who is asking, dropping trailing
+// " · " parts of who, then shortening it with "…", until it fits maxW.
+func fitTitle(fc font.Face, title, who string, maxW int) string {
+	if who == "" {
+		return title
+	}
+	parts := strings.Split(who, " · ")
+	for n := len(parts); n > 0; n-- {
+		if s := title + " · " + strings.Join(parts[:n], " · "); textWidth(fc, s) <= maxW {
+			return s
+		}
+	}
+	r := []rune(parts[0])
+	for n := len(r) - 1; n > 0; n-- {
+		if s := title + " · " + string(r[:n]) + "…"; textWidth(fc, s) <= maxW {
+			return s
+		}
+	}
+	return title
+}
+
 func renderPrompt(w, h int, typed string, slots int, show, from, lang string) ([]byte, error) {
 	f, err := loadFont(lang)
 	if err != nil {
@@ -120,11 +142,8 @@ func renderPrompt(w, h int, typed string, slots int, show, from, lang string) ([
 	keyFace := face(f, 11)
 	cx := w / 2
 
-	title := t.title
-	if from != "" { // who is asking, so a request from an unknown address stands out
-		title += " · " + from
-	}
-	drawCentered(img, small, title, cx, 24, dim)
+	// who is asking, so a request from an unknown browser or address stands out
+	drawCentered(img, small, fitTitle(small, t.title, from, w-16), cx, 24, dim)
 	question := t.question
 	digits := []rune(typed)
 	if show != "" {

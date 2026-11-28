@@ -104,7 +104,7 @@ func TestPairCooldownFromEnd(t *testing.T) {
 	// a prompt that started long ago ends now: the cooldown restarts now
 	s.pair.lastPrompt = map[string]time.Time{"192.168.1.20": time.Now().Add(-time.Hour)}
 	ctx, cancel := context.WithCancel(context.Background())
-	s.runPairing(ctx, cancel, "id1", "1234", "192.168.1.20", "en", pairConfirmCode)
+	s.runPairing(ctx, cancel, "id1", "1234", "192.168.1.20", "192.168.1.20", "en", pairConfirmCode)
 	s.pair.mu.Lock()
 	last := s.pair.lastPrompt["192.168.1.20"]
 	s.pair.mu.Unlock()
