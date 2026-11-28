@@ -110,7 +110,7 @@
 			// Say what happened instead of showing half a reply as if it were all of it.
 			if (!reply.error && !reply.done) reply.error = L('The reply was cut off', '回复中断');
 			else if (!reply.error && !reply.text.trim() && !reply.steps.length && !reply.approvals.length)
-				reply.error = L('No reply came back (the model service failed)', '没有收到回复（模型服务出错）');
+				reply.error = L('No reply came back (the model service failed)', '未收到回复（模型服务出错）');
 		} catch (e) {
 			reply.error = (e as Error).name === 'AbortError' ? L('Interrupted', '已中断') : (e as Error).message;
 		} finally {
