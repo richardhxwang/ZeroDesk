@@ -1,3 +1,5 @@
+import { apps_config } from '🍎/configs/apps/apps-config';
+import type { AppConfig } from '🍎/helpers/create-app-config.ts';
 import { api, post } from '🍎/lib/api.ts';
 import type { CapabilityKey } from '🍎/state/capabilities.svelte.ts';
 
@@ -71,6 +73,15 @@ export function peer_has(p: Peer, key: CapabilityKey): boolean {
 /** The first reachable device that offers `key`, for a window this device cannot fill itself. */
 export function peer_with(key: CapabilityKey): Peer | undefined {
 	return devices.peers.find((p) => peer_has(p, key));
+}
+
+/** The windows a connected device can show (the Devices menu, the phone's home screen), by what it reports. */
+export function peer_windows_for(p: Peer): (keyof typeof apps_config)[] {
+	return (Object.keys(apps_config) as (keyof typeof apps_config)[]).filter((id) => {
+		const c = apps_config[id] as AppConfig;
+		if (id === 'launchpad' || c.dock_when_running) return false;
+		return !c.requires || peer_has(p, c.requires);
+	});
 }
 
 /** This device's access token, to connect it from another ZeroDesk desktop. */

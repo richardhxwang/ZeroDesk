@@ -3,7 +3,8 @@
 	import { learn_device_icons } from '🍎/lib/icons.svelte.ts';
 	import { cached, revalidate } from '🍎/lib/swr.svelte.ts';
 	import { data, type DeviceApp } from '🍎/state/app_preload.ts';
-	import { config_of, load_web_apps, native_of, open_app, open_device_app, title_of, web_apps } from '🍎/state/apps.svelte.ts';
+	import { config_of, load_web_apps, native_of, open_app, open_device_app, open_peer_app, title_of, web_apps } from '🍎/state/apps.svelte.ts';
+	import { devices, peer_windows_for } from '🍎/state/devices.svelte.ts';
 	import { available } from '🍎/state/capabilities.svelte.ts';
 	import { format_bytes, t } from '🍎/state/i18n.svelte.ts';
 	import { phone } from '🍎/state/phone.svelte.ts';
@@ -15,7 +16,9 @@
 	// The iOS home screen: pages of app icons (the first one starts with a
 	// widget for the Zero itself), page dots, and the Dock.
 
-	type Item = { key: string; name: string; kind: 'builtin' | 'device' | 'web' | 'installing'; id: string; icon?: string; pct?: number };
+	type Item = { key: string; name: string; kind: 'builtin' | 'device' | 'web' | 'installing' | 'peer'; id: string; icon?: string; pct?: number; peer?: string };
+	/** a home-screen page; a connected device's windows get pages of their own, under its name */
+	type Page = { title?: string; items: Item[] };
 
 	// only what this machine can show (no LCD window or Store on a generic Linux machine)
 	const here = (id: string) => available(config_of(id).requires);
@@ -64,15 +67,22 @@
 	// takes about two rows on the first page
 	let pages_h = $state(640);
 	const per_page = $derived(Math.max(3, Math.floor((pages_h - 8) / 102)) * 4);
-	const pages = $derived.by<Item[][]>(() => {
+	const pages = $derived.by<Page[]>(() => {
 		const first = Math.max(4, per_page - WIDGET_SLOTS);
-		const out: Item[][] = [items.slice(0, first)];
-		for (let i = first; i < items.length; i += per_page) out.push(items.slice(i, i + per_page));
+		const out: Page[] = [{ items: items.slice(0, first) }];
+		for (let i = first; i < items.length; i += per_page) out.push({ items: items.slice(i, i + per_page) });
+		// the title takes about one row
+		const room = Math.max(4, per_page - 4);
+		for (const p of devices.peers.filter((d) => d.online)) {
+			const list: Item[] = peer_windows_for(p).map((id) => ({ key: `peer:${p.id}:${id}`, id, name: title_of(id), kind: 'peer', peer: p.id }));
+			for (let i = 0; i < list.length; i += room) out.push({ title: p.name, items: list.slice(i, i + room) });
+		}
 		return out;
 	});
 
 	function launch(it: Item) {
 		if (it.kind === 'builtin') open_app(it.id);
+		else if (it.kind === 'peer' && it.peer) open_peer_app(it.peer, it.id);
 		else open_device_app({ id: it.id, name: it.name });
 		phone.home = false;
 	}
@@ -81,7 +91,9 @@
 		if (pages_el) page = Math.round(pages_el.scrollLeft / pages_el.clientWidth);
 	}
 
-	const battery = $derived(session.sys?.battery?.capacity ? `${session.sys.battery.capacity}%` : '—');
+	// only what the machine has: a server has no battery, a container often no temperature sensor
+	const battery = $derived(session.sys?.battery?.capacity ? `${session.sys.battery.capacity}%` : '');
+	const temp = $derived(session.sys?.tempC ? `${Math.round(session.sys.tempC)}°` : '');
 	const address = $derived(session.sys?.addrs?.find((a) => !a.iface.startsWith('tailscale'))?.addr ?? '—');
 	const free = $derived(session.sys ? format_bytes(session.sys.diskFree) : '—');
 </script>
@@ -92,7 +104,7 @@
 			{#if it.icon}<img src={it.icon} alt="" width={size} height={size} />{/if}
 			<svg viewBox="0 0 40 40" width="30" height="30" aria-hidden="true"><circle cx="20" cy="20" r="16" class="pie" /></svg>
 		</span>
-	{:else if it.kind === 'builtin'}
+	{:else if it.kind === 'builtin' || it.kind === 'peer'}
 		<AppIcon id={it.id} {size} />
 	{:else if it.kind === 'web'}
 		<AppIcon id={it.id} {size} />
@@ -116,8 +128,9 @@
 
 <div class="home">
 	<div class="pages" bind:this={pages_el} bind:clientHeight={pages_h} onscroll={on_scroll}>
-		{#each pages as list, i (i)}
+		{#each pages as pg, i (i)}
 			<div class="page">
+				{#if pg.title}<h2 class="device-title">{pg.title}</h2>{/if}
 				{#if i === 0}
 					<button class="widget" onclick={() => (open_app(widget_app), (phone.home = false))}>
 						<span class="w-head">
@@ -128,14 +141,14 @@
 							</span>
 						</span>
 						<span class="w-grid">
-							<span><small>{t('phone.battery')}</small><b>{battery}</b></span>
-							<span><small>{t('phone.address')}</small><b>{address}</b></span>
+							{#if battery}<span><small>{t('phone.battery')}</small><b>{battery}</b></span>{/if}
+							<span class="wide"><small>{t('phone.address')}</small><b>{address}</b></span>
 							<span><small>{t('phone.free')}</small><b>{free}</b></span>
-							<span><small>{t('phone.temp')}</small><b>{session.sys ? `${Math.round(session.sys.tempC)}°` : '—'}</b></span>
+							{#if temp}<span><small>{t('phone.temp')}</small><b>{temp}</b></span>{/if}
 						</span>
 					</button>
 				{/if}
-				<div class="grid">{#each list as it (it.key)}{@render tile(it)}{/each}</div>
+				<div class="grid">{#each pg.items as it (it.key)}{@render tile(it)}{/each}</div>
 			</div>
 		{/each}
 	</div>
@@ -300,17 +313,31 @@
 		}
 	}
 
+	.device-title {
+		margin: 4px 8px 14px;
+		font-size: 15px;
+		font-weight: 600;
+		color: var(--zd-text);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
 	.w-grid {
-		display: grid;
-		/* the address needs room for a full IPv4 address */
-		grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 0.8fr);
+		display: flex;
 		gap: 8px;
 
 		span {
+			flex: 1 1 auto;
 			display: flex;
 			flex-direction: column;
 			gap: 2px;
 			min-width: 0;
+
+			/* the address needs room for a full IPv4 address */
+			&.wide {
+				flex-grow: 1.6;
+			}
 		}
 
 		small {

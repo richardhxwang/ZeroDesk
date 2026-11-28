@@ -2,7 +2,7 @@ import { apps_config } from '🍎/configs/apps/apps-config';
 import type { AppConfig } from '🍎/helpers/create-app-config.ts';
 import { available } from '🍎/state/capabilities.svelte.ts';
 import { apps, close_app, minimize_app, open_app, open_peer_app, open_settings, title_of } from '🍎/state/apps.svelte.ts';
-import { devices, peer_has, type Peer } from '🍎/state/devices.svelte.ts';
+import { devices, peer_windows_for } from '🍎/state/devices.svelte.ts';
 import { t } from '🍎/state/i18n.svelte.ts';
 import { LANGS, preferences, toggle_scheme } from '🍎/state/preferences.svelte.ts';
 import { power } from '🍎/state/power.svelte.ts';
@@ -114,13 +114,4 @@ function shell_menu(c: NonNullable<typeof terminal.commands>): MenuDef {
 			{ label: t('term.find'), action: c.find, shortcut: k('⌘F', 'Ctrl+Shift+F') },
 		],
 	};
-}
-
-/** The windows a connected device can show, by what it reports. */
-function peer_windows_for(p: Peer): (keyof typeof apps_config)[] {
-	return (Object.keys(apps_config) as (keyof typeof apps_config)[]).filter((id) => {
-		const c = apps_config[id] as AppConfig;
-		if (id === 'launchpad' || c.dock_when_running) return false;
-		return !c.requires || peer_has(p, c.requires);
-	});
 }
