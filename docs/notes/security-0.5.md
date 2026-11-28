@@ -2,7 +2,7 @@
 
 [中文](#中文) | **English**
 
-ZeroDesk 0.5 changes how browsers sign in. If you signed in before, connect again once.
+ZeroDesk 0.5 changes how browsers sign in. Browsers already signed in stay signed in.
 
 ## Why
 
@@ -24,7 +24,9 @@ Up to 0.4, every browser signed in with the same device access token, kept in a 
 
 ## What you need to do
 
-Open ZeroDesk and connect again: type the code shown in the browser on the CardputerZero, then press OK. Or use the access token. Scripts that send the access token in the `X-ZeroDesk-Token` header keep working.
+Nothing. A browser signed in before 0.5 stays signed in, and the next time it opens ZeroDesk it gets its own entry in Settings › General › Signed-In Browsers. Scripts that send the access token in the `X-ZeroDesk-Token` header keep working.
+
+If a copy of the old sign-in might be elsewhere, use Sign Out All: it replaces the access token, so old cookies and copies of the token stop working, and each browser connects again with a code.
 
 Connections are still plain HTTP on your local network. HTTPS for local connections is planned.
 
@@ -32,7 +34,7 @@ Connections are still plain HTTP on your local network. HTTPS for local connecti
 
 ## 中文
 
-ZeroDesk 0.5 改变了浏览器的登录方式。之前登录过的浏览器需要重新连接一次。
+ZeroDesk 0.5 改变了浏览器的登录方式。已经登录的浏览器保持登录。
 
 ### 为什么
 
@@ -54,6 +56,8 @@ ZeroDesk 0.5 改变了浏览器的登录方式。之前登录过的浏览器需�
 
 ### 你需要做什么
 
-打开 ZeroDesk 重新连接：把浏览器上显示的连接码输入 CardputerZero，再按 OK；也可以改用访问令牌。用 `X-ZeroDesk-Token` 请求头发送访问令牌的脚本不受影响。
+不需要做什么。0.5 之前登录过的浏览器保持登录，下次打开 ZeroDesk 时会在「设置 › 通用 › 已登录的浏览器」里单独列出。用 `X-ZeroDesk-Token` 请求头发送访问令牌的脚本不受影响。
+
+如果担心旧的登录信息被复制到了别处，可以用「全部退出」：它会更换访问令牌，旧 cookie 和令牌副本随之失效，各个浏览器再用连接码重新连接。
 
 局域网里的连接目前仍是 HTTP，局域网 HTTPS 已在计划中。
