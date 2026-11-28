@@ -40,7 +40,44 @@
 			}
 		};
 		addEventListener('storage', on_storage);
-		return () => removeEventListener('storage', on_storage);
+
+		// The desktop around this page draws the window but cannot see presses
+		// inside it: tell it, so the window comes to the front, and moves when
+		// its title bar (drawn here) is dragged or double-clicked.
+		const tell = (msg: Record<string, unknown>) => window.parent !== window && window.parent.postMessage({ zerodesk: msg.type, ...msg }, location.origin);
+		const on_title_bar = (t: EventTarget | null) => {
+			const el = t as HTMLElement | null;
+			return !!el?.closest?.('.app-window-drag-handle') && !el.closest('button, input, label, a, select');
+		};
+		const on_down = (e: PointerEvent) => {
+			tell({ type: 'focus' });
+			if (e.button !== 0 || !on_title_bar(e.target)) return;
+			const el = e.target as HTMLElement;
+			el.setPointerCapture(e.pointerId);
+			let x = e.screenX;
+			let y = e.screenY;
+			const move = (ev: PointerEvent) => {
+				tell({ type: 'drag', dx: ev.screenX - x, dy: ev.screenY - y });
+				x = ev.screenX;
+				y = ev.screenY;
+			};
+			const up = () => {
+				el.removeEventListener('pointermove', move);
+				el.removeEventListener('pointerup', up);
+				el.removeEventListener('pointercancel', up);
+			};
+			el.addEventListener('pointermove', move);
+			el.addEventListener('pointerup', up);
+			el.addEventListener('pointercancel', up);
+		};
+		const on_dbl = (e: MouseEvent) => on_title_bar(e.target) && tell({ type: 'zoom' });
+		addEventListener('pointerdown', on_down, true);
+		addEventListener('dblclick', on_dbl, true);
+		return () => {
+			removeEventListener('storage', on_storage);
+			removeEventListener('pointerdown', on_down, true);
+			removeEventListener('dblclick', on_dbl, true);
+		};
 	});
 
 	$effect(() => {

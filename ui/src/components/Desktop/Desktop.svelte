@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { close_app, load_web_apps, open_peer_app, type AppID } from '🍎/state/apps.svelte.ts';
+	import { close_app, load_web_apps, open_app, open_peer_app, window_controls, type AppID } from '🍎/state/apps.svelte.ts';
 	import { load_peers } from '🍎/state/devices.svelte.ts';
 	import { preload_everything } from '🍎/state/app_preload.ts';
 	import { check_session, session } from '🍎/state/session.svelte.ts';
@@ -32,8 +32,13 @@
 			if (!frame?.dataset.peer) return;
 			if (e.data?.zerodesk === 'open' && typeof e.data.window === 'string') {
 				open_peer_app(frame.dataset.peer, e.data.window, typeof e.data.name === 'string' ? e.data.name : undefined);
-			} else if (e.data?.zerodesk === 'close' && frame.dataset.window) {
-				close_app(frame.dataset.window as AppID);
+			} else if (frame.dataset.window) {
+				// the window's own title bar is inside the frame: it reports presses, drags and double-clicks
+				const id = frame.dataset.window as AppID;
+				if (e.data?.zerodesk === 'close') close_app(id);
+				else if (e.data?.zerodesk === 'focus') open_app(id);
+				else if (e.data?.zerodesk === 'drag') window_controls[id]?.move_by(Number(e.data.dx) || 0, Number(e.data.dy) || 0);
+				else if (e.data?.zerodesk === 'zoom') window_controls[id]?.zoom();
 			}
 		};
 		addEventListener('message', on_message);
