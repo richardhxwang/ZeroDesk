@@ -10,6 +10,7 @@
     "icons_dark": [{ "src": "icon-dark.webp", "sizes": "512x512", "type": "image/webp" }],
     "window": { "width": 780, "height": 540, "min_width": 600, "min_height": 420, "resizable": true, "titlebar": "app" },
     "permissions": [],
+    "requires": ["cp0"],
     "backend": { "exec": ["zerodesk", "hw", "cap-cc1101-nfc"], "memory_max": "24M", "exclusive": true }
   }
 }

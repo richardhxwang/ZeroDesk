@@ -1,5 +1,7 @@
 import { apps_config } from '🍎/configs/apps/apps-config';
-import { api } from '🍎/lib/api.ts';
+import { api, post } from '🍎/lib/api.ts';
+import { available, caps } from '🍎/state/capabilities.svelte.ts';
+import { notify } from '🍎/state/notifications.svelte.ts';
 import { create_app_config, type AppConfig } from '🍎/helpers/create-app-config.ts';
 import { t } from '🍎/state/i18n.svelte.ts';
 import { launchpad, pinned } from '🍎/state/launchpad.svelte.ts';
@@ -105,9 +107,16 @@ export const native_of: Record<string, BuiltinID> = {
 	),
 };
 
-/** Open a device app: its native window when there is one, otherwise a virtual screen. */
+/** Open a device app: its native window when there is one, otherwise a virtual screen.
+ * On a generic Linux machine there is no LCD to copy: the app opens in that machine's own desktop. */
 export function open_device_app(app: { id: string; name: string }) {
 	if (is_web_window(app.id)) return open_web_app(app.id.slice(4));
+	if (caps.loaded && !caps.has.virtual_screen) {
+		post('/api/apps/open', { id: app.id })
+			.then(() => available('linux_desktop') && open_app('desktop'))
+			.catch((e: Error) => notify('finder', app.name, e.message));
+		return;
+	}
 	const native = native_of[app.id];
 	if (native) return open_app(native);
 	const web = web_for_device(app.id);
@@ -205,4 +214,14 @@ export function minimize_app(id: AppID) {
 /** Every window id that can be open right now. */
 export function open_ids(): AppID[] {
 	return [...builtin_ids.filter((id) => id !== 'launchpad'), ...Object.keys(device_windows), ...Object.keys(web_windows)];
+}
+
+/** Close the windows this machine cannot fill (the LCD window opens by default on a CardputerZero). */
+export function apply_capabilities() {
+	for (const [id, c] of Object.entries(apps_config as Record<string, AppConfig>)) {
+		if (c.requires && !available(c.requires) && apps.open[id]) {
+			apps.open[id] = false;
+			if (apps.active === id) apps.active = '';
+		}
+	}
 }

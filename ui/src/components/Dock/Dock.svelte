@@ -4,6 +4,7 @@
 	import { flip } from 'svelte/animate';
 	import { elevation } from '🍎/actions';
 	import { apps_config } from '🍎/configs/apps/apps-config';
+	import type { AppConfig } from '🍎/helpers/create-app-config.ts';
 	import { apps, device_windows, open_app, web_apps, web_windows } from '🍎/state/apps.svelte';
 	import { DRAG_MIME, pin, pinned, unpin } from '🍎/state/launchpad.svelte.ts';
 	import AppIcon from '🍎/components/SVG/AppIcon.svelte';
@@ -14,6 +15,7 @@
 	import DockItem from './DockItem.svelte';
 	import DockTrash from './DockTrash.svelte';
 	import { untrack } from 'svelte';
+	import { available } from '🍎/state/capabilities.svelte.ts';
 
 	let dock_mouse_x = $state<number | null>(null);
 
@@ -28,9 +30,12 @@
 	// ---- what the Dock keeps, in the user's order ----
 
 	// Finder always comes first and stays put, as on a Mac; the rest can be reordered
-	const builtin = Object.entries(apps_config)
-		.filter(([id, c]) => !c.dock_when_running && id !== 'finder')
-		.map(([id]) => id);
+	// (only the windows this machine can show: no LCD window on a generic Linux machine)
+	const builtin = $derived(
+		Object.entries(apps_config)
+			.filter(([id, c]) => !c.dock_when_running && id !== 'finder' && available((c as AppConfig).requires))
+			.map(([id]) => id),
+	);
 
 	// the saved order, then anything new (a built-in app added in an update, a pin from elsewhere)
 	const kept = $derived.by(() => {

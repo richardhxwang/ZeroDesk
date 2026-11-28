@@ -3,6 +3,7 @@ import { create_app_config } from '🍎/helpers/create-app-config.ts';
 export const apps_config = {
 	device: create_app_config({
 		title: 'app.device',
+		requires: 'device_screen',
 		width: 860,
 		height: 540,
 		min_width: 520,
@@ -10,6 +11,7 @@ export const apps_config = {
 	}),
 	desktop: create_app_config({
 		title: 'app.desktop',
+		requires: 'linux_desktop',
 		width: 1100,
 		height: 680,
 		min_width: 560,
@@ -35,6 +37,7 @@ export const apps_config = {
 	}),
 	appstore: create_app_config({
 		title: 'app.appstore',
+		requires: 'store',
 		width: 980,
 		height: 640,
 		min_width: 420,

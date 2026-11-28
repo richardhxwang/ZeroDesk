@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -140,14 +141,34 @@ func handlePresetsList(w http.ResponseWriter, r *http.Request) {
 		}
 		return out
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"themes": conv(presetsCat.Themes), "fonts": conv(presetsCat.Fonts), "shell": conv(presetsCat.Shell)})
+	shell := make([]preset, 0, len(presetsCat.Shell))
+	for _, p := range presetsCat.Shell {
+		if presetRunsHere(&p) {
+			shell = append(shell, p)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"themes": conv(presetsCat.Themes), "fonts": conv(presetsCat.Fonts), "shell": conv(shell)})
+}
+
+// presetRunsHere is false for a shell add-on whose program is only built for
+// arm64 (the CardputerZero) when this machine is something else.
+func presetRunsHere(p *preset) bool {
+	if p.Bin == "" || runtime.GOARCH == "arm64" {
+		return true
+	}
+	for _, f := range p.Files {
+		if u := strings.ToLower(f.URL); strings.Contains(u, "aarch64") || strings.Contains(u, "arm64") {
+			return false
+		}
+	}
+	return true
 }
 
 // POST /api/presets/{id}: download the preset's files (once).
 func handlePresetFetch(w http.ResponseWriter, r *http.Request) {
 	loadPresets()
 	p, ok := presetsByID[r.PathValue("id")]
-	if !ok {
+	if !ok || !presetRunsHere(p) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such preset"})
 		return
 	}

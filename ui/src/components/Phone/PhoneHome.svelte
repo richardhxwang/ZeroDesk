@@ -3,7 +3,8 @@
 	import { learn_device_icons } from '🍎/lib/icons.svelte.ts';
 	import { cached, revalidate } from '🍎/lib/swr.svelte.ts';
 	import { data, type DeviceApp } from '🍎/state/app_preload.ts';
-	import { load_web_apps, native_of, open_app, open_device_app, title_of, web_apps } from '🍎/state/apps.svelte.ts';
+	import { config_of, load_web_apps, native_of, open_app, open_device_app, title_of, web_apps } from '🍎/state/apps.svelte.ts';
+	import { available } from '🍎/state/capabilities.svelte.ts';
 	import { format_bytes, t } from '🍎/state/i18n.svelte.ts';
 	import { phone } from '🍎/state/phone.svelte.ts';
 	import { session } from '🍎/state/session.svelte.ts';
@@ -16,8 +17,12 @@
 
 	type Item = { key: string; name: string; kind: 'builtin' | 'device' | 'web' | 'installing'; id: string; icon?: string; pct?: number };
 
-	const DOCK = ['device', 'finder', 'appstore', 'settings'];
-	const SYSTEM = ['terminal', 'desktop', 'about'];
+	// only what this machine can show (no LCD window or Store on a generic Linux machine)
+	const here = (id: string) => available(config_of(id).requires);
+	const DOCK = $derived(['device', 'finder', 'appstore', 'settings'].filter(here));
+	const SYSTEM = $derived(['terminal', 'desktop', 'about'].filter(here));
+	// the top widget opens the Zero's screen, or About on a machine without one
+	const widget_app = $derived(available('device_screen') ? 'device' : 'about');
 	const WIDGET_SLOTS = 8; // the widget is about as tall as two rows of icons
 
 	let device_list = $state<DeviceApp[]>(cached<DeviceApp[]>('apps') ?? []);
@@ -114,12 +119,12 @@
 		{#each pages as list, i (i)}
 			<div class="page">
 				{#if i === 0}
-					<button class="widget" onclick={() => (open_app('device'), (phone.home = false))}>
+					<button class="widget" onclick={() => (open_app(widget_app), (phone.home = false))}>
 						<span class="w-head">
-							<AppIcon id="device" size={34} />
+							<AppIcon id={widget_app} size={34} />
 							<span class="w-name">
 								<b>{session.sys?.hostname ?? session.hostname}</b>
-								<small>Cardputer Zero</small>
+								<small>{widget_app === 'device' ? 'Cardputer Zero' : (session.sys?.os ?? 'Linux')}</small>
 							</span>
 						</span>
 						<span class="w-grid">

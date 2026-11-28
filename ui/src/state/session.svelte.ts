@@ -1,5 +1,7 @@
 import { t } from '🍎/state/i18n.svelte.ts';
 import { notify } from '🍎/state/notifications.svelte.ts';
+import { load_capabilities } from './capabilities.svelte.ts';
+import { apply_capabilities } from './apps.svelte.ts';
 export type SysInfo = {
 	hostname: string;
 	os: string;
@@ -43,6 +45,11 @@ async function refresh_sys() {
 export async function check_session() {
 	try {
 		const res = await fetch('/api/session', { credentials: 'same-origin' });
+		if (res.ok) {
+			// before the desktop appears, so it never shows a window this machine cannot fill
+			await load_capabilities();
+			apply_capabilities();
+		}
 		session.authed = res.ok;
 		if (res.ok) {
 			const info = await res.json();

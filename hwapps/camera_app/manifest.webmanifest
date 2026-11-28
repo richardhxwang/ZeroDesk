@@ -10,6 +10,7 @@
     "icons_dark": [{ "src": "icon-dark.webp", "sizes": "512x512", "type": "image/webp" }],
     "window": { "width": 720, "height": 640, "min_width": 440, "min_height": 470, "resizable": true, "titlebar": "app" },
     "permissions": ["storage"],
+    "requires": ["camera"],
     "backend": { "exec": ["zerodesk", "hw", "camera_app"], "memory_max": "64M", "exclusive": true }
   }
 }

@@ -19,7 +19,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,17 +57,20 @@ type server struct {
 
 func main() {
 	ensureSessionEnv()
-	// The device has ~350 MB RAM shared with the launcher, apps and the
-	// desktop. Keep the Go heap small and return memory to the OS eagerly.
-	debug.SetMemoryLimit(32 << 20)
-	debug.SetGCPercent(50)
 
 	addr := flag.String("addr", ":8686", "listen address")
 	extra := flag.String("also", ":80", "additional listen address (e.g. :80 so http://cardputerzero.local works); empty to disable")
 	fbPath := flag.String("fb", "/dev/fb0", "framebuffer device of the internal LCD")
 	kbdName := flag.String("kbd", "tca8418", "substring of the internal keyboard's input device name")
 	noAuth := flag.Bool("no-auth", false, "disable token check (development only)")
+	platformFlag := flag.String("platform", "auto", "auto, cp0 (CardputerZero) or generic (any other Linux machine)")
 	flag.Parse()
+	p, err := resolvePlatform(*platformFlag, *kbdName)
+	if err != nil {
+		log.Fatal(err)
+	}
+	platform = p
+	applyMemoryLimit()
 	// the launcher entry: same binary, started as zerodesk-cp0-screen (the
 	// package) or zerodesk-screen (a development install), or with `screen`
 	if b := filepath.Base(os.Args[0]); b == "zerodesk-cp0-screen" || b == "zerodesk-screen" || flag.Arg(0) == "screen" {
@@ -126,7 +128,7 @@ func main() {
 		}()
 	}
 	s.apps.keys = s.keys
-	s.apps.ensureLauncherRunning()
+	s.apps.ensureLauncherRunning() // CardputerZero only
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", s.handleLogin)
@@ -144,6 +146,7 @@ func main() {
 	mux.HandleFunc("PUT /api/pairing", s.auth(s.handlePairingPut))
 	mux.HandleFunc("GET /api/hosts", s.auth(s.handleHostsGet))
 	mux.HandleFunc("PUT /api/hosts", s.auth(s.handleHostsPut))
+	mux.HandleFunc("GET /api/capabilities", s.auth(s.handleCapabilities))
 	mux.HandleFunc("GET /api/wallpaper", s.auth(handleWallpaper))
 	mux.HandleFunc("GET /api/wallpaper/custom", s.auth(handleCustomWallpaperGet))
 	mux.HandleFunc("PUT /api/wallpaper/custom", s.auth(handleCustomWallpaperPut))
@@ -191,7 +194,10 @@ func main() {
 	mux.HandleFunc("POST /api/rec/stop", s.auth(handleRecStop))
 	mux.HandleFunc("POST /api/rec/pause", s.auth(handleRecPause))
 	mux.HandleFunc("GET /api/rec/status", s.auth(handleRecStatus))
-	mux.HandleFunc("GET /ws/screen", s.auth(s.handleScreenWS))
+	if isCP0() {
+		// the internal LCD; other machines have none (capabilities.go)
+		mux.HandleFunc("GET /ws/screen", s.auth(s.handleScreenWS))
+	}
 	mux.HandleFunc("GET /ws/term", s.auth(handleTermWS))
 	mux.HandleFunc("GET /ws/vnc", s.auth(s.handleVNCWS))
 	mux.HandleFunc("GET /api/webapps", s.auth(s.webapps.handleList))
@@ -204,10 +210,18 @@ func main() {
 	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
 		mux.HandleFunc(m+" /x/", s.webapps.handleCap)
 	}
-	mux.HandleFunc("GET /api/vapps", s.auth(s.vapps.handleList))
-	mux.HandleFunc("POST /api/vapps/start", s.auth(s.vapps.handleStart))
-	mux.HandleFunc("POST /api/vapps/stop", s.auth(s.vapps.handleStop))
-	mux.HandleFunc("GET /ws/vapp", s.auth(s.vapps.handleWS))
+	if isCP0() {
+		// virtual copies of the LCD for launcher apps (vapps.go)
+		mux.HandleFunc("GET /api/vapps", s.auth(s.vapps.handleList))
+		mux.HandleFunc("POST /api/vapps/start", s.auth(s.vapps.handleStart))
+		mux.HandleFunc("POST /api/vapps/stop", s.auth(s.vapps.handleStop))
+		mux.HandleFunc("GET /ws/vapp", s.auth(s.vapps.handleWS))
+	} else {
+		// answer clearly instead of falling through to the web UI's index.html
+		for _, p := range []string{"GET /ws/screen", "GET /api/vapps", "POST /api/vapps/start", "POST /api/vapps/stop", "GET /ws/vapp"} {
+			mux.HandleFunc(p, s.auth(notOnThisMachine))
+		}
+	}
 
 	sub, _ := fs.Sub(webFS, "web")
 	mux.Handle("GET /", staticHandler(sub))
@@ -219,7 +233,7 @@ func main() {
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	log.Printf("zerodesk listening on %s and %s (auth=%v)", *addr, *extra, !*noAuth)
+	log.Printf("zerodesk %s (%s) listening on %s and %s (auth=%v)", version, platform, *addr, *extra, !*noAuth)
 	log.Fatal(srv.ListenAndServe())
 }
 

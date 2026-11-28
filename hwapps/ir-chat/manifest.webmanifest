@@ -10,6 +10,7 @@
     "icons_dark": [{ "src": "icon-dark.webp", "sizes": "512x512", "type": "image/webp" }],
     "window": { "width": 440, "height": 520, "min_width": 340, "min_height": 400, "resizable": true, "titlebar": "app" },
     "permissions": [],
+    "requires": ["ir"],
     "backend": { "exec": ["zerodesk", "hw", "ir-chat"], "memory_max": "20M", "exclusive": true }
   }
 }

@@ -1,4 +1,5 @@
 import type { MsgKey } from '🍎/state/i18n.svelte.ts';
+import type { CapabilityKey } from '🍎/state/capabilities.svelte.ts';
 
 export type AppConfig = {
 	/** i18n key of the window / dock title */
@@ -23,6 +24,8 @@ export type AppConfig = {
 	dock_when_running?: boolean;
 	/** Hide the window chrome behind the content (content draws its own toolbar) */
 	transparent_titlebar?: boolean;
+	/** Only offered where the machine has this (GET /api/capabilities) */
+	requires?: CapabilityKey;
 };
 
 export const create_app_config = (et: AppConfig) =>

@@ -73,7 +73,9 @@ type webManifest struct {
 			Titlebar  string `json:"titlebar"`
 		} `json:"window"`
 		Permissions []string `json:"permissions"`
-		Backend     *struct {
+		// hardware the app needs (capabilities.go requirementMet); unmet = not listed
+		Requires []string `json:"requires"`
+		Backend  *struct {
 			Exec      []string `json:"exec"`
 			MemoryMax string   `json:"memory_max"`
 			Exclusive bool     `json:"exclusive"`
@@ -162,6 +164,10 @@ func loadWebApp(id, dir, deviceApp string) (*webApp, error) {
 	if m.ZeroDesk.Spec != webAppSpec {
 		return nil, fmt.Errorf("%s: unsupported zerodesk.spec %d", id, m.ZeroDesk.Spec)
 	}
+	// an app for hardware this machine lacks is treated like one that is not installed
+	if miss := missingRequirement(m.ZeroDesk.Requires); miss != "" {
+		return nil, fmt.Errorf("%s: requires %q: %w", id, miss, os.ErrNotExist)
+	}
 	a := &webApp{ID: id, DeviceApp: deviceApp, dir: real, manifest: m}
 	a.Name = m.ShortName
 	if a.Name == "" {
@@ -243,7 +249,9 @@ func loadWebApps() []*webApp {
 		}
 		a, err := loadWebApp(d.ID, d.WebDir, d.ID)
 		if err != nil {
-			log.Printf("webapp %v", err)
+			if !errors.Is(err, os.ErrNotExist) {
+				log.Printf("webapp %v", err)
+			}
 			continue
 		}
 		if a.Name == d.ID {

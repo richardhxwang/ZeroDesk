@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -15,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -64,7 +64,8 @@ func parseDesktop(path string) (desktopApp, bool) {
 	defer f.Close()
 	a := desktopApp{ID: strings.TrimSuffix(filepath.Base(path), ".desktop")}
 	inEntry := false
-	noDisplay := false
+	noDisplay, hidden := false, false
+	typ, tryExec := "", ""
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -102,9 +103,16 @@ func parseDesktop(path string) (desktopApp, bool) {
 			}
 		case "NoDisplay":
 			noDisplay = strings.EqualFold(strings.TrimSpace(v), "true")
+		case "Hidden":
+			hidden = strings.EqualFold(strings.TrimSpace(v), "true")
+		case "Type":
+			typ = strings.TrimSpace(v)
+		case "TryExec":
+			tryExec = strings.TrimSpace(v)
 		}
 	}
-	if a.Name == "" || a.Exec == "" || noDisplay {
+	// the launcher's own files often have no Type=; when present it must be an application
+	if a.Name == "" || a.Exec == "" || noDisplay || hidden || (typ != "" && typ != "Application") || !tryExecFound(tryExec) {
 		return desktopApp{}, false
 	}
 	if p := a.iconPath(); p != "" {
@@ -120,7 +128,11 @@ func parseDesktop(path string) (desktopApp, bool) {
 // iconPath resolves Icon= the way the launcher does (cp0_lvgl resolve_path):
 // absolute paths are used as is, everything else lives under
 // /usr/share/APPLaunch/share/images/ ("share/images/" prefix optional).
+// Other machines use the freedesktop icon lookup (xdgapps.go).
 func (a desktopApp) iconPath() string {
+	if !isCP0() {
+		return xdgIconPath(a.Icon, xdgDataDirs())
+	}
 	if a.Icon == "" || strings.Contains(a.Icon, "..") {
 		return ""
 	}
@@ -141,6 +153,16 @@ func (a desktopApp) iconPath() string {
 }
 
 func loadApps() []desktopApp {
+	if !isCP0() {
+		all := loadXDGApps(xdgDataDirs())
+		apps := all[:0]
+		for _, a := range all {
+			if a.ID != "zerodesk-cp0" && a.ID != "zerodesk" && a.ID != "zerodesk-linux" {
+				apps = append(apps, a)
+			}
+		}
+		return apps
+	}
 	files, _ := filepath.Glob(filepath.Join(appLaunchDir, "applications", "*.desktop"))
 	apps := make([]desktopApp, 0, len(files))
 	for _, f := range files {
@@ -185,6 +207,9 @@ func (m *appManager) handleIcon(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	w.Header().Set("ETag", tag)
+	// icons may be SVG from any package: never let one run as a page of this origin
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox")
 	if etagMatches(r, tag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
@@ -272,6 +297,10 @@ type foreground struct {
 }
 
 func (m *appManager) detectForeground() foreground {
+	if !isCP0() {
+		// no LCD and no launcher: nothing owns a screen this agent shows
+		return foreground{}
+	}
 	procs := allProcs()
 	self := os.Getpid()
 	launcher := 0
@@ -350,6 +379,9 @@ func systemctlUser(ctx context.Context, args ...string) error {
 }
 
 func (m *appManager) ensureLauncherRunning() {
+	if !isCP0() {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := systemctlUser(ctx, "start", launcherUnit); err != nil {
@@ -368,9 +400,9 @@ func (m *appManager) stopForeground(ctx context.Context) (bool, error) {
 	if target == 0 {
 		target = fg.PID
 	}
-	_ = syscall.Kill(-target, syscall.SIGTERM) // process group, if it leads one
-	_ = syscall.Kill(target, syscall.SIGTERM)
-	_ = syscall.Kill(fg.PID, syscall.SIGTERM)
+	killGroup(target, false) // process group, if it leads one
+	killPID(target, false)
+	killPID(fg.PID, false)
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, alive := readProc(fg.PID); !alive {
@@ -382,9 +414,9 @@ func (m *appManager) stopForeground(ctx context.Context) (bool, error) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	_ = syscall.Kill(-target, syscall.SIGKILL)
-	_ = syscall.Kill(target, syscall.SIGKILL)
-	_ = syscall.Kill(fg.PID, syscall.SIGKILL)
+	killGroup(target, true)
+	killPID(target, true)
+	killPID(fg.PID, true)
 	time.Sleep(200 * time.Millisecond)
 	if _, alive := readProc(fg.PID); alive {
 		// apps started through `sudo` run as root and ignore our signals:
@@ -424,13 +456,20 @@ func (m *appManager) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := m.open(r.Context(), a); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		status := http.StatusInternalServerError
+		if errors.Is(err, errNoGraphicalSession) {
+			status = http.StatusConflict
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (m *appManager) open(ctx context.Context, a desktopApp) error {
+	if !isCP0() {
+		return openInSession(a)
+	}
 	if f := strings.Fields(a.Exec); edition == "store" && len(f) > 0 && (f[0] == "sudo" || f[0] == "/usr/bin/sudo") {
 		// the Store edition never starts anything as root; the launcher can
 		return fmt.Errorf("this app runs as administrator; open it from the Zero's launcher")
@@ -454,7 +493,7 @@ func (m *appManager) open(ctx context.Context, a desktopApp) error {
 	cmd := exec.Command("/bin/sh", "-c", a.Exec)
 	cmd.Dir = appLaunchDir
 	cmd.Env = os.Environ()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = ownProcessGroup()
 	if err := cmd.Start(); err != nil {
 		m.ensureLauncherRunning()
 		return fmt.Errorf("start %s: %w", a.Name, err)
@@ -471,5 +510,31 @@ func (m *appManager) open(ctx context.Context, a desktopApp) error {
 		m.mu.Unlock()
 		m.ensureLauncherRunning()
 	}()
+	return nil
+}
+
+// openInSession starts a desktop app on a generic machine: in the user's
+// graphical session, detached from the agent so it outlives a restart. There
+// is no LCD to hand over and no launcher to stop.
+func openInSession(a desktopApp) error {
+	env := graphicalEnv()
+	if env == nil {
+		return errNoGraphicalSession
+	}
+	line := stripFieldCodes(a.Exec)
+	if line == "" {
+		return fmt.Errorf("%s has no command to run", a.Name)
+	}
+	cmd := exec.Command("/bin/sh", "-c", line)
+	if home, err := os.UserHomeDir(); err == nil {
+		cmd.Dir = home
+	}
+	cmd.Env = env
+	cmd.SysProcAttr = ownSession()
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start %s: %w", a.Name, err)
+	}
+	log.Printf("apps: started %s in the desktop session (pid %d)", a.Name, cmd.Process.Pid)
+	go func() { _ = cmd.Wait() }() // reap
 	return nil
 }

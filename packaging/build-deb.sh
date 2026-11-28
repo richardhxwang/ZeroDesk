@@ -13,7 +13,7 @@ REV="${2:-1}"
 mkdir -p agent/build packaging/build dist
 for ed in store full; do
 	tags=""; [ "$ed" = store ] && tags="-tags store"
-	(cd agent && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build $tags -trimpath -ldflags='-s -w' -o build/zerodesk-$ed .)
+	(cd agent && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build $tags -trimpath -ldflags="-s -w -X main.version=$VERSION" -o build/zerodesk-$ed .)
 done
 
 # ZD_VFB_SO=<file>: use a library already compiled on a device (deploy.sh

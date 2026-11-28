@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -73,6 +74,12 @@ func deviceIconInfo(p string) (iconInfo, bool) {
 		return v.(iconInfo), true
 	}
 	info := iconInfo{version: version, opaque: true}
+	if strings.EqualFold(filepath.Ext(p), ".svg") {
+		// freedesktop SVG icons are shapes on transparency; image.Decode cannot read them
+		info.opaque = false
+		iconInfos.Store(p, info)
+		return info, true
+	}
 	if f, err := os.Open(p); err == nil {
 		img, _, err := image.Decode(f)
 		f.Close()

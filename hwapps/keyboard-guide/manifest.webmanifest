@@ -10,6 +10,7 @@
     "icons_dark": [{ "src": "icon-dark.webp", "sizes": "512x512", "type": "image/webp" }],
     "window": { "width": 860, "height": 540, "min_width": 560, "min_height": 420, "resizable": true, "titlebar": "app" },
     "permissions": [],
+    "requires": ["cp0"],
     "backend": { "exec": ["zerodesk", "hw", "keyboard-guide"], "memory_max": "16M", "exclusive": false }
   }
 }

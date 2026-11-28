@@ -6,6 +6,7 @@
 	import { native_of, open_app, open_device_app } from '🍎/state/apps.svelte.ts';
 	import { show_context_menu } from '🍎/state/contextmenu.svelte.ts';
 	import { t } from '🍎/state/i18n.svelte.ts';
+	import { available } from '🍎/state/capabilities.svelte.ts';
 	import { DRAG_MIME, pin } from '🍎/state/launchpad.svelte.ts';
 
 	// Finder ▸ Applications: every app installed on the Zero, as icons.
@@ -57,7 +58,7 @@
 		selected = a.id;
 		show_context_menu(e, [
 			{ label: t('apps.open'), action: () => open(a) },
-			{ label: t('vapp.open_on_zero'), action: () => open_on_zero(a), break_after: true },
+			...(available('device_screen') ? [{ label: t('vapp.open_on_zero'), action: () => open_on_zero(a), break_after: true }] : []),
 			{ label: t('apps.keep_in_dock'), action: () => pin({ id: a.id, name: a.name }) },
 		]);
 	}

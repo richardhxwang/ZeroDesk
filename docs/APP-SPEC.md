@@ -69,12 +69,14 @@ Decisions:
 | `zerodesk.window` | Initial and minimum size in px, `resizable` (default `true`), `titlebar` (see §5) |
 | `zerodesk.permissions` | SDK capabilities the app may use (see §7). Unknown names are ignored |
 | `zerodesk.backend` | Optional device-side process (see §4) |
+| `zerodesk.requires` | Hardware the app needs. ZeroDesk lists the app only where every entry is met: `cp0` (the CardputerZero itself, for apps wired to its keyboard chip, Cap modules or pins), `camera` (any `/dev/video*`), `ir` (a kernel IR receiver in `/sys/class/rc` or `/dev/lirc*`). Unknown names count as unmet. Optional; default: no requirement |
 
 Decisions:
 - **Reuse the W3C manifest** rather than a new file format: it is what web developers already write, bundlers and PWA tooling generate it, and its `icons`/`categories`/`start_url` members cover most of what we need. ZeroDesk-specific members live under one namespaced key so the rest stays standard.
 - **Dark icons as `zerodesk.icons_dark`.** The W3C manifest has no dark-icon member; ZeroDesk shows light and dark icon variants everywhere, so it needs one.
 - **Store categories, not freedesktop categories,** because they are what cp0 users see in the store.
 - **Sizes in px with min sizes,** matching ZeroDesk's own window configs.
+- **`requires` hides the app instead of failing when opened.** ZeroDesk also runs on Linux machines that are not a CardputerZero (`GET /api/capabilities`); an app for hardware a machine lacks is treated as not installed there. Unknown names stay hidden so an app written for a newer ZeroDesk does not appear broken on an older one.
 
 ## 4. Backend (optional)
 
