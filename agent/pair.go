@@ -329,7 +329,7 @@ func (s *server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	p.expires, p.cancel = now.Add(pairTimeout), cancel
 	p.mu.Unlock()
 
-	go s.runPairing(ctx, cancel, id, code, ip, lang, confirm)
+	go s.runPairing(ctx, cancel, id, code, ip, requesterLabel(ip, r.UserAgent()), lang, confirm)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "code": code, "expiresIn": int(pairTimeout.Seconds()), "confirm": confirm})
 }
 
@@ -337,7 +337,7 @@ func (s *server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 // restored the screen before the next one paints.
 var pairLock sync.Mutex
 
-func (s *server) runPairing(ctx context.Context, cancel context.CancelFunc, id, code, ip, lang, confirm string) {
+func (s *server) runPairing(ctx context.Context, cancel context.CancelFunc, id, code, ip, who, lang, confirm string) {
 	defer cancel()
 	pairLock.Lock()
 	defer pairLock.Unlock()
@@ -373,7 +373,7 @@ func (s *server) runPairing(ctx context.Context, cancel context.CancelFunc, id, 
 	if okOnly {
 		show = code
 	}
-	overlay, err := newFBOverlay(s.fbPath, len(code), show, ip, lang)
+	overlay, err := newFBOverlay(s.fbPath, len(code), show, who, lang)
 	if err == nil {
 		ok, err = waitForAnswer(ctx, s.kbdMatch, overlay, code, okOnly)
 		_ = overlay.restore()
