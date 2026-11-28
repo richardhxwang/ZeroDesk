@@ -52,7 +52,7 @@
 	// running apps that are not kept: device windows, native rewrites and web-app windows
 	const running = $derived([
 		...Object.entries(apps_config)
-			.filter(([id, c]) => c.dock_when_running && apps.open[id] && !(c.native_for && kept_device.has(c.native_for)))
+			.filter(([id, c]) => c.dock_when_running && apps.open[id] && !(c.native_for && [c.native_for].flat().some((d) => kept_device.has(d))))
 			.map(([id]) => id),
 		...Object.keys(web_windows).filter((w) => {
 			const dev = web_apps[w.slice(4)]?.device_app;
