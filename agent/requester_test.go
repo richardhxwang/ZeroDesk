@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image"
 	"testing"
 
 	"golang.org/x/image/font"
@@ -49,5 +50,21 @@ func TestPromptTitleFitsScreen(t *testing.T) {
 	}
 	if got := fitTitle(small, "Connect", "Chrome · macOS · 192.168.1.23", 1000); got != "Connect · Chrome · macOS · 192.168.1.23" {
 		t.Errorf("short title changed: %q", got)
+	}
+}
+
+func TestPromptWithQRFits(t *testing.T) {
+	q := qrLoginURL("192.168.100.234", false, "abcdefghijklmnop")
+	for _, lang := range []string{"en", "zh"} {
+		f, err := loadFont(lang)
+		if err != nil {
+			t.Skip("font:", err)
+		}
+		for _, show := range []string{"", "4821"} {
+			img := image.NewRGBA(image.Rect(0, 0, 320, 170))
+			if !drawPromptWithQR(img, f, promptFor(lang), lang, "", 4, show, "Chrome · macOS · 192.168.1.23", q, "cardputerzero.local:8686") {
+				t.Errorf("%s show=%q: the prompt with a QR code did not fit 320x170", lang, show)
+			}
+		}
 	}
 }

@@ -17,7 +17,7 @@ func TestRenderPrompt(t *testing.T) {
 		if name == "en_ok" { // pairing set to "press OK": the device shows the code
 			lang, show = "en", "4821"
 		}
-		buf, err := renderPrompt(320, 170, "48", 4, show, "192.168.1.23", lang)
+		buf, err := renderPrompt(320, 170, "48", 4, show, "192.168.1.23", lang, "", "")
 		if err != nil {
 			t.Fatalf("%s: %v", lang, err)
 		}

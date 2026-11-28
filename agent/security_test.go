@@ -73,92 +73,30 @@ func TestSessionExpires(t *testing.T) {
 	}
 }
 
-// A browser signed in under 0.4.x (zd_token cookie) stays signed in: its
-// first GET /api/session turns the cookie into its own session, other calls
-// pass without creating sessions, and the sign-in page is never shown.
-func TestOldCookieCarriesOver(t *testing.T) {
+// An old zd_token cookie (0.4.x) no longer signs in, even with the right
+// token: it is cleared and the sign-in page is told why.
+func TestOldCookieNoLongerSignsIn(t *testing.T) {
 	s := newTestServer(t)
-	cookies := func(w *httptest.ResponseRecorder) map[string]*http.Cookie {
-		m := map[string]*http.Cookie{}
-		for _, c := range w.Result().Cookies() {
-			m[c.Name] = c
-		}
-		return m
-	}
-	// calls made alongside the first one: allowed, no session minted
-	for i := 0; i < 3; i++ {
-		r := httptest.NewRequest("GET", "/api/sys", nil)
-		r.AddCookie(&http.Cookie{Name: legacyCookie, Value: s.token})
-		w := httptest.NewRecorder()
-		if _, ok := s.authenticate(w, r); !ok {
-			t.Fatal("a 0.4 browser was signed out on upgrade")
-		}
-		if c := cookies(w); c[noticeCookie] != nil || c[sessionCookie] != nil {
-			t.Fatalf("side call set cookies: %v", c)
-		}
-	}
-	if n := len(s.sessions.list()); n != 0 {
-		t.Fatalf("side calls created %d sessions", n)
-	}
-	r := httptest.NewRequest("GET", "/api/session", nil)
+	r := httptest.NewRequest("GET", "/api/sys", nil)
 	r.AddCookie(&http.Cookie{Name: legacyCookie, Value: s.token})
 	w := httptest.NewRecorder()
-	r2, ok := s.authenticate(w, r)
-	if !ok {
-		t.Fatal("0.4 sign-in not carried over")
+	if _, ok := s.authenticate(w, r); ok {
+		t.Fatal("old zd_token cookie still signs in")
 	}
-	if rec, has := sessionFrom(r2); !has || rec.Method != "upgrade" {
-		t.Fatalf("request not tied to the new session: %+v %v", rec, has)
-	}
-	c := cookies(w)
-	if c[sessionCookie] == nil || c[legacyCookie] == nil || c[legacyCookie].MaxAge >= 0 || c[noticeCookie] != nil && c[noticeCookie].MaxAge >= 0 {
-		t.Fatalf("cookies after carry-over: %v", c)
-	}
-	if n := len(s.sessions.list()); n != 1 {
-		t.Fatalf("%d sessions after carry-over, want 1", n)
-	}
-	// the new session works on its own
-	r3 := httptest.NewRequest("GET", "/api/sys", nil)
-	r3.AddCookie(&http.Cookie{Name: sessionCookie, Value: c[sessionCookie].Value})
-	if _, ok := s.authenticate(httptest.NewRecorder(), r3); !ok {
-		t.Fatal("carried-over session refused")
-	}
-}
-
-// Once Sign Out All has replaced the token, an old zd_token cookie no longer
-// signs in: it is cleared and the sign-in page is told why.
-func TestStaleOldCookieRefused(t *testing.T) {
-	s := newTestServer(t)
-	t.Setenv("HOME", t.TempDir())
-	if err := os.MkdirAll(filepath.Join(os.Getenv("HOME"), ".config", "zerodesk"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	old := s.token
-	if err := s.rotateToken(); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{"/api/session", "/api/sys"} {
-		r := httptest.NewRequest("GET", path, nil)
-		r.AddCookie(&http.Cookie{Name: legacyCookie, Value: old})
-		w := httptest.NewRecorder()
-		if _, ok := s.authenticate(w, r); ok {
-			t.Fatalf("%s: replaced token still signs in through zd_token", path)
+	var cleared, notice bool
+	for _, c := range w.Result().Cookies() {
+		if c.Name == legacyCookie && c.MaxAge < 0 {
+			cleared = true
 		}
-		var cleared, notice bool
-		for _, c := range w.Result().Cookies() {
-			if c.Name == legacyCookie && c.MaxAge < 0 {
-				cleared = true
-			}
-			if c.Name == noticeCookie && c.Value == noticeUpgraded && !c.HttpOnly {
-				notice = true
-			}
+		if c.Name == noticeCookie && c.Value == noticeUpgraded && !c.HttpOnly {
+			notice = true
 		}
-		if !cleared || !notice {
-			t.Fatalf("%s: cookie cleared %v, notice %v", path, cleared, notice)
-		}
+	}
+	if !cleared || !notice {
+		t.Fatalf("cookie cleared %v, notice for the sign-in page %v", cleared, notice)
 	}
 	if len(s.sessions.list()) != 0 {
-		t.Fatal("a session was created from a stale cookie")
+		t.Fatal("a session was created from the old cookie")
 	}
 	// signing in again clears the notice
 	lr := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"token":"`+s.token+`"}`))
@@ -392,5 +330,94 @@ func TestActiveFilesDownload(t *testing.T) {
 		if activeContent(n) {
 			t.Errorf("%s forced to download", n)
 		}
+	}
+}
+
+// The browser that asked last gets a new code at once after a reload or an
+// expired code; another browser at the same address still waits, and so
+// does the same browser once its request was denied on the device.
+func TestPairOwnerRenewsWithoutCooldown(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	s := newTestServer(t)
+	start := func(cookie string) (int, string) {
+		r := httptest.NewRequest("POST", "/api/pair/start", strings.NewReader(`{}`))
+		r.RemoteAddr = "192.168.1.10:5000"
+		if cookie != "" {
+			r.AddCookie(&http.Cookie{Name: pairOwnerCookie, Value: cookie})
+		}
+		w := httptest.NewRecorder()
+		s.handlePairStart(w, r)
+		for _, c := range w.Result().Cookies() {
+			if c.Name == pairOwnerCookie {
+				if !c.HttpOnly {
+					t.Fatal("pairing cookie readable by scripts")
+				}
+				return w.Code, c.Value
+			}
+		}
+		return w.Code, ""
+	}
+	end := func(denied bool) { // the prompt left the screen
+		s.pair.mu.Lock()
+		if s.pair.cancel != nil {
+			s.pair.cancel()
+		}
+		s.pair.id, s.pair.cancel, s.pair.denied = "", nil, denied
+		s.pair.mu.Unlock()
+	}
+	code, mine := start("")
+	if code != http.StatusOK || mine == "" {
+		t.Fatalf("first request: %d, cookie %q", code, mine)
+	}
+	end(false)               // reload (cancel) or expiry
+	for i := 0; i < 8; i++ { // more than the attempt limit
+		if code, _ := start(mine); code != http.StatusOK {
+			t.Fatalf("renewal %d by the same browser: %d", i, code)
+		}
+		end(false)
+	}
+	if code, _ := start(""); code != http.StatusTooManyRequests {
+		t.Fatalf("another browser at the same address skipped the cooldown: %d", code)
+	}
+	if code, _ := start(strings.Repeat("ab", 16)); code != http.StatusTooManyRequests {
+		t.Fatalf("a made-up pairing cookie skipped the cooldown: %d", code)
+	}
+	// denied on the device: the same browser waits like anyone else
+	s.pair.mu.Lock()
+	s.pair.owner, s.pair.denied = mine, true
+	s.pair.mu.Unlock()
+	if code, _ := start(mine); code != http.StatusTooManyRequests {
+		t.Fatalf("a denied browser asked again at once: %d", code)
+	}
+}
+
+// When the browser that asked to pair signs in by scanning the device's QR
+// code instead, its prompt is put away; another address's prompt stays.
+func TestQRSignInEndsOwnPrompt(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	s := newTestServer(t)
+	scan := func(ip string) {
+		k, err := currentQRKey(qrKeyPath(), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("GET", "/q/"+k.key, nil)
+		r.SetPathValue("key", k.key)
+		r.RemoteAddr = ip + ":5000"
+		s.handleQRLogin(httptest.NewRecorder(), r)
+	}
+	cancelled := false
+	s.pair.ip, s.pair.id, s.pair.expires, s.pair.cancel = "192.168.1.10", "x", time.Now().Add(time.Minute), func() { cancelled = true }
+	scan("192.168.1.11")
+	if cancelled || s.pair.id != "x" {
+		t.Fatal("a phone at another address put away someone else's prompt")
+	}
+	scan("192.168.1.10")
+	if !cancelled || s.pair.id != "" {
+		t.Fatal("the asking browser signed in by QR but its prompt stayed up")
+	}
+	if n := len(s.sessions.list()); n != 2 {
+		t.Fatalf("%d sessions, want 2", n)
 	}
 }

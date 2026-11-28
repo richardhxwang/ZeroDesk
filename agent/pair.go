@@ -27,10 +27,12 @@ import (
 // did not start cannot be approved by a stray Enter.
 //
 // One request waits at a time. A browser can replace its own request only by
-// naming it (its id), not just by coming from the same address, since
-// browsers behind one proxy share an address. A new prompt from an address
-// needs pairCooldown since its last one, however that one ended; each
-// address can also start only a few per ten minutes.
+// naming it (its id, or its pairing cookie), not just by coming from the
+// same address, since browsers behind one proxy share an address. A new
+// prompt from an address needs pairCooldown since its last one, however
+// that one ended, and each address can start only a few per ten minutes;
+// the browser that asked last is exempt (a reload, an expired code) until
+// someone denies it on the device.
 
 const (
 	pairTimeout  = 60 * time.Second
@@ -62,6 +64,24 @@ type pairState struct {
 	// one is not shown before pairCooldown after that, even when it replaces
 	// a request that was still waiting
 	lastEnd map[string]time.Time
+	// owner: the pairing cookie of the browser that started the latest
+	// prompt. While that prompt was not denied, the same browser asking
+	// again (after a reload or once its code expired) gets a new code at
+	// once: the cooldown and the attempt limit are for other computers.
+	owner string
+}
+
+// pairOwnerCookie names the browser that asked, across reloads. It carries
+// no credential: it only lets a browser renew its own request.
+const pairOwnerCookie = "zd_pairer"
+
+func pairOwnerOf(r *http.Request) string {
+	if c, err := r.Cookie(pairOwnerCookie); err == nil && len(c.Value) == 32 {
+		if _, err := hex.DecodeString(c.Value); err == nil {
+			return c.Value
+		}
+	}
+	return ""
 }
 
 func randomCode() string {
@@ -277,11 +297,18 @@ func (s *server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := clientIP(r)
 	now := time.Now()
+	owner := pairOwnerOf(r)
+	if owner == "" {
+		owner = randomHex(16)
+	}
+	http.SetCookie(w, &http.Cookie{Name: pairOwnerCookie, Value: owner, Path: "/api/pair/", MaxAge: 86400, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 
 	p := &s.pair
 	p.mu.Lock()
 	pending := p.cancel != nil && now.Before(p.expires)
-	own := pending && p.ip == ip && body.Replace != "" && body.Replace == p.id
+	// the browser that asked last, while nobody denied it on the device
+	renew := p.owner != "" && p.owner == owner && p.ip == ip && !p.denied
+	own := pending && p.ip == ip && (renew || body.Replace != "" && body.Replace == p.id)
 	// One prompt at a time: only the browser that started it can replace it.
 	if pending && !own {
 		wait := p.expires.Sub(now)
@@ -292,15 +319,17 @@ func (s *server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	}
 	// A new prompt from this address needs pairCooldown since its last one,
 	// however that one ended (denied, cancelled, expired).
-	if last, ok := p.lastPrompt[ip]; ok && now.Sub(last) < pairCooldown {
+	if last, ok := p.lastPrompt[ip]; ok && !renew && now.Sub(last) < pairCooldown {
 		p.mu.Unlock()
 		writeRetryAfterReason(w, pairCooldown-now.Sub(last), "cooldown")
 		return
 	}
-	if ok, wait := s.pairLimit.allow(ip, now); !ok {
-		p.mu.Unlock()
-		writeRetryAfter(w, wait)
-		return
+	if !renew {
+		if ok, wait := s.pairLimit.allow(ip, now); !ok {
+			p.mu.Unlock()
+			writeRetryAfter(w, wait)
+			return
+		}
 	}
 	if p.lastPrompt == nil {
 		p.lastPrompt = map[string]time.Time{}
@@ -324,20 +353,39 @@ func (s *server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	// the browser and the device follow the same mode for this request,
 	// even if the setting changes while it waits
 	confirm := loadPairSettings().Confirm
-	p.id, p.code, p.ip, p.confirm = id, code, ip, confirm
+	p.id, p.code, p.ip, p.confirm, p.owner = id, code, ip, confirm, owner
 	p.approved, p.denied, p.unavailable = false, false, false
 	p.expires, p.cancel = now.Add(pairTimeout), cancel
 	p.mu.Unlock()
 
-	go s.runPairing(ctx, cancel, id, code, ip, requesterLabel(ip, r.UserAgent()), lang, confirm)
+	go s.runPairing(ctx, cancel, id, code, ip, requesterLabel(ip, r.UserAgent()), lang, confirm, renew)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "code": code, "expiresIn": int(pairTimeout.Seconds()), "confirm": confirm})
+}
+
+// pairSignInQR is the sign-in link the prompt shows as a QR code (the same
+// one-time key as the launcher entry's screen) and the address to show
+// under it. Either may be empty.
+func pairSignInQR() (qr, addr string) {
+	info := gatherScreenInfo()
+	addr = info.Host
+	if !info.Port80 {
+		addr += ":8686"
+	}
+	if len(info.Addrs) == 0 {
+		return "", addr
+	}
+	k, err := currentQRKey(qrKeyPath(), time.Now())
+	if err != nil {
+		return "", addr
+	}
+	return qrLoginURL(info.Addrs[0], info.Port80, k.key), addr
 }
 
 // pairLock serialises device prompts so a replaced request has fully
 // restored the screen before the next one paints.
 var pairLock sync.Mutex
 
-func (s *server) runPairing(ctx context.Context, cancel context.CancelFunc, id, code, ip, who, lang, confirm string) {
+func (s *server) runPairing(ctx context.Context, cancel context.CancelFunc, id, code, ip, who, lang, confirm string, renew bool) {
 	defer cancel()
 	pairLock.Lock()
 	defer pairLock.Unlock()
@@ -347,7 +395,7 @@ func (s *server) runPairing(ctx context.Context, cancel context.CancelFunc, id, 
 	s.pair.mu.Lock()
 	ended, hadPrompt := s.pair.lastEnd[ip]
 	s.pair.mu.Unlock()
-	if wait := pairCooldown - time.Since(ended); hadPrompt && wait > 0 {
+	if wait := pairCooldown - time.Since(ended); hadPrompt && !renew && wait > 0 {
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
@@ -373,7 +421,8 @@ func (s *server) runPairing(ctx context.Context, cancel context.CancelFunc, id, 
 	if okOnly {
 		show = code
 	}
-	overlay, err := newFBOverlay(s.fbPath, len(code), show, who, lang)
+	qr, addr := pairSignInQR()
+	overlay, err := newFBOverlay(s.fbPath, len(code), show, who, lang, qr, addr)
 	if err == nil {
 		ok, err = waitForAnswer(ctx, s.kbdMatch, overlay, code, okOnly)
 		_ = overlay.restore()

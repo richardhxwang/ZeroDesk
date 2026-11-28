@@ -193,7 +193,7 @@ func (s *server) rotateToken() error {
 }
 
 // authenticate finds what authorises r: a browser session (zd_session), an
-// old zd_token cookie (exchanged for a session, see below), or the access
+// old zd_token cookie (exchanged for a session on the spot), or the access
 // token in X-ZeroDesk-Token (scripts). It may set cookies on w.
 func (s *server) authenticate(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
 	r2, status := s.authenticateStatus(w, r)
@@ -214,26 +214,11 @@ func (s *server) authenticateStatus(w http.ResponseWriter, r *http.Request) (*ht
 			return r.WithContext(withSession(r.Context(), rec)), 0
 		}
 	}
-	// Up to 0.4.x a browser kept the device access token in zd_token. A
-	// browser signed in then stays signed in: the cookie proves what the
-	// access token proves, which still signs in on its own. On the page's
-	// first call (GET /api/session) it becomes this browser's own session,
-	// listed in Settings and signed out one by one, and the cookie is
-	// cleared; other calls made at the same moment pass without minting
-	// sessions of their own. Once Sign Out All has replaced the token the
-	// cookie is refused, and the sign-in page says why.
+	// Up to 0.4.x a browser kept the device access token in zd_token. That
+	// cookie no longer signs anyone in (it was the same for every browser and
+	// could not be signed out): the browser pairs once more, and the sign-in
+	// page says why.
 	if c, err := r.Cookie(legacyCookie); err == nil && c.Value != "" {
-		if s.validToken(c.Value) && requestHost(r) != zagentHost {
-			if r.Method == http.MethodGet && r.URL.Path == "/api/session" {
-				rec, err := s.issueSession(w, r, "upgrade", "", func() bool { return s.validToken(c.Value) })
-				if err == nil {
-					log.Printf("auth: a 0.4 sign-in carried over (%s)", clientIP(r))
-					return r.WithContext(withSession(r.Context(), rec)), 0
-				}
-				log.Printf("auth: carrying over a 0.4 sign-in: %v", err)
-			}
-			return r, 0
-		}
 		clearCookie(w, legacyCookie)
 		setNotice(w, noticeUpgraded)
 	}

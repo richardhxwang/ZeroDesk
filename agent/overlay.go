@@ -123,7 +123,7 @@ func fitTitle(fc font.Face, title, who string, maxW int) string {
 	return title
 }
 
-func renderPrompt(w, h int, typed string, slots int, show, from, lang string) ([]byte, error) {
+func renderPrompt(w, h int, typed string, slots int, show, from, lang, qr, addr string) ([]byte, error) {
 	f, err := loadFont(lang)
 	if err != nil {
 		return nil, fmt.Errorf("font: %w", err)
@@ -131,6 +131,13 @@ func renderPrompt(w, h int, typed string, slots int, show, from, lang string) ([
 	t := promptFor(lang)
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{14, 14, 16, 255}), image.Point{}, draw.Src)
+	if qr != "" {
+		if drawPromptWithQR(img, f, t, lang, typed, slots, show, from, qr, addr) {
+			return toRGB565(img), nil
+		}
+		// the code did not fit: the prompt without it
+		draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{14, 14, 16, 255}), image.Point{}, draw.Src)
+	}
 
 	dim := color.RGBA{142, 142, 147, 255}
 	white := color.RGBA{242, 242, 243, 255}
@@ -193,6 +200,82 @@ func renderPrompt(w, h int, typed string, slots int, show, from, lang string) ([
 	return out, nil
 }
 
+// drawPromptWithQR lays the prompt out in two columns: who is asking, the
+// code and the keys on the left; on the right a sign-in QR code, so a phone
+// can sign in by scanning instead of typing; the address along the bottom.
+// It reports false when the code does not fit.
+func drawPromptWithQR(img *image.RGBA, f *opentype.Font, t promptText, lang, typed string, slots int, show, from, qr, addr string) bool {
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	dim := color.RGBA{142, 142, 147, 255}
+	white := color.RGBA{242, 242, 243, 255}
+	small := face(f, 12)
+	keyFace := face(f, 11)
+
+	side := h - 48
+	box, err := drawQR(img, image.Rect(w-10-side, 12, w-10, 12+side), qr, 2)
+	if err != nil || box.Dx() < 90 {
+		return false
+	}
+	drawCentered(img, small, screenTextFor(lang).scan, (box.Min.X+box.Max.X)/2, box.Max.Y+17, white)
+
+	left, right := 14, box.Min.X-12
+	colW := right - left
+	drawText(img, small, fitTitle(small, t.title, from, colW), left, 24, dim)
+
+	question := t.question
+	digits := []rune(typed)
+	if show != "" {
+		question, digits, slots = t.confirm, []rune(show), len([]rune(show))
+	}
+	qf := small
+	for size := 15.0; size >= 11; size-- {
+		if qf = face(f, size); textWidth(qf, question) <= colW {
+			break
+		}
+	}
+	drawText(img, qf, question, left, 50, white)
+
+	const gap, slotH = 7, 42
+	slotW := min(38, (colW-(slots-1)*gap)/slots)
+	if slotW < 24 {
+		return false
+	}
+	codeFace := face(f, 28)
+	x := left
+	for i := 0; i < slots; i++ {
+		bg := color.RGBA{38, 38, 42, 255}
+		if show == "" && i == len(digits) {
+			bg = color.RGBA{58, 58, 62, 255}
+		}
+		fillRoundRect(img, image.Rect(x, 62, x+slotW, 62+slotH), 8, bg)
+		if i < len(digits) {
+			drawCentered(img, codeFace, string(digits[i]), x+slotW/2, 62+slotH/2+10, white)
+		}
+		x += slotW + gap
+	}
+
+	hint := func(key, label string, at int) int {
+		kw := textWidth(keyFace, key) + 14
+		fillRoundRect(img, image.Rect(at, 118, at+kw, 138), 5, color.RGBA{58, 58, 62, 255})
+		drawCentered(img, keyFace, key, at+kw/2, 132, white)
+		drawText(img, small, label, at+kw+6, 133, dim)
+		return kw + 6 + textWidth(small, label)
+	}
+	at := left + hint("OK", t.allow, left) + 16
+	hint(t.cancelKey, t.deny, at)
+
+	if addr != "" {
+		af := small
+		for size := 12.0; size >= 9; size-- {
+			if af = face(f, size); textWidth(af, addr) <= colW {
+				break
+			}
+		}
+		drawText(img, af, addr, left, h-12, dim)
+	}
+	return true
+}
+
 // fbOverlay paints a prompt over the LCD and can restore what was there.
 type fbOverlay struct {
 	path  string
@@ -203,19 +286,21 @@ type fbOverlay struct {
 	show  string
 	from  string
 	lang  string
+	qr    string
+	addr  string
 }
 
-func newFBOverlay(path string, slots int, show, from, lang string) (*fbOverlay, error) {
+func newFBOverlay(path string, slots int, show, from, lang, qr, addr string) (*fbOverlay, error) {
 	h := &screenHub{fbPath: path}
 	geo, err := h.geometry()
 	if err != nil {
 		return nil, err
 	}
-	frame, err := renderPrompt(geo.width, geo.height, "", slots, show, from, lang)
+	frame, err := renderPrompt(geo.width, geo.height, "", slots, show, from, lang, qr, addr)
 	if err != nil {
 		return nil, err
 	}
-	o := &fbOverlay{path: path, geo: geo, frame: frame, slots: slots, show: show, from: from, lang: lang}
+	o := &fbOverlay{path: path, geo: geo, frame: frame, slots: slots, show: show, from: from, lang: lang, qr: qr, addr: addr}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -255,7 +340,7 @@ func writeFB(path string, geo fbGeometry, rows func(y int) []byte) error {
 
 // setTyped redraws the prompt with the digits typed so far.
 func (o *fbOverlay) setTyped(typed string) error {
-	frame, err := renderPrompt(o.geo.width, o.geo.height, typed, o.slots, o.show, o.from, o.lang)
+	frame, err := renderPrompt(o.geo.width, o.geo.height, typed, o.slots, o.show, o.from, o.lang, o.qr, o.addr)
 	if err != nil {
 		return err
 	}
