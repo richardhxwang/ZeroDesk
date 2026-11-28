@@ -40,6 +40,8 @@ type desktopApp struct {
 	IconOpaque bool   `json:"iconOpaque"`
 	// X-ZeroDesk-Web: directory with a ZeroDesk web UI (docs/APP-SPEC.md)
 	WebDir string `json:"-"`
+	// the .desktop file itself: generic machines hand it to the desktop's launcher
+	File string `json:"-"`
 }
 
 // appManager starts apps from the web the same way the launcher does:
@@ -57,12 +59,12 @@ type appManager struct {
 func newAppManager() *appManager { return &appManager{} }
 
 func parseDesktop(path string) (desktopApp, bool) {
-	f, err := os.Open(path)
+	f, _, err := openRegular(path)
 	if err != nil {
 		return desktopApp{}, false
 	}
 	defer f.Close()
-	a := desktopApp{ID: strings.TrimSuffix(filepath.Base(path), ".desktop")}
+	a := desktopApp{ID: strings.TrimSuffix(filepath.Base(path), ".desktop"), File: path}
 	inEntry := false
 	noDisplay, hidden := false, false
 	typ, tryExec := "", ""
@@ -111,10 +113,21 @@ func parseDesktop(path string) (desktopApp, bool) {
 			tryExec = strings.TrimSpace(v)
 		}
 	}
-	// the launcher's own files often have no Type=; when present it must be an application
-	if a.Name == "" || a.Exec == "" || noDisplay || hidden || (typ != "" && typ != "Application") || !tryExecFound(tryExec) {
+	if a.Name == "" || a.Exec == "" || noDisplay {
 		return desktopApp{}, false
 	}
+	// the freedesktop rules apply to generic machines only: the launcher's own
+	// files often have no Type= and are listed exactly as before
+	if !isCP0() && (hidden || typ != "Application" || !tryExecFound(tryExec)) {
+		return desktopApp{}, false
+	}
+	a.setIcon()
+	return a, true
+}
+
+// setIcon fills in the icon fields for the app's current ID.
+func (a *desktopApp) setIcon() {
+	a.HasIcon, a.IconURL, a.IconOpaque = false, "", false
 	if p := a.iconPath(); p != "" {
 		if info, ok := deviceIconInfo(p); ok {
 			a.HasIcon = true
@@ -122,7 +135,6 @@ func parseDesktop(path string) (desktopApp, bool) {
 			a.IconOpaque = info.opaque
 		}
 	}
-	return a, true
 }
 
 // iconPath resolves Icon= the way the launcher does (cp0_lvgl resolve_path):
@@ -155,7 +167,7 @@ func (a desktopApp) iconPath() string {
 func loadApps() []desktopApp {
 	if !isCP0() {
 		all := loadXDGApps(xdgDataDirs())
-		apps := all[:0]
+		apps := make([]desktopApp, 0, len(all)) // an empty list, never JSON null
 		for _, a := range all {
 			if a.ID != "zerodesk-cp0" && a.ID != "zerodesk" && a.ID != "zerodesk-linux" {
 				apps = append(apps, a)
@@ -207,14 +219,12 @@ func (m *appManager) handleIcon(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	w.Header().Set("ETag", tag)
-	// icons may be SVG from any package: never let one run as a page of this origin
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "sandbox")
 	if etagMatches(r, tag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	http.ServeFile(w, r, p)
+	// icons may be SVG from any package
+	serveUntrustedFile(w, r, p)
 }
 
 // --- foreground detection ---------------------------------------------------
@@ -457,7 +467,7 @@ func (m *appManager) handleOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := m.open(r.Context(), a); err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, errNoGraphicalSession) {
+		if errors.Is(err, errNoGraphicalSession) || errors.Is(err, errNoLauncher) {
 			status = http.StatusConflict
 		}
 		writeJSON(w, status, map[string]string{"error": err.Error()})
@@ -467,12 +477,15 @@ func (m *appManager) handleOpen(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *appManager) open(ctx context.Context, a desktopApp) error {
-	if !isCP0() {
-		return openInSession(a)
-	}
 	if f := strings.Fields(a.Exec); edition == "store" && len(f) > 0 && (f[0] == "sudo" || f[0] == "/usr/bin/sudo") {
 		// the Store edition never starts anything as root; the launcher can
+		if !isCP0() {
+			return fmt.Errorf("this app runs as administrator; ZeroDesk does not start it")
+		}
 		return fmt.Errorf("this app runs as administrator; open it from the Zero's launcher")
+	}
+	if !isCP0() {
+		return openInSession(a)
 	}
 	if _, err := m.stopForeground(ctx); err != nil {
 		return err
@@ -513,28 +526,102 @@ func (m *appManager) open(ctx context.Context, a desktopApp) error {
 	return nil
 }
 
-// openInSession starts a desktop app on a generic machine: in the user's
-// graphical session, detached from the agent so it outlives a restart. There
-// is no LCD to hand over and no launcher to stop.
+var errNoLauncher = errors.New("this machine has no desktop launcher (gio or gtk-launch)")
+
+// launchTimeout bounds the launcher: gio returns once the app has started
+// (or failed to), it does not wait for the app.
+const launchTimeout = 15 * time.Second
+
+// openInSession opens a desktop app on a generic machine in the user's
+// graphical session through the desktop's own launcher, which knows Exec=
+// field codes, D-Bus activation and the rest of the Desktop Entry spec. When
+// the user's systemd answers, the launch runs in its own scope there, so the
+// app outlives a restart of ZeroDesk's service. There is no LCD to hand over
+// and no launcher to stop.
 func openInSession(a desktopApp) error {
 	env := graphicalEnv()
 	if env == nil {
 		return errNoGraphicalSession
 	}
-	line := stripFieldCodes(a.Exec)
-	if line == "" {
-		return fmt.Errorf("%s has no command to run", a.Name)
+	var argv []string
+	switch {
+	case a.File != "" && onPath("gio"):
+		argv = []string{"gio", "launch", a.File}
+	case onPath("gtk-launch"):
+		argv = []string{"gtk-launch", a.ID}
+	default:
+		return errNoLauncher
 	}
-	cmd := exec.Command("/bin/sh", "-c", line)
-	if home, err := os.UserHomeDir(); err == nil {
-		cmd.Dir = home
+	if onPath("systemd-run") && userManagerAnswers() {
+		// a timestamp, not a counter: scopes of apps opened before a restart still exist
+		unit := fmt.Sprintf("zerodesk-app-%s-%d", unitSafe(a.ID), time.Now().UnixNano())
+		scoped := append([]string{"systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit=" + unit, "--"}, argv...)
+		out, err := runLauncher(scoped, env)
+		if err == nil {
+			log.Printf("apps: opened %s in %s", a.Name, unit)
+			return nil
+		}
+		if !strings.Contains(out, "transient scope unit") {
+			return fmt.Errorf("open %s: %s", a.Name, launchError(err, out))
+		}
+		log.Printf("apps: systemd-run: %s; opening %s directly", out, a.Name)
 	}
-	cmd.Env = env
-	cmd.SysProcAttr = ownSession()
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start %s: %w", a.Name, err)
+	if out, err := runLauncher(argv, env); err != nil {
+		return fmt.Errorf("open %s: %s", a.Name, launchError(err, out))
 	}
-	log.Printf("apps: started %s in the desktop session (pid %d)", a.Name, cmd.Process.Pid)
-	go func() { _ = cmd.Wait() }() // reap
+	log.Printf("apps: opened %s", a.Name)
 	return nil
+}
+
+// userManagerAnswers reports whether this user's systemd instance is reachable.
+func userManagerAnswers() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=Version").Run() == nil
+}
+
+// runLauncher runs gio or gtk-launch to completion and returns what it wrote
+// to stderr. The app it starts inherits that stderr, so it is an unlinked
+// file, not a pipe: a pipe would keep Wait waiting for the app, and once
+// closed would kill a chatty app with SIGPIPE.
+func runLauncher(argv, env []string) (string, error) {
+	errf, err := os.CreateTemp("", "zerodesk-launch-")
+	if err != nil {
+		return "", err
+	}
+	os.Remove(errf.Name())
+	defer errf.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), launchTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = env
+	cmd.Dir, _ = os.UserHomeDir()
+	cmd.Stderr = errf
+	cmd.SysProcAttr = ownSession() // the app must not share the agent's process group
+	runErr := cmd.Run()
+	buf := make([]byte, 2048)
+	n, _ := errf.ReadAt(buf, 0)
+	return strings.TrimSpace(string(buf[:n])), runErr
+}
+
+func launchError(err error, out string) string {
+	if out != "" {
+		return out
+	}
+	return err.Error()
+}
+
+func unitSafe(id string) string {
+	var b strings.Builder
+	for _, r := range id {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() > 40 {
+		return b.String()[:40]
+	}
+	return b.String()
 }

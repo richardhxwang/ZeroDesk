@@ -5,7 +5,8 @@
 	import { elevation } from '🍎/actions';
 	import { apps_config } from '🍎/configs/apps/apps-config';
 	import type { AppConfig } from '🍎/helpers/create-app-config.ts';
-	import { apps, device_windows, open_app, web_apps, web_windows } from '🍎/state/apps.svelte';
+	import { apps, device_windows, open_app, peer_window_id, peer_windows, web_apps, web_windows } from '🍎/state/apps.svelte';
+	import { devices, peer_with } from '🍎/state/devices.svelte.ts';
 	import { DRAG_MIME, pin, pinned, unpin } from '🍎/state/launchpad.svelte.ts';
 	import AppIcon from '🍎/components/SVG/AppIcon.svelte';
 	import DeviceIcon from '🍎/components/SVG/DeviceIcon.svelte';
@@ -30,11 +31,19 @@
 	// ---- what the Dock keeps, in the user's order ----
 
 	// Finder always comes first and stays put, as on a Mac; the rest can be reordered
-	// (only the windows this machine can show: no LCD window on a generic Linux machine)
+	// Only windows something can fill: a window this machine lacks (the Cardputer's
+	// screen, its App Store on a generic Linux machine) stays when a connected
+	// device offers it, and then opens on that device.
 	const builtin = $derived(
 		Object.entries(apps_config)
-			.filter(([id, c]) => !c.dock_when_running && id !== 'finder' && available((c as AppConfig).requires))
-			.map(([id]) => id),
+			.filter(([id, c]) => !c.dock_when_running && id !== 'finder')
+			.map(([id, c]) => {
+				const needs = (c as AppConfig).requires;
+				if (available(needs)) return id;
+				const p = needs ? peer_with(needs) : undefined;
+				return p ? peer_window_id(p.id, id) : null;
+			})
+			.filter((k): k is string => k !== null),
 	);
 
 	// the saved order, then anything new (a built-in app added in an update, a pin from elsewhere)
@@ -47,6 +56,8 @@
 	// keep the saved order complete, so a pin can be placed by index
 	$effect(() => {
 		const k = kept;
+		// not before the connected devices are known: their Dock items would drop out of the saved order
+		if (!devices.loaded) return;
 		untrack(() => {
 			if (k.join() !== dock_order.ids.join()) dock_order.ids = k;
 		});
@@ -64,6 +75,7 @@
 			return !(dev && kept_device.has(dev));
 		}),
 		...Object.keys(device_windows).filter((w) => !kept_device.has(w.slice(4))),
+		...Object.keys(peer_windows).filter((w) => apps.open[w] && !kept.includes(w)),
 	]);
 
 	// ---- reordering by drag ----

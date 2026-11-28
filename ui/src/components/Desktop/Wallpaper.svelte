@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { elevation } from '🍎/actions';
 	import { custom_url, DEVICE_WALLPAPER, is_set, set_url } from '🍎/lib/wallpapers.ts';
+	import { device_wallpaper, device_wallpaper_url } from '🍎/state/device_wallpaper.svelte.ts';
 	import { preferences, WALLPAPER_TONES, type WallpaperTone } from '🍎/state/preferences.svelte.ts';
 	import { session } from '🍎/state/session.svelte.ts';
 	import { untrack } from 'svelte';
@@ -13,6 +14,8 @@
 	// fails) the tone shows.
 
 	const scheme = $derived(preferences.theme.scheme === 'dark' ? 'dark' : 'light');
+	// the agent may have no desktop wallpaper of its own (state/device_wallpaper.svelte.ts)
+	const device_missing = $derived(device_wallpaper.missing);
 	const w = $derived(preferences.wallpaper);
 	const is_tone = $derived(w in WALLPAPER_TONES);
 	const tone = $derived(is_tone ? WALLPAPER_TONES[w as WallpaperTone][scheme === 'dark' ? 1 : 0] : undefined);
@@ -21,10 +24,12 @@
 		if (!session.authed || is_tone) return undefined;
 		if (is_set(w)) return set_url(w, scheme);
 		if (w === 'custom') return custom_url(preferences.wallpaper_rev);
-		return DEVICE_WALLPAPER;
+		// a machine without a desktop wallpaper of its own (a server) shows the first built-in picture
+		return device_wallpaper_url(scheme);
 	});
 	/** built-in pictures have their own dark version and are not dimmed */
-	const dim = $derived(!is_tone && !is_set(w));
+	// the built-in fallback for a missing device wallpaper has its own dark version too
+	const dim = $derived(!is_tone && !is_set(w) && !(w === 'device' && device_missing));
 
 	/** the picture on screen and a counter that keeps the newest on top */
 	let shown = $state<{ src: string; z: number } | null>(null);
@@ -40,7 +45,11 @@
 		let live = true;
 		const img = new Image();
 		img.onload = () => live && (shown = { src, z: ++z });
-		img.onerror = () => live && (shown = null);
+		img.onerror = () => {
+			if (!live) return;
+			if (src === DEVICE_WALLPAPER) device_wallpaper.missing = true; // try the built-in picture next
+			else shown = null;
+		};
 		img.src = src;
 		return () => {
 			live = false;

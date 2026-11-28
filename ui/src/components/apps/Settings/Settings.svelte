@@ -6,6 +6,8 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { api, post } from '🍎/lib/api.ts';
 	import { apps, settings_nav } from '🍎/state/apps.svelte.ts';
+	import { available, caps } from '🍎/state/capabilities.svelte.ts';
+	import DevicesPane from './DevicesPane.svelte';
 	import { t, type MsgKey } from '🍎/state/i18n.svelte.ts';
 	import { LANGS, locale_of, preferences, type Appearance, type Lang } from '🍎/state/preferences.svelte.ts';
 	import { logout } from '🍎/state/session.svelte.ts';
@@ -19,7 +21,7 @@
 	// right. Device settings use the same files and commands as the
 	// CardputerZero launcher (agent /api/settings, /api/wifi/*).
 
-	type Pane = 'wifi' | 'network' | 'battery' | 'appearance' | 'terminal' | 'display' | 'sound' | 'ports' | 'datetime' | 'general';
+	type Pane = 'wifi' | 'network' | 'devices' | 'battery' | 'appearance' | 'terminal' | 'display' | 'sound' | 'ports' | 'datetime' | 'general';
 	type NetDev = { device: string; type: string; state: string; connection: string; ip?: string };
 	type State = {
 		hostname: string;
@@ -35,21 +37,25 @@
 	};
 	type Net = { ssid: string; signal: number; security: string; in_use: boolean; known: boolean };
 
-	const PANES: { id: Pane; label: MsgKey; icon: string; tint: string; group: number }[] = [
-		{ id: 'wifi', label: 'settings.wifi', icon: 'wifi', tint: '#0a84ff', group: 0 },
+	// cp0: settings of the CardputerZero's own hardware (Wi-Fi radio, battery gauge,
+	// backlight, sound card, expansion ports); other machines do not show them
+	const ALL_PANES: { id: Pane; label: MsgKey; icon: string; tint: string; group: number; cp0?: boolean }[] = [
+		{ id: 'wifi', label: 'settings.wifi', icon: 'wifi', tint: '#0a84ff', group: 0, cp0: true },
 		{ id: 'network', label: 'settings.network', icon: 'globe', tint: '#0a84ff', group: 0 },
-		{ id: 'battery', label: 'settings.battery', icon: 'battery_100', tint: '#34c759', group: 0 },
+		{ id: 'devices', label: 'settings.devices', icon: 'device_laptop', tint: '#30b0c7', group: 0 },
+		{ id: 'battery', label: 'settings.battery', icon: 'battery_100', tint: '#34c759', group: 0, cp0: true },
 		{ id: 'general', label: 'settings.general', icon: 'gear_alt_fill', tint: '#8e8e93', group: 1 },
 		{ id: 'appearance', label: 'settings.appearance', icon: 'circle_lefthalf_fill', tint: '#3a3a3c', group: 1 },
 		{ id: 'terminal', label: 'settings.terminal', icon: 'chevron_left_slash_chevron_right', tint: '#3a3a3c', group: 1 },
-		{ id: 'display', label: 'settings.display', icon: 'sun_max_fill', tint: '#0a84ff', group: 1 },
-		{ id: 'sound', label: 'settings.sound', icon: 'speaker_3_fill', tint: '#ff2d55', group: 1 },
-		{ id: 'ports', label: 'settings.ports', icon: 'bolt_fill', tint: '#ff9500', group: 2 },
+		{ id: 'display', label: 'settings.display', icon: 'sun_max_fill', tint: '#0a84ff', group: 1, cp0: true },
+		{ id: 'sound', label: 'settings.sound', icon: 'speaker_3_fill', tint: '#ff2d55', group: 1, cp0: true },
+		{ id: 'ports', label: 'settings.ports', icon: 'bolt_fill', tint: '#ff9500', group: 2, cp0: true },
 		{ id: 'datetime', label: 'settings.datetime', icon: 'clock_fill', tint: '#8e8e93', group: 2 },
 	];
 	const TIMEOUTS = [0, 10, 30, 60, 300];
 
-	let pane = $state<Pane>('wifi');
+	const PANES = $derived(ALL_PANES.filter((p) => !p.cp0 || caps.platform === 'cp0'));
+	let pane = $state<Pane>(caps.platform === 'cp0' ? 'wifi' : 'network');
 	$effect(() => {
 		const want = settings_nav.pane as Pane;
 		if (!want || !PANES.some((p) => p.id === want)) return;
@@ -65,7 +71,7 @@
 	let busy = $state<string | null>(null);
 
 	const shown = $derived(query.trim() ? PANES.filter((p) => t(p.label).toLowerCase().includes(query.trim().toLowerCase())) : PANES);
-	const current = $derived(PANES.find((p) => p.id === pane)!);
+	const current = $derived(PANES.find((p) => p.id === pane) ?? PANES[0]);
 	const wifi_dev = $derived(s?.network?.find((d) => d.type === 'wifi'));
 	const eth_dev = $derived(s?.network?.find((d) => d.type === 'ethernet'));
 
@@ -319,8 +325,8 @@
 			<input bind:value={query} placeholder={t('settings.search')} />
 		</label>
 		<button class="device" class:active={pane === 'general' && !query} onclick={() => ((pane = 'general'), (show_list = false))}>
-			<AppIcon id="device" size={42} />
-			<span class="device-text"><b>{s?.hostname ?? 'CardputerZero'}</b><small>Cardputer Zero</small></span>
+			<AppIcon id={caps.platform === 'cp0' ? 'device' : 'about'} size={42} />
+			<span class="device-text"><b>{s?.hostname ?? 'CardputerZero'}</b><small>{caps.platform === 'cp0' ? 'Cardputer Zero' : t('devices.platform_generic')}</small></span>
 		</button>
 		<nav class="panes">
 			{#each shown as p, i (p.id)}
@@ -343,7 +349,9 @@
 		</header>
 
 		<div class="content">
-			{#if pane === 'terminal'}
+			{#if pane === 'devices'}
+				<DevicesPane />
+			{:else if pane === 'terminal'}
 				<TerminalPane />
 			{:else if !s}
 				<!-- first open without any data yet: the final layout, values blank -->
@@ -568,10 +576,12 @@
 				</div>
 				<h2>{t('settings.zerodesk')}</h2>
 				<div class="card">
-					<div class="row">
-						<span class="grow">{t('settings.open_cardputer')}</span>
-						{@render toggle(preferences.open_cardputer, t('settings.open_cardputer'), (v) => (preferences.open_cardputer = v))}
-					</div>
+					{#if available('device_screen')}
+						<div class="row">
+							<span class="grow">{t('settings.open_cardputer')}</span>
+							{@render toggle(preferences.open_cardputer, t('settings.open_cardputer'), (v) => (preferences.open_cardputer = v))}
+						</div>
+					{/if}
 					<div class="row">
 						<span class="grow">{t('settings.session')}</span>
 						<button class="btn" onclick={logout}>{t('settings.logout')}</button>

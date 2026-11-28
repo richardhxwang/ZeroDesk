@@ -14,6 +14,9 @@ const ICON_V = iconHash.digest('hex').slice(0, 10);
 const DEVICE = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.ZERODESK_DEVICE ?? 'http://cardputerzero.local:8686';
 
 export default defineConfig({
+	// relative asset paths: the same build also runs under /d/<id>/ when another
+	// ZeroDesk shows this device in one of its windows (agent/peers.go)
+	base: './',
 	plugins: [svelte(), UnpluginIcons({ compiler: 'svelte' })],
 	define: { __ICON_V__: JSON.stringify(ICON_V) },
 	resolve: {

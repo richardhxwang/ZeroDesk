@@ -1,3 +1,4 @@
+import { devpath } from '🍎/lib/base.ts';
 import { post } from '🍎/lib/api.ts';
 
 /**
@@ -39,7 +40,7 @@ async function wait_until_back(every: number) {
 	await new Promise((r) => setTimeout(r, 1200));
 	for (;;) {
 		try {
-			const res = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
+			const res = await fetch(devpath('/api/session'), { credentials: 'same-origin', cache: 'no-store' });
 			if (res.ok) {
 				location.reload();
 				return;

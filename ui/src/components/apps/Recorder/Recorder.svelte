@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	import { cached, revalidate } from '🍎/lib/swr.svelte.ts';
 	import { data } from '🍎/state/app_preload.ts';
 	import Glyph from '../common/Glyph.svelte';
@@ -53,7 +54,7 @@
 	const day_fmt = $derived(new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }));
 	const full_fmt = $derived(new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
 
-	const src = (p: string) => `/api/fs/get?path=${encodeURIComponent(p)}`;
+	const src = (p: string) => devpath(`/api/fs/get?path=${encodeURIComponent(p)}`);
 
 	/** 00:11.90 — the big timer */
 	function fmt_cs(s: number) {

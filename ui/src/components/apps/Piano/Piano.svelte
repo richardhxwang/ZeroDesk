@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	import { onDestroy, onMount } from 'svelte';
 	import type { SplendidGrandPiano } from 'smplr';
 	import { t } from '🍎/state/i18n.svelte.ts';
@@ -56,7 +57,7 @@
 		try {
 			const { SplendidGrandPiano } = await import('smplr');
 			const p = SplendidGrandPiano(c, {
-				baseUrl: '/api/piano',
+				baseUrl: devpath('/api/piano'),
 				destination: out,
 				// only the layer that VELOCITY plays, whole 88-key range
 				notesToLoad: { notes: Array.from({ length: 88 }, (_, i) => 21 + i), velocityRange: [VELOCITY, VELOCITY] },

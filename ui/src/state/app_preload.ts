@@ -1,3 +1,5 @@
+import { caps } from '🍎/state/capabilities.svelte.ts';
+import { devpath } from '🍎/lib/base.ts';
 // What each app needs before its window can paint complete: its code chunk
 // and its first data. Both are fetched on idle after the desktop loads and
 // again (if stale) when the pointer reaches the app's icon.
@@ -33,10 +35,11 @@ export const app_loaders = {
 	zagent: remember('zagent', () => import('../components/apps/Zagent/Zagent.svelte')),
 	web: remember('web', () => import('../components/apps/WebApp/WebApp.svelte')),
 	dev: remember('dev', () => import('../components/apps/DeviceApp/DeviceApp.svelte')),
+	peer: remember('peer', () => import('../components/apps/PeerApp/PeerApp.svelte')),
 } as const;
 
 const loader_for = (id: string) =>
-	(app_loaders as Record<string, () => Promise<unknown>>)[id.startsWith('web:') ? 'web' : id.startsWith('dev:') ? 'dev' : id];
+	(app_loaders as Record<string, () => Promise<unknown>>)[id.startsWith('peer:') ? 'peer' : id.startsWith('web:') ? 'web' : id.startsWith('dev:') ? 'dev' : id];
 
 export function preload_code(id: string) {
 	loader_for(id)?.().catch(() => {});
@@ -85,7 +88,8 @@ export function preload_data(id: string) {
 	switch (id) {
 		case 'settings':
 			prefetch('settings', data.settings);
-			prefetch('wifi', data.wifi, 15000);
+			// Wi-Fi is a CardputerZero pane; a generic machine keeps its own network tools
+			if (caps.platform === 'cp0') prefetch('wifi', data.wifi, 15000);
 			break;
 		case 'music':
 			prefetch('music', data.music, 15000);
@@ -132,12 +136,14 @@ export function preload_everything() {
 	// web-app icons (Apps shows them too)
 	load_web_apps().then(() => {
 		const m = icon_look() === 'dark' ? 'dark' : 'light';
-		for (const id of Object.keys(web_apps)) decode(`/api/webapps/${encodeURIComponent(id)}/icon?scheme=${m}`);
+		for (const id of Object.keys(web_apps)) decode(devpath(`/api/webapps/${encodeURIComponent(id)}/icon?scheme=${m}`));
 	});
 	const idle = (f: () => void) =>
 		'requestIdleCallback' in window ? requestIdleCallback(f, { timeout: 2000 }) : setTimeout(f, 300);
 	idle(() => {
 		for (const id of Object.keys(app_loaders)) preload_code(id);
-		for (const id of ['launchpad', 'settings', 'finder', 'music', 'recorder', 'zagent']) preload_data(id);
+		// Music, Voice Memos and Zagent read the CardputerZero's folders and services
+		const device = caps.platform === 'cp0' ? ['music', 'recorder', 'zagent'] : [];
+		for (const id of ['launchpad', 'settings', 'finder', ...device]) preload_data(id);
 	});
 }

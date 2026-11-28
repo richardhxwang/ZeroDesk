@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	import { device_icons, icon_url } from '🍎/lib/icons.svelte.ts';
 	import { interpolate } from 'popmotion';
 	import { onMount, untrack } from 'svelte';
@@ -73,7 +74,7 @@
 
 	async function refresh() {
 		try {
-			const res = await fetch('/api/trash');
+			const res = await fetch(devpath('/api/trash'));
 			if (res.ok) full = (await res.json()).length > 0;
 		} catch {
 			/* ignore */

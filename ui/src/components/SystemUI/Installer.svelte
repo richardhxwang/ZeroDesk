@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	import { api, api_error } from '🍎/lib/api.ts';
 	import { revalidate } from '🍎/lib/swr.svelte.ts';
 	import { install_progress, install_step } from '🍎/lib/install_progress.ts';
@@ -95,7 +96,7 @@
 				const saved = (JSON.parse(xhr.responseText).saved ?? []) as string[];
 				saved[0] ? resolve(saved[0]) : reject(new Error('upload failed'));
 			};
-			xhr.open('POST', `/api/fs/upload?dir=${encodeURIComponent(`${session.home}/Downloads`)}`);
+			xhr.open('POST', devpath(`/api/fs/upload?dir=${encodeURIComponent(`${session.home}/Downloads`)}`));
 			xhr.send(fd);
 		});
 	}
@@ -124,7 +125,7 @@
 						phase = 'installing';
 						accepted = false;
 					}
-					const r = await fetch('/api/deb/install', {
+					const r = await fetch(devpath('/api/deb/install'), {
 						method: 'POST',
 						headers: { 'Content-Type': 'application/json' },
 						body: JSON.stringify({ path, password }),
@@ -174,7 +175,7 @@
 		await new Promise((r) => setTimeout(r, 7000));
 		for (let i = 0; i < 60; i++) {
 			try {
-				if ((await fetch('/api/session', { cache: 'no-store' })).ok) return location.reload();
+				if ((await fetch(devpath('/api/session'), { cache: 'no-store' })).ok) return location.reload();
 			} catch {
 				/* not up yet */
 			}
@@ -261,7 +262,7 @@
 							onpointercancel={drag_end}
 						>
 							{#if info?.has_icon}
-								<img src="/api/deb/icon?path={encodeURIComponent(path)}" alt="" width="96" height="96" draggable="false" />
+								<img src={devpath(`/api/deb/icon?path=${encodeURIComponent(path)}`)} alt="" width="96" height="96" draggable="false" />
 							{:else}
 								<FileGlyph name={file_name} dir={false} size={96} />
 							{/if}
@@ -300,7 +301,7 @@
 			{:else if phase === 'installing' || phase === 'restarting'}
 				<div class="panel">
 					{#if info?.has_icon}
-						<img src="/api/deb/icon?path={encodeURIComponent(path)}" alt="" width="32" height="32" />
+						<img src={devpath(`/api/deb/icon?path=${encodeURIComponent(path)}`)} alt="" width="32" height="32" />
 					{:else}
 						<FileGlyph name={file_name} dir={false} size={32} />
 					{/if}

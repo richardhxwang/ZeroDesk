@@ -1,3 +1,4 @@
+import { devpath } from '🍎/lib/base.ts';
 // Icons paint in the first frame of the Dock and Apps: every URL is
 // versioned (so the browser keeps it for good), the device tells how to draw
 // each app icon up front, and all of them are decoded before Apps opens.
@@ -5,7 +6,7 @@
 declare const __ICON_V__: string;
 
 /** A built-in icon (ui/public/icons/<name>.webp), cached for good per build. */
-export const icon_url = (name: string) => `/icons/${name}.webp?v=${__ICON_V__}`;
+export const icon_url = (name: string) => devpath(`/icons/${name}.webp?v=${__ICON_V__}`);
 
 export type DeviceAppIcon = { id: string; icon?: string; iconOpaque?: boolean };
 

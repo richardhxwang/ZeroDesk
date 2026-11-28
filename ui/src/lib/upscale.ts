@@ -1,3 +1,4 @@
+import { devpath } from '🍎/lib/base.ts';
 /**
  * Upscaler for the 320x170 LCD stream (and virtual screens).
  *
@@ -161,7 +162,7 @@ export class Upscaler {
 			if (!gl) throw new Error('no WebGL2 float targets');
 			const name = WebSRWebGL.supportsNetwork('websr/cnn-m', gl) ? 'websr/cnn-m' : 'websr/cnn-s';
 			if (!WebSRWebGL.supportsNetwork(name, gl)) throw new Error('network unsupported');
-			const buf = await (await fetch(`/websr/${name.slice(6)}.bin`)).arrayBuffer();
+			const buf = await (await fetch(devpath(`/websr/${name.slice(6)}.bin`))).arrayBuffer();
 			this.sr = new WebSRWebGL({
 				canvas: this.sr_canvas,
 				gl,

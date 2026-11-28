@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -84,19 +85,73 @@ func TestXDGIconPath(t *testing.T) {
 	}
 }
 
-func TestStripFieldCodes(t *testing.T) {
-	cases := map[string]string{
-		"firefox %u":                 "firefox",
-		"code --new-window %F":       "code --new-window",
-		"app %i %c %k --flag":        "app --flag",
-		"printf 100%%":               "printf 100%",
-		`sh -c "echo hi"`:            `sh -c "echo hi"`,
-		"gimp-2.10 %U --no-splash  ": "gimp-2.10 --no-splash",
+func TestXDGSubdirIconUsesListID(t *testing.T) {
+	asGeneric(t)
+	sys := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_DIRS", sys)
+	writeFile(t, filepath.Join(sys, "icons", "hicolor", "24x24", "apps", "viewer.png"), "png")
+	writeFile(t, filepath.Join(sys, "applications", "kde4", "viewer.desktop"), "[Desktop Entry]\nType=Application\nName=Viewer\nExec=/usr/bin/true\nIcon=viewer\n")
+	apps := loadXDGApps([]string{sys})
+	if len(apps) != 1 {
+		t.Fatalf("apps = %+v", apps)
 	}
-	for in, want := range cases {
-		if got := stripFieldCodes(in); got != want {
-			t.Errorf("stripFieldCodes(%q) = %q, want %q", in, got, want)
-		}
+	if !apps[0].HasIcon || !strings.Contains(apps[0].IconURL, "id=kde4-viewer&") {
+		t.Fatalf("icon URL = %q (hasIcon %v); a 24x24 icon must be found and the URL must carry the list id", apps[0].IconURL, apps[0].HasIcon)
+	}
+}
+
+func TestXDGApplicationsDirSymlinkAndEmpty(t *testing.T) {
+	asGeneric(t)
+	real, data := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(real, "calc.desktop"), "[Desktop Entry]\nType=Application\nName=Calc\nExec=/usr/bin/true\n")
+	if err := os.Symlink(real, filepath.Join(data, "applications")); err != nil {
+		t.Fatal(err)
+	}
+	if apps := loadXDGApps([]string{data}); len(apps) != 1 || apps[0].ID != "calc" {
+		t.Fatalf("symlinked applications dir: %+v", apps)
+	}
+	if apps := loadXDGApps([]string{t.TempDir()}); apps == nil || len(apps) != 0 {
+		t.Fatalf("empty machine: %#v, want an empty non-nil list", apps)
+	}
+}
+
+func TestXDGDataHomeMustBeAbsolute(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", "data")
+	t.Setenv("XDG_DATA_DIRS", "")
+	if got := xdgDataDirs()[0]; got != filepath.Join(home, ".local", "share") {
+		t.Fatalf("relative XDG_DATA_HOME used: %q", got)
+	}
+}
+
+func TestTryExecNeedsPermission(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "editor")
+	writeFile(t, p, "#!/bin/sh\n")
+	if err := os.Chmod(p, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if tryExecFound(p) {
+		t.Fatal("non-executable file accepted")
+	}
+	if err := os.Chmod(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !tryExecFound(p) {
+		t.Fatal("executable file rejected")
+	}
+}
+
+func TestCP0KeepsLauncherEntriesAsBefore(t *testing.T) {
+	old := platform
+	platform = platformCP0
+	t.Cleanup(func() { platform = old })
+	p := filepath.Join(t.TempDir(), "game.desktop")
+	writeFile(t, p, "[Desktop Entry]\nName=Game\nExec=/usr/bin/true\nHidden=true\nTryExec=/nonexistent\n")
+	if _, ok := parseDesktop(p); !ok {
+		t.Fatal("the CardputerZero must list launcher entries exactly as before (Hidden, TryExec and a missing Type= ignored)")
 	}
 }
 
@@ -111,18 +166,5 @@ func TestLoadAppsGenericSkipsZeroDesk(t *testing.T) {
 	apps := loadApps()
 	if len(apps) != 1 || apps[0].ID != "calc" {
 		t.Fatalf("loadApps = %+v", apps)
-	}
-}
-
-func TestOpenInSessionWithoutDisplay(t *testing.T) {
-	asGeneric(t)
-	t.Setenv("DISPLAY", "")
-	t.Setenv("WAYLAND_DISPLAY", "")
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	if _, err := os.Stat("/tmp/.X11-unix"); err == nil {
-		t.Skip("this machine has an X server socket")
-	}
-	if err := openInSession(desktopApp{Name: "x", Exec: "/usr/bin/true"}); err != errNoGraphicalSession {
-		t.Fatalf("openInSession = %v, want errNoGraphicalSession", err)
 	}
 }

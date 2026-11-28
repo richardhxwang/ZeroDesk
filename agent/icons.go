@@ -10,7 +10,6 @@ import (
 	_ "image/png"
 	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -65,30 +64,29 @@ var iconInfos sync.Map // path -> iconInfo, keyed with mtime+size inside
 // deviceIconInfo inspects an icon file once per version: the Dock and Apps
 // need to know how to draw it before the image arrives.
 func deviceIconInfo(p string) (iconInfo, bool) {
-	st, err := os.Stat(p)
+	// opened without blocking and checked on the descriptor: a FIFO named as
+	// an icon must not hang the app list
+	f, st, err := openRegular(p)
 	if err != nil {
 		return iconInfo{}, false
 	}
+	defer f.Close()
 	version := fmt.Sprintf("%x-%x", st.ModTime().Unix(), st.Size())
 	if v, ok := iconInfos.Load(p); ok && v.(iconInfo).version == version {
 		return v.(iconInfo), true
 	}
 	info := iconInfo{version: version, opaque: true}
-	if strings.EqualFold(filepath.Ext(p), ".svg") {
+	if !isCP0() && strings.EqualFold(filepath.Ext(p), ".svg") {
 		// freedesktop SVG icons are shapes on transparency; image.Decode cannot read them
 		info.opaque = false
 		iconInfos.Store(p, info)
 		return info, true
 	}
-	if f, err := os.Open(p); err == nil {
-		img, _, err := image.Decode(f)
-		f.Close()
-		if err == nil {
-			b := img.Bounds()
-			if b.Dx() > 3 && b.Dy() > 3 {
-				corner := func(x, y int) bool { _, _, _, a := img.At(x, y).RGBA(); return a>>8 > 200 }
-				info.opaque = corner(b.Min.X+1, b.Min.Y+1) && corner(b.Max.X-2, b.Min.Y+1) && corner(b.Min.X+1, b.Max.Y-2)
-			}
+	if img, _, err := image.Decode(f); err == nil {
+		b := img.Bounds()
+		if b.Dx() > 3 && b.Dy() > 3 {
+			corner := func(x, y int) bool { _, _, _, a := img.At(x, y).RGBA(); return a>>8 > 200 }
+			info.opaque = corner(b.Min.X+1, b.Min.Y+1) && corner(b.Max.X-2, b.Min.Y+1) && corner(b.Min.X+1, b.Max.Y-2)
 		}
 	}
 	iconInfos.Store(p, info)

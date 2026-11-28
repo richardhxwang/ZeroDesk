@@ -54,6 +54,11 @@
 		{ id: 'zsh-plugins', label: 'settings.tool_zsh_plugins', note: 'settings.needs_zsh' },
 	];
 	const addon = (id: string) => presets.shell.find((p) => p.id === id);
+	// add-ons this machine cannot run (e.g. arm64-only programs on a PC) are not in the
+	// catalog; what needs an add-on shows once the catalog says it is there
+	const listed = $derived(presets.shell.length > 0);
+	const shown_prompts = $derived(PROMPTS.filter((p) => !PROMPT_ADDON[p.id] || (listed && addon(PROMPT_ADDON[p.id]))));
+	const shown_tools = $derived(TOOLS.filter((tool) => listed && addon(tool.id)));
 
 	function pick_prompt(id: Prompt) {
 		if (shell.busy || id === shell.state.prompt) return;
@@ -272,7 +277,7 @@
 
 <h2>{t('settings.shell_prompt')}</h2>
 <div class="card">
-	{#each PROMPTS as p (p.id)}
+	{#each shown_prompts as p (p.id)}
 		{@const a = addon(PROMPT_ADDON[p.id])}
 		<button class="row pick" onclick={() => pick_prompt(p.id)} disabled={!!shell.busy && shell.busy !== (p.id || 'default')}>
 			<span class="grow">
@@ -289,7 +294,7 @@
 
 <h2>{t('settings.shell_tools')}</h2>
 <div class="card">
-	{#each TOOLS as tool (tool.id)}
+	{#each shown_tools as tool (tool.id)}
 		{@const a = addon(tool.id)}
 		{@const on = shell.state.tools.includes(tool.id)}
 		<div class="row">

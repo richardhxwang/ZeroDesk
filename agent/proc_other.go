@@ -21,3 +21,10 @@ func killGroup(pid int, force bool) {}
 func ownProcessGroup() *syscall.SysProcAttr { return nil }
 
 func ownSession() *syscall.SysProcAttr { return nil }
+
+func isExecutable(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular()
+}
+
+func fileUID(st os.FileInfo) int { return -1 }

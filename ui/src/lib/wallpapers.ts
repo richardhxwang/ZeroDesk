@@ -1,3 +1,4 @@
+import { devpath } from '🍎/lib/base.ts';
 import { api, api_error, ApiError } from '🍎/lib/api.ts';
 import { preferences } from '🍎/state/preferences.svelte.ts';
 import { session } from '🍎/state/session.svelte.ts';
@@ -14,13 +15,13 @@ export function is_set(id: string): id is WallpaperSet {
 }
 
 export function set_url(id: WallpaperSet, scheme: 'light' | 'dark'): string {
-	return `/wallpapers/${id}-${scheme}.svg`;
+	return devpath(`/wallpapers/${id}-${scheme}.svg`);
 }
 
-export const DEVICE_WALLPAPER = '/api/wallpaper';
+export const DEVICE_WALLPAPER = devpath('/api/wallpaper');
 
 export function custom_url(rev: number): string {
-	return `/api/wallpaper/custom?v=${rev}`;
+	return devpath(`/api/wallpaper/custom?v=${rev}`);
 }
 
 /** The long edge a picture is scaled down to before it is sent to the device. */
@@ -59,7 +60,7 @@ async function prepare(source: Blob): Promise<Blob> {
 /** Stores a picture as the custom wallpaper; returns its revision. */
 export async function upload_wallpaper(source: Blob): Promise<number> {
 	const body = await prepare(source);
-	const res = await fetch('/api/wallpaper/custom', { method: 'PUT', credentials: 'same-origin', body });
+	const res = await fetch(devpath('/api/wallpaper/custom'), { method: 'PUT', credentials: 'same-origin', body });
 	if (res.status === 401) {
 		session.authed = false;
 		throw new ApiError(401, 'unauthorized');
@@ -71,7 +72,7 @@ export async function upload_wallpaper(source: Blob): Promise<number> {
 
 /** A picture from the device's files, read through Finder's API. */
 export async function fetch_device_file(path: string): Promise<Blob> {
-	const res = await fetch(`/api/fs/get?path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
+	const res = await fetch(devpath(`/api/fs/get?path=${encodeURIComponent(path)}`), { credentials: 'same-origin' });
 	if (!res.ok) throw await api_error(res);
 	return res.blob();
 }

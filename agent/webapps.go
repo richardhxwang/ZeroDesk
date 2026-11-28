@@ -165,7 +165,7 @@ func loadWebApp(id, dir, deviceApp string) (*webApp, error) {
 		return nil, fmt.Errorf("%s: unsupported zerodesk.spec %d", id, m.ZeroDesk.Spec)
 	}
 	// an app for hardware this machine lacks is treated like one that is not installed
-	if miss := missingRequirement(m.ZeroDesk.Requires); miss != "" {
+	if miss, ok := missingRequirement(m.ZeroDesk.Requires); ok {
 		return nil, fmt.Errorf("%s: requires %q: %w", id, miss, os.ErrNotExist)
 	}
 	a := &webApp{ID: id, DeviceApp: deviceApp, dir: real, manifest: m}
@@ -350,18 +350,22 @@ func (wa *webApps) handleIcon(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("scheme") == "dark" && len(a.manifest.ZeroDesk.IconsDark) > 0 {
 		icons = a.manifest.ZeroDesk.IconsDark
 	}
-	p := bestIcon(a.dir, icons)
-	if p == "" && a.DeviceApp != "" {
-		if d, ok := findApp(a.DeviceApp); ok {
-			p = d.iconPath()
-		}
-	}
-	if p == "" {
-		http.NotFound(w, r)
+	if p := bestIcon(a.dir, icons); p != "" {
+		w.Header().Set("Cache-Control", "max-age=3600")
+		http.ServeFile(w, r, p)
 		return
 	}
-	w.Header().Set("Cache-Control", "max-age=3600")
-	http.ServeFile(w, r, p)
+	if a.DeviceApp != "" {
+		// the device app's icon comes from its package, not from this web app
+		if d, ok := findApp(a.DeviceApp); ok {
+			if p := d.iconPath(); p != "" {
+				w.Header().Set("Cache-Control", "max-age=3600")
+				serveUntrustedFile(w, r, p)
+				return
+			}
+		}
+	}
+	http.NotFound(w, r)
 }
 
 // bestIcon picks the largest declared icon that exists inside the web directory.

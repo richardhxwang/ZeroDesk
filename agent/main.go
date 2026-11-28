@@ -38,6 +38,7 @@ type server struct {
 	conns  liveConns
 
 	sessions   *sessionStore // nil with -no-auth
+	peers      *peerStore    // other devices on this desktop (peers.go)
 	loginLimit *attemptLimiter
 	pairLimit  *attemptLimiter
 	hosts      *hostPolicy
@@ -65,7 +66,7 @@ func main() {
 	noAuth := flag.Bool("no-auth", false, "disable token check (development only)")
 	platformFlag := flag.String("platform", "auto", "auto, cp0 (CardputerZero) or generic (any other Linux machine)")
 	flag.Parse()
-	p, err := resolvePlatform(*platformFlag, *kbdName)
+	p, err := resolvePlatform(*platformFlag)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -98,6 +99,7 @@ func main() {
 		token:      token,
 		noAuth:     *noAuth,
 		sessions:   sessions,
+		peers:      newPeerStore(),
 		loginLimit: newAttemptLimiter(10, 10*time.Minute),
 		pairLimit:  newAttemptLimiter(6, 10*time.Minute),
 		hosts:      loadHostPolicy(),
@@ -130,101 +132,7 @@ func main() {
 	s.apps.keys = s.keys
 	s.apps.ensureLauncherRunning() // CardputerZero only
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/login", s.handleLogin)
-	mux.HandleFunc("POST /api/logout", s.handleLogout)
-	mux.HandleFunc("POST /api/pair/start", s.handlePairStart)
-	mux.HandleFunc("GET /api/pair/status", s.handlePairStatus)
-	mux.HandleFunc("POST /api/pair/cancel", s.handlePairCancel)
-	mux.HandleFunc("GET /q/{key}", s.handleQRLogin)
-	mux.HandleFunc("GET /api/session", s.auth(s.handleSession))
-	mux.HandleFunc("GET /api/sessions", s.auth(s.handleSessionsList))
-	mux.HandleFunc("DELETE /api/sessions/{id}", s.auth(s.handleSessionRevoke))
-	mux.HandleFunc("POST /api/sessions/reset", s.auth(s.handleSessionsReset))
-	mux.HandleFunc("GET /api/zagent/handoff", s.handleZagentHandoff)
-	mux.HandleFunc("GET /api/pairing", s.auth(s.handlePairingGet))
-	mux.HandleFunc("PUT /api/pairing", s.auth(s.handlePairingPut))
-	mux.HandleFunc("GET /api/hosts", s.auth(s.handleHostsGet))
-	mux.HandleFunc("PUT /api/hosts", s.auth(s.handleHostsPut))
-	mux.HandleFunc("GET /api/capabilities", s.auth(s.handleCapabilities))
-	mux.HandleFunc("GET /api/wallpaper", s.auth(handleWallpaper))
-	mux.HandleFunc("GET /api/wallpaper/custom", s.auth(handleCustomWallpaperGet))
-	mux.HandleFunc("PUT /api/wallpaper/custom", s.auth(handleCustomWallpaperPut))
-	mux.HandleFunc("DELETE /api/wallpaper/custom", s.auth(handleCustomWallpaperDelete))
-	mux.HandleFunc("GET /api/sys", s.auth(handleSys))
-	mux.HandleFunc("GET /api/apps", s.auth(s.apps.handleList))
-	mux.HandleFunc("GET /api/apps/icon", s.auth(s.apps.handleIcon))
-	mux.HandleFunc("GET /api/apps/foreground", s.auth(s.apps.handleForeground))
-	mux.HandleFunc("POST /api/apps/open", s.auth(s.apps.handleOpen))
-	mux.HandleFunc("POST /api/apps/home", s.auth(s.apps.handleHome))
-	mux.HandleFunc("GET /api/fs/list", s.auth(handleFsList))
-	mux.HandleFunc("GET /api/fs/get", s.auth(handleFsGet))
-	mux.HandleFunc("GET /api/audio/peaks", s.auth(handleAudioPeaks))
-	mux.HandleFunc("GET /api/piano/{name}", s.auth(handlePianoSample))
-	mux.HandleFunc("GET /api/presets", s.auth(handlePresetsList))
-	mux.HandleFunc("POST /api/presets/{id}", s.auth(handlePresetFetch))
-	mux.HandleFunc("DELETE /api/presets/{id}", s.auth(handlePresetDelete))
-	mux.HandleFunc("GET /api/presets/{id}/{file}", s.auth(handlePresetFile))
-	mux.HandleFunc("GET /api/shell", s.auth(handleShellGet))
-	mux.HandleFunc("POST /api/shell", s.auth(handleShellSet))
-	mux.HandleFunc("POST /api/shell/zsh", s.auth(handleShellInstallZsh))
-	mux.HandleFunc("GET /api/settings", s.auth(handleSettingsGet))
-	mux.HandleFunc("POST /api/settings", s.auth(handleSettingsSet))
-	mux.HandleFunc("GET /api/wifi/networks", s.auth(handleWifiList))
-	mux.HandleFunc("POST /api/wifi/connect", s.auth(handleWifiConnect))
-	mux.HandleFunc("POST /api/wifi/disconnect", s.auth(handleWifiDisconnect))
-	mux.HandleFunc("POST /api/system/reboot", s.auth(handleReboot))
-	mux.HandleFunc("POST /api/zerodesk/power", s.auth(handleZeroDeskPower))
-	mux.HandleFunc("GET /api/zagent/settings", s.auth(handleZagentSettings))
-	mux.HandleFunc("GET /api/zagent/options", s.auth(handleZagentOptions))
-	mux.HandleFunc("POST /api/zagent/set", s.auth(handleZagentSet))
-	mux.HandleFunc("GET /api/zagent/web/{path...}", s.auth(handleZagentWeb()))
-	mux.HandleFunc("POST /api/zagent/web/{path...}", s.auth(handleZagentWeb()))
-	mux.HandleFunc("POST /api/fs/upload", s.auth(handleFsUpload))
-	mux.HandleFunc("POST /api/fs/op", s.auth(handleFsOp))
-	mux.HandleFunc("GET /api/trash", s.auth(handleTrashList))
-	mux.HandleFunc("POST /api/trash/op", s.auth(handleTrashOp))
-	mux.HandleFunc("POST /api/deb/install", s.auth(handleDebInstall))
-	mux.HandleFunc("GET /api/deb/info", s.auth(handleDebInfo))
-	mux.HandleFunc("GET /api/deb/icon", s.auth(handleDebIcon))
-	mux.HandleFunc("GET /api/store/catalog", s.auth(handleStoreCatalog))
-	mux.HandleFunc("GET /api/store/asset", s.auth(handleStoreAsset))
-	mux.HandleFunc("POST /api/store/install", s.auth(handleStoreInstall))
-	mux.HandleFunc("POST /api/rec/start", s.auth(handleRecStart))
-	mux.HandleFunc("POST /api/rec/stop", s.auth(handleRecStop))
-	mux.HandleFunc("POST /api/rec/pause", s.auth(handleRecPause))
-	mux.HandleFunc("GET /api/rec/status", s.auth(handleRecStatus))
-	if isCP0() {
-		// the internal LCD; other machines have none (capabilities.go)
-		mux.HandleFunc("GET /ws/screen", s.auth(s.handleScreenWS))
-	}
-	mux.HandleFunc("GET /ws/term", s.auth(handleTermWS))
-	mux.HandleFunc("GET /ws/vnc", s.auth(s.handleVNCWS))
-	mux.HandleFunc("GET /api/webapps", s.auth(s.webapps.handleList))
-	mux.HandleFunc("GET /api/webapps/{id}/icon", s.auth(s.webapps.handleIcon))
-	mux.HandleFunc("POST /api/webapps/{id}/session", s.auth(s.webapps.handleSessionOpen))
-	mux.HandleFunc("DELETE /api/webapps/session/{cap}", s.auth(s.webapps.handleSessionClose))
-	mux.HandleFunc("GET /api/webapps/{id}/storage", s.auth(s.webapps.handleStorageGet))
-	mux.HandleFunc("PUT /api/webapps/{id}/storage", s.auth(s.webapps.handleStoragePut))
-	// window content: authorised by the capability in the path, not the cookie (docs/APP-SPEC.md §6)
-	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
-		mux.HandleFunc(m+" /x/", s.webapps.handleCap)
-	}
-	if isCP0() {
-		// virtual copies of the LCD for launcher apps (vapps.go)
-		mux.HandleFunc("GET /api/vapps", s.auth(s.vapps.handleList))
-		mux.HandleFunc("POST /api/vapps/start", s.auth(s.vapps.handleStart))
-		mux.HandleFunc("POST /api/vapps/stop", s.auth(s.vapps.handleStop))
-		mux.HandleFunc("GET /ws/vapp", s.auth(s.vapps.handleWS))
-	} else {
-		// answer clearly instead of falling through to the web UI's index.html
-		for _, p := range []string{"GET /ws/screen", "GET /api/vapps", "POST /api/vapps/start", "POST /api/vapps/stop", "GET /ws/vapp"} {
-			mux.HandleFunc(p, s.auth(notOnThisMachine))
-		}
-	}
-
-	sub, _ := fs.Sub(webFS, "web")
-	mux.Handle("GET /", staticHandler(sub))
+	mux := s.routes()
 
 	handler := logRequests(s.guard(s.zagentWebHost(mux)))
 	startAlsoListen(*extra, handler) // port80.go
@@ -432,6 +340,8 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"hostname": host,
 		"user":     user,
 		"edition":  edition,
+		// so the UI needs no second request to know what this machine offers
+		"capabilities": s.capabilities(),
 	})
 }
 

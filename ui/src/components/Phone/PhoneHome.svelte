@@ -45,7 +45,7 @@
 		const system: Item[] = SYSTEM.map((id) => ({ key: id, id, name: title_of(id), kind: 'builtin' }));
 		const devices: Item[] = device_list
 			.filter((a) => !a.terminal)
-			.map((a) => ({ key: a.id, id: a.id, name: a.name, kind: 'device' as const }));
+			.map((a) => ({ key: `dev:${a.id}`, id: a.id, name: a.name, kind: 'device' as const }));
 		const web_only: Item[] = Object.values(web_apps)
 			.filter((w) => !w.device_app)
 			.map((w) => ({ key: `web:${w.id}`, id: `web:${w.id}`, name: w.name, kind: 'web' as const }));

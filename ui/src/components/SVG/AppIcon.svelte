@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import { devpath } from '🍎/lib/base.ts';
 	/** built-in window -> icon art name (ui/public/icons/<name>-light|dark.webp) */
 	export const ART: Record<string, string> = {
 		device: 'cardputer',
@@ -18,13 +19,15 @@
 </script>
 
 <script lang="ts">
-	import { web_apps, type AppID } from '🍎/state/apps.svelte.ts';
+	import { peer_app, web_apps, type AppID } from '🍎/state/apps.svelte.ts';
 	import { OFFICIAL_ART } from './DeviceIcon.svelte';
 	import { icon_url } from '🍎/lib/icons.svelte.ts';
 	import { ICON_TILE } from '🍎/lib/icon-shape.ts';
 	import { icon_look } from '🍎/state/preferences.svelte.ts';
 
-	const { id, size = 56 }: { id: AppID; size?: number } = $props();
+	const { id: window_id, size = 56 }: { id: AppID; size?: number } = $props();
+	// a window of another device (peer:<device>:<app>) uses that app's icon
+	const id = $derived(peer_app(window_id) ?? window_id);
 
 	// Artwork: generated in macOS 26/27 Liquid Glass style (design/icon-gen,
 	// built by ui/scripts/build-icons.py), full-bleed squares with a light and a
@@ -39,7 +42,7 @@
 		web_device && OFFICIAL_ART.has(web_device)
 			? icon_url(`off-${web_device}-${mode === 'dark' ? 'dark' : 'light'}`)
 			: id.startsWith('web:')
-				? `/api/webapps/${encodeURIComponent(id.slice(4))}/icon?scheme=${mode === 'dark' ? 'dark' : 'light'}`
+				? devpath(`/api/webapps/${encodeURIComponent(id.slice(4))}/icon?scheme=${mode === 'dark' ? 'dark' : 'light'}`)
 				: icon_url(`${ART[id] ?? 'settings'}-${mode === 'dark' ? 'dark' : 'light'}`),
 	);
 	const uid = $derived(`ic-${id.replace(/[^A-Za-z0-9_-]/g, '_')}-${Math.round(size * 10)}`);

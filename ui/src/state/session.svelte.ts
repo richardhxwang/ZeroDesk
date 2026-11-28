@@ -1,6 +1,7 @@
+import { devpath } from '🍎/lib/base.ts';
 import { t } from '🍎/state/i18n.svelte.ts';
 import { notify } from '🍎/state/notifications.svelte.ts';
-import { load_capabilities } from './capabilities.svelte.ts';
+import { set_capabilities } from './capabilities.svelte.ts';
 import { apply_capabilities } from './apps.svelte.ts';
 export type SysInfo = {
 	hostname: string;
@@ -31,7 +32,7 @@ let timer: ReturnType<typeof setInterval> | undefined;
 
 async function refresh_sys() {
 	try {
-		const res = await fetch('/api/sys', { credentials: 'same-origin' });
+		const res = await fetch(devpath('/api/sys'), { credentials: 'same-origin' });
 		if (res.status === 401) {
 			session.authed = false;
 			return;
@@ -44,15 +45,15 @@ async function refresh_sys() {
 
 export async function check_session() {
 	try {
-		const res = await fetch('/api/session', { credentials: 'same-origin' });
-		if (res.ok) {
+		const res = await fetch(devpath('/api/session'), { credentials: 'same-origin' });
+		const info = res.ok ? await res.json() : null;
+		if (info) {
 			// before the desktop appears, so it never shows a window this machine cannot fill
-			await load_capabilities();
+			set_capabilities(info.capabilities);
 			apply_capabilities();
 		}
 		session.authed = res.ok;
-		if (res.ok) {
-			const info = await res.json();
+		if (info) {
 			session.home = info.home || session.home;
 			session.hostname = info.hostname || session.hostname;
 			session.user = info.user || session.user;
@@ -63,7 +64,7 @@ export async function check_session() {
 	if (session.authed) {
 		start_polling();
 		// signed in on the way to Zagent's page: go on there (fixed path)
-		if (new URLSearchParams(location.search).get('after') === 'zagent') location.replace('/api/zagent/handoff');
+		if (new URLSearchParams(location.search).get('after') === 'zagent') location.replace(devpath('/api/zagent/handoff'));
 	}
 }
 
@@ -78,7 +79,7 @@ export function start_polling() {
 
 export async function login(token: string): Promise<'ok' | 'wrong' | 'offline' | 'too_many'> {
 	try {
-		const res = await fetch('/api/login', {
+		const res = await fetch(devpath('/api/login'), {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ token }),
@@ -99,7 +100,7 @@ export async function login(token: string): Promise<'ok' | 'wrong' | 'offline' |
 export async function logout() {
 	let error = '';
 	try {
-		const res = await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+		const res = await fetch(devpath('/api/logout'), { method: 'POST', credentials: 'same-origin' });
 		if (res.ok || res.status === 401) {
 			session.authed = false;
 			return;
@@ -114,16 +115,19 @@ export async function logout() {
 export type PairState = 'waiting' | 'approved' | 'expired' | 'denied' | 'unavailable';
 
 /** busy: another computer is waiting on the device; too_many: this one asked too often */
-export type PairStart = { id: string; code: string; expiresIn: number; confirm?: 'code' | 'ok' } | { refused: 'busy' | 'too_many' | 'cooldown'; retryIn: number };
+export type PairStart = { id: string; code: string; expiresIn: number; confirm?: 'code' | 'ok' } | { refused: 'busy' | 'too_many' | 'cooldown'; retryIn: number }
+	/** this machine has no screen of its own to confirm a pairing on (a generic Linux machine) */
+	| { refused: 'unavailable' };
 
 /** replace: this browser's own waiting request, which it may replace */
 export async function pair_start(lang: string, replace = ''): Promise<PairStart | null> {
 	try {
-		const res = await fetch('/api/pair/start', {
+		const res = await fetch(devpath('/api/pair/start'), {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ lang, replace }),
 		});
+		if (res.status === 404) return { refused: 'unavailable' };
 		if (res.status === 409 || res.status === 429) {
 			const body = await res.json().catch(() => ({}));
 			const refused = res.status === 409 ? 'busy' : body.reason === 'cooldown' ? 'cooldown' : 'too_many';
@@ -137,7 +141,7 @@ export async function pair_start(lang: string, replace = ''): Promise<PairStart 
 
 export async function pair_status(id: string): Promise<PairState | 'offline'> {
 	try {
-		const res = await fetch(`/api/pair/status?id=${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+		const res = await fetch(devpath(`/api/pair/status?id=${encodeURIComponent(id)}`), { credentials: 'same-origin' });
 		if (!res.ok) return 'offline';
 		const { state } = await res.json();
 		if (state === 'approved') await check_session();
@@ -148,5 +152,5 @@ export async function pair_status(id: string): Promise<PairState | 'offline'> {
 }
 
 export function pair_cancel(id: string) {
-	navigator.sendBeacon?.(`/api/pair/cancel?id=${encodeURIComponent(id)}`);
+	navigator.sendBeacon?.(devpath(`/api/pair/cancel?id=${encodeURIComponent(id)}`));
 }

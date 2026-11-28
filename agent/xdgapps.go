@@ -2,11 +2,15 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Generic Linux machines list their apps the freedesktop way: .desktop files
@@ -15,10 +19,11 @@ import (
 // launcher's own directory (apps.go).
 
 // xdgDataDirs returns the data directories in precedence order: the user's
-// first, then the system's.
+// first, then the system's. Relative paths are invalid in the XDG Base
+// Directory spec and are ignored.
 func xdgDataDirs() []string {
 	var dirs []string
-	if h := os.Getenv("XDG_DATA_HOME"); h != "" {
+	if h := os.Getenv("XDG_DATA_HOME"); h != "" && filepath.IsAbs(h) {
 		dirs = append(dirs, h)
 	} else if home, err := os.UserHomeDir(); err == nil {
 		dirs = append(dirs, filepath.Join(home, ".local", "share"))
@@ -35,14 +40,24 @@ func xdgDataDirs() []string {
 	return dirs
 }
 
+// regularFile reports whether p (after symlinks) is a regular file: FIFOs and
+// devices would block or misbehave when opened.
+func regularFile(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular()
+}
+
 // loadXDGApps reads every applications/ directory below dirs. The desktop-file
 // id is the path below applications/ with "/" turned into "-"; the first
 // directory that has an id wins, so a user's copy hides the system's.
 func loadXDGApps(dirs []string) []desktopApp {
 	seen := map[string]bool{}
-	var apps []desktopApp
+	apps := []desktopApp{}
 	for _, d := range dirs {
-		root := filepath.Join(d, "applications")
+		root, err := filepath.EvalSymlinks(filepath.Join(d, "applications"))
+		if err != nil {
+			continue
+		}
 		_ = filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
 			if err != nil || e.IsDir() || !strings.HasSuffix(p, ".desktop") {
 				return nil
@@ -56,6 +71,7 @@ func loadXDGApps(dirs []string) []desktopApp {
 			seen[id] = true
 			if a, ok := parseDesktop(p); ok {
 				a.ID = id
+				a.setIcon() // the icon URL carries the id
 				apps = append(apps, a)
 			}
 			return nil
@@ -65,23 +81,32 @@ func loadXDGApps(dirs []string) []desktopApp {
 	return apps
 }
 
-// xdgIconSizes lists the hicolor directories tried, largest first.
-var xdgIconSizes = []string{"scalable", "512x512", "256x256", "192x192", "128x128", "96x96", "64x64", "48x48", "32x32"}
+// iconSizeRank orders hicolor size directories: scalable first, then larger.
+func iconSizeRank(dir string) int {
+	if dir == "scalable" {
+		return 1 << 30
+	}
+	w, _, ok := strings.Cut(dir, "x")
+	if !ok {
+		return -1
+	}
+	n, err := strconv.Atoi(w)
+	if err != nil {
+		return -1
+	}
+	return n
+}
 
 // xdgIconPath resolves Icon= on a generic machine: an absolute path as is,
-// otherwise the hicolor theme, then pixmaps. Only PNG and SVG are returned:
-// the browser draws those directly.
+// otherwise the hicolor theme (any size, largest first), then pixmaps. Only
+// PNG and SVG are returned: the browser draws those directly.
 func xdgIconPath(icon string, dirs []string) string {
 	if icon == "" || strings.Contains(icon, "..") {
 		return ""
 	}
 	isImage := func(p string) bool {
 		ext := strings.ToLower(filepath.Ext(p))
-		if ext != ".png" && ext != ".svg" {
-			return false
-		}
-		st, err := os.Stat(p)
-		return err == nil && !st.IsDir()
+		return (ext == ".png" || ext == ".svg") && regularFile(p)
 	}
 	if filepath.IsAbs(icon) {
 		if p := filepath.Clean(icon); isImage(p) {
@@ -97,9 +122,14 @@ func xdgIconPath(icon string, dirs []string) string {
 		names = []string{icon}
 	}
 	for _, d := range dirs {
-		for _, size := range xdgIconSizes {
+		sizes, _ := os.ReadDir(filepath.Join(d, "icons", "hicolor"))
+		sort.Slice(sizes, func(i, j int) bool { return iconSizeRank(sizes[i].Name()) > iconSizeRank(sizes[j].Name()) })
+		for _, size := range sizes {
+			if iconSizeRank(size.Name()) < 0 {
+				continue
+			}
 			for _, n := range names {
-				if p := filepath.Join(d, "icons", "hicolor", size, "apps", n); isImage(p) {
+				if p := filepath.Join(d, "icons", "hicolor", size.Name(), "apps", n); isImage(p) {
 					return p
 				}
 			}
@@ -115,33 +145,17 @@ func xdgIconPath(icon string, dirs []string) string {
 	return ""
 }
 
-// stripFieldCodes removes the Exec= field codes (%f, %U, …) that stand for
-// files and URLs: apps are started from ZeroDesk without any. "%%" is a
-// literal percent sign.
-func stripFieldCodes(execLine string) string {
-	fields := strings.Fields(execLine)
-	out := fields[:0]
-	for _, f := range fields {
-		if len(f) == 2 && f[0] == '%' && f[1] != '%' {
-			continue
-		}
-		out = append(out, strings.ReplaceAll(f, "%%", "%"))
-	}
-	return strings.Join(out, " ")
-}
-
 // tryExecFound implements TryExec=: the entry is hidden when the program is
-// not installed.
+// not installed or this user may not run it.
 func tryExecFound(prog string) bool {
 	if prog == "" {
 		return true
 	}
 	if filepath.IsAbs(prog) {
-		st, err := os.Stat(prog)
-		return err == nil && !st.IsDir() && st.Mode()&0o111 != 0
+		return isExecutable(prog)
 	}
 	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
-		if st, err := os.Stat(filepath.Join(d, prog)); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+		if d != "" && isExecutable(filepath.Join(d, prog)) {
 			return true
 		}
 	}
@@ -150,32 +164,114 @@ func tryExecFound(prog string) bool {
 
 var errNoGraphicalSession = errors.New("this machine has no graphical session to open the app in")
 
+// x11SocketDir is where X servers put their local sockets (a variable for tests).
+var x11SocketDir = "/tmp/.X11-unix"
+
+// liveSocket reports whether p is a socket that accepts a connection: a file
+// left behind by a crashed compositor or X server does not count.
+func liveSocket(p string) bool {
+	st, err := os.Stat(p)
+	if err != nil || st.Mode()&fs.ModeSocket == 0 {
+		return false
+	}
+	c, err := net.DialTimeout("unix", p, 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// x11Socket returns the local socket of an X display name (":0", ":1.0"), or "".
+func x11Socket(display string) string {
+	rest, ok := strings.CutPrefix(display, ":")
+	if !ok {
+		return "" // remote or unusual displays are not this machine's session
+	}
+	num, _, _ := strings.Cut(rest, ".")
+	if _, err := strconv.Atoi(num); err != nil {
+		return ""
+	}
+	return filepath.Join(x11SocketDir, "X"+num)
+}
+
+// x11OwnerOK decides whose X socket is this user's display. Xorg.wrap runs the
+// server as root, so a root-owned socket counts when $DISPLAY names it; found
+// by scanning, only this user's own server does.
+func x11OwnerOK(owner, me int, named bool) bool {
+	return owner == me || (named && owner == 0)
+}
+
+func x11Usable(p string, named bool) bool {
+	st, err := os.Stat(p)
+	return err == nil && x11OwnerOK(fileUID(st), os.Getuid(), named) && liveSocket(p)
+}
+
+func runtimeDir() string {
+	if rt := os.Getenv("XDG_RUNTIME_DIR"); rt != "" {
+		return rt
+	}
+	return fmt.Sprintf("/run/user/%d", os.Getuid())
+}
+
+// waylandSocket returns the name of a live Wayland socket of this user, or
+// "": $WAYLAND_DISPLAY (any name, or an absolute path) first, then the
+// wayland-* sockets in the runtime directory.
+func waylandSocket() string {
+	rt := runtimeDir()
+	if w := os.Getenv("WAYLAND_DISPLAY"); w != "" {
+		p := w
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(rt, w)
+		}
+		if liveSocket(p) {
+			return w
+		}
+	}
+	ents, _ := os.ReadDir(rt)
+	for _, e := range ents {
+		n := e.Name()
+		if !strings.HasPrefix(n, "wayland-") || strings.HasSuffix(n, ".lock") {
+			continue
+		}
+		p := filepath.Join(rt, n)
+		if st, err := os.Stat(p); err == nil && fileUID(st) == os.Getuid() && liveSocket(p) {
+			return n
+		}
+	}
+	return ""
+}
+
 // graphicalEnv returns the environment for starting a desktop app in the
 // user's graphical session, or nil when there is none (a server).
 func graphicalEnv() []string {
-	if os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("DISPLAY") != "" {
-		return os.Environ()
+	env := os.Environ()
+	if os.Getenv("XDG_RUNTIME_DIR") == "" {
+		env = append(env, "XDG_RUNTIME_DIR="+runtimeDir())
 	}
-	env := waylandEnv()
-	runtime := os.Getenv("XDG_RUNTIME_DIR")
-	if runtime == "" {
-		for _, kv := range env {
-			if v, ok := strings.CutPrefix(kv, "XDG_RUNTIME_DIR="); ok {
-				runtime = v
-			}
+	if w := waylandSocket(); w != "" {
+		return append(withoutVar(env, "WAYLAND_DISPLAY"), "WAYLAND_DISPLAY="+w)
+	}
+	if d := os.Getenv("DISPLAY"); d != "" {
+		if p := x11Socket(d); p != "" && x11Usable(p, true) {
+			return env
 		}
 	}
-	if ents, err := os.ReadDir(runtime); err == nil {
-		for _, e := range ents {
-			if n := e.Name(); strings.HasPrefix(n, "wayland-") && !strings.HasSuffix(n, ".lock") {
-				return append(env, "WAYLAND_DISPLAY="+n)
-			}
-		}
-	}
-	if socks, _ := filepath.Glob("/tmp/.X11-unix/X*"); len(socks) > 0 {
-		if st, err := os.Stat(socks[0]); err == nil && st.Mode()&fs.ModeSocket != 0 {
-			return append(env, "DISPLAY=:"+strings.TrimPrefix(filepath.Base(socks[0]), "X"))
+	socks, _ := filepath.Glob(filepath.Join(x11SocketDir, "X*"))
+	for _, p := range socks {
+		if x11Usable(p, false) {
+			return append(withoutVar(env, "DISPLAY"), "DISPLAY=:"+strings.TrimPrefix(filepath.Base(p), "X"))
 		}
 	}
 	return nil
+}
+
+func withoutVar(env []string, name string) []string {
+	out := env[:0:0]
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, name+"=") {
+			out = append(out, kv)
+		}
+	}
+	return out
 }

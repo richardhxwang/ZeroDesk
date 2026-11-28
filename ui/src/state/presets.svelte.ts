@@ -1,3 +1,4 @@
+import { devpath } from '🍎/lib/base.ts';
 import type { ITheme } from '@xterm/xterm';
 import { api, post } from '🍎/lib/api.ts';
 import { as_admin } from './admin.svelte.ts';
@@ -161,7 +162,7 @@ export function font_family_of(font: PresetFont): Promise<string> {
 		const ext = font.nerd ? 'ttf' : 'woff2';
 		const faces = [400, 700].map(
 			(weight) =>
-				new FontFace(family, `url(/api/presets/${encodeURIComponent(font.id)}/${weight}.${ext})`, {
+				new FontFace(family, `url(${devpath(`/api/presets/${encodeURIComponent(font.id)}/${weight}.${ext}`)})`, {
 					weight: String(weight),
 					display: 'block',
 				}),

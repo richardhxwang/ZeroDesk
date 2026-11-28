@@ -1,5 +1,7 @@
-/** What the machine behind this desktop offers (GET /api/capabilities): the CardputerZero
- * has its LCD, keyboard and launcher; a generic Linux machine has its own desktop apps. */
+/** What the machine behind this desktop offers. The CardputerZero has its LCD,
+ * keyboard and launcher; a generic Linux machine has its own desktop apps. It
+ * comes with GET /api/session, so there is no second request that could fail
+ * on its own. */
 export type CapabilityKey =
 	| 'device_screen'
 	| 'device_keyboard'
@@ -8,19 +10,21 @@ export type CapabilityKey =
 	| 'desktop_apps'
 	| 'graphical_session'
 	| 'linux_desktop'
-	| 'store';
+	| 'store'
+	| 'microphone'
+	| 'zagent';
 
-type CapabilitiesInfo = {
+export type CapabilitiesInfo = {
 	platform: 'cp0' | 'generic';
-	os_family: string;
-	arch: string;
-	agent_version: string;
-	edition: string;
+	os_family?: string;
+	arch?: string;
+	agent_version?: string;
+	edition?: string;
 	capabilities: Partial<Record<CapabilityKey, boolean>>;
 };
 
 export const caps = $state({
-	/** false until the first answer: everything counts as available, as on a CardputerZero */
+	/** false for an agent that does not report capabilities: everything counts as available, as on a CardputerZero */
 	loaded: false,
 	platform: 'cp0' as CapabilitiesInfo['platform'],
 	arch: '',
@@ -34,17 +38,12 @@ export function available(key?: CapabilityKey): boolean {
 	return caps.has[key] === true;
 }
 
-export async function load_capabilities(): Promise<void> {
-	try {
-		const res = await fetch('/api/capabilities', { credentials: 'same-origin', cache: 'no-store' });
-		if (!res.ok) return; // an agent without the endpoint is a CardputerZero
-		const info: CapabilitiesInfo = await res.json();
-		caps.platform = info.platform;
-		caps.arch = info.arch;
-		caps.agent_version = info.agent_version;
-		caps.has = info.capabilities ?? {};
-		caps.loaded = true;
-	} catch {
-		/* offline: keep the defaults */
-	}
+/** Takes the capabilities from the /api/session answer. */
+export function set_capabilities(info: CapabilitiesInfo | undefined) {
+	if (!info?.capabilities) return; // an older agent: a CardputerZero
+	caps.platform = info.platform;
+	caps.arch = info.arch ?? '';
+	caps.agent_version = info.agent_version ?? '';
+	caps.has = info.capabilities;
+	caps.loaded = true;
 }

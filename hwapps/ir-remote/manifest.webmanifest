@@ -10,7 +10,7 @@
     "icons_dark": [{ "src": "icon-dark.webp", "sizes": "512x512", "type": "image/webp" }],
     "window": { "width": 780, "height": 520, "min_width": 420, "min_height": 380, "resizable": true, "titlebar": "app" },
     "permissions": [],
-    "requires": ["ir"],
+    "requires": ["cp0"],
     "backend": { "exec": ["zerodesk", "hw", "ir-remote"], "memory_max": "24M", "exclusive": true }
   }
 }

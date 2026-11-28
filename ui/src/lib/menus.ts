@@ -1,5 +1,8 @@
 import { apps_config } from '🍎/configs/apps/apps-config';
-import { apps, close_app, minimize_app, open_app, title_of } from '🍎/state/apps.svelte.ts';
+import type { AppConfig } from '🍎/helpers/create-app-config.ts';
+import { available } from '🍎/state/capabilities.svelte.ts';
+import { apps, close_app, minimize_app, open_app, open_peer_app, open_settings, title_of } from '🍎/state/apps.svelte.ts';
+import { devices, peer_has, type Peer } from '🍎/state/devices.svelte.ts';
 import { t } from '🍎/state/i18n.svelte.ts';
 import { LANGS, preferences, toggle_scheme } from '🍎/state/preferences.svelte.ts';
 import { power } from '🍎/state/power.svelte.ts';
@@ -68,14 +71,30 @@ export function build_menus(): MenuDef[] {
 		},
 		...(active === 'terminal' && terminal.commands ? [shell_menu(terminal.commands)] : []),
 		{
+			id: 'devices',
+			title: t('devices.menu'),
+			items: [
+				...devices.peers.map((p, i) => ({
+					label: p.name,
+					disabled: !p.online,
+					break_after: i === devices.peers.length - 1,
+					submenu: peer_windows_for(p).map((id) => ({ label: t(apps_config[id].title), action: () => open_peer_app(p.id, id) })),
+				})),
+				{ label: t('devices.connect'), action: () => open_settings('devices') },
+			],
+		},
+		{
 			id: 'window',
 			title: t('menu.window'),
 			items: [
 				{ label: { zh: '最小化', en: 'Minimize', ja: 'しまう' }[preferences.lang], disabled: !active, action: () => active && minimize_app(active), break_after: true },
-				...(Object.keys(apps_config) as (keyof typeof apps_config)[]).map((id) => ({
-					label: t(apps_config[id].title),
-					action: () => open_app(id),
-				})),
+				// only the windows this machine can fill (GET /api/capabilities)
+				...(Object.keys(apps_config) as (keyof typeof apps_config)[])
+					.filter((id) => available((apps_config[id] as AppConfig).requires))
+					.map((id) => ({
+						label: t(apps_config[id].title),
+						action: () => open_app(id),
+					})),
 			],
 		},
 	];
@@ -95,4 +114,13 @@ function shell_menu(c: NonNullable<typeof terminal.commands>): MenuDef {
 			{ label: t('term.find'), action: c.find, shortcut: k('⌘F', 'Ctrl+Shift+F') },
 		],
 	};
+}
+
+/** The windows a connected device can show, by what it reports. */
+function peer_windows_for(p: Peer): (keyof typeof apps_config)[] {
+	return (Object.keys(apps_config) as (keyof typeof apps_config)[]).filter((id) => {
+		const c = apps_config[id] as AppConfig;
+		if (id === 'launchpad' || c.dock_when_running) return false;
+		return !c.requires || peer_has(p, c.requires);
+	});
 }

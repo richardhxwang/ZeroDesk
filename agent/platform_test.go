@@ -41,7 +41,7 @@ func TestDetectPlatform(t *testing.T) {
 			for i, k := range c.keyboards {
 				fakeInputDevice(t, root, "event"+string(rune('0'+i)), k)
 			}
-			if got := detectPlatform(root, "tca8418"); got != c.want {
+			if got := detectPlatform(root); got != c.want {
 				t.Fatalf("detectPlatform = %q, want %q", got, c.want)
 			}
 		})
@@ -50,11 +50,11 @@ func TestDetectPlatform(t *testing.T) {
 
 func TestResolvePlatformFlag(t *testing.T) {
 	for _, v := range []string{platformCP0, platformGeneric} {
-		if got, err := resolvePlatform(v, "tca8418"); err != nil || got != v {
+		if got, err := resolvePlatform(v); err != nil || got != v {
 			t.Fatalf("resolvePlatform(%q) = %q, %v", v, got, err)
 		}
 	}
-	if _, err := resolvePlatform("windows", "tca8418"); err == nil {
+	if _, err := resolvePlatform("windows"); err == nil {
 		t.Fatal("unknown platform accepted")
 	}
 }

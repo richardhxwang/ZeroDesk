@@ -2,8 +2,9 @@
 	import { show_context_menu } from '🍎/state/contextmenu.svelte.ts';
 	import { t, type MsgKey } from '🍎/state/i18n.svelte.ts';
 	import { preferences, WALLPAPER_TONES, type Wallpaper, type WallpaperTone } from '🍎/state/preferences.svelte.ts';
-	import { custom_url, DEVICE_WALLPAPER, fetch_device_file, remove_custom_wallpaper, set_url, use_as_wallpaper, WALLPAPER_SETS } from '🍎/lib/wallpapers.ts';
+	import { custom_url, fetch_device_file, remove_custom_wallpaper, set_url, use_as_wallpaper, WALLPAPER_SETS } from '🍎/lib/wallpapers.ts';
 	import { onMount, type Snippet } from 'svelte';
+	import { device_wallpaper_url, probe_device_wallpaper } from '🍎/state/device_wallpaper.svelte.ts';
 	import DevicePicturePicker from './DevicePicturePicker.svelte';
 
 	// Settings › Appearance › Wallpaper, after macOS's Wallpaper pane: the
@@ -21,6 +22,7 @@
 	let file_input = $state<HTMLInputElement>();
 
 	onMount(async () => {
+		probe_device_wallpaper();
 		try {
 			const res = await fetch(custom_url(preferences.wallpaper_rev), { method: 'HEAD', credentials: 'same-origin' });
 			has_custom = res.ok;
@@ -83,7 +85,7 @@
 	</button>
 </h2>
 <div class="pics">
-	{#snippet device_art()}<span class="half whole" style:background-image="url({DEVICE_WALLPAPER})"></span>{/snippet}
+	{#snippet device_art()}<span class="half whole" style:background-image="url({device_wallpaper_url(preferences.theme.scheme === 'dark' ? 'dark' : 'light')})"></span>{/snippet}
 	{@render thumb('device', t('settings.wallpaper_device'), device_art)}
 	{#if has_custom}
 		{#snippet custom_art()}<span class="half whole" style:background-image="url({custom_url(preferences.wallpaper_rev)})"></span>{/snippet}

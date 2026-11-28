@@ -1,11 +1,16 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
 	import AppIcon from '🍎/components/SVG/AppIcon.svelte';
+	import { devpath } from '🍎/lib/base.ts';
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import { LANGS, preferences, type Lang } from '🍎/state/preferences.svelte.ts';
 	import { login, pair_cancel, pair_start, pair_status } from '🍎/state/session.svelte.ts';
 
 	let mode = $state<'pair' | 'token'>('pair');
+	/** false where pairing cannot be confirmed on the device (no screen of its own) */
+	let can_pair = $state(true);
+	/** which kind of machine this is (GET /api/hello); a CardputerZero until it says otherwise */
+	let generic = $state(false);
 	let code = $state('');
 	let pair = $state<'starting' | 'waiting' | 'denied' | 'offline' | 'busy' | 'too_many' | 'cooldown'>('starting');
 	let pair_id = '';
@@ -31,6 +36,11 @@
 		if (!res) {
 			pair = 'offline';
 			poll = setTimeout(start_pairing, 3000);
+			return;
+		}
+		if ('refused' in res && res.refused === 'unavailable') {
+			can_pair = false;
+			to_token();
 			return;
 		}
 		if ('refused' in res) {
@@ -83,8 +93,27 @@
 			submit();
 			return;
 		}
-		start_pairing();
+		hello().then((h) => {
+			if (!alive) return;
+			if (h && !h.pairing) {
+				// a generic Linux machine has no screen to confirm a pairing code on
+				generic = h.platform === 'generic';
+				can_pair = false;
+				return void to_token();
+			}
+			start_pairing();
+		});
 	});
+
+	/** null from an agent before 0.5, which has no /api/hello: it pairs as before */
+	async function hello(): Promise<{ platform: string; pairing: boolean } | null> {
+		try {
+			const res = await fetch(devpath('/api/hello'));
+			return res.ok ? await res.json() : null;
+		} catch {
+			return null;
+		}
+	}
 
 	onDestroy(() => {
 		alive = false;
@@ -118,8 +147,8 @@
 	</label>
 
 	<div class="card" class:shake onanimationend={() => (shake = false)}>
-		<AppIcon id="device" size={84} />
-		<h1>{t('login.title')}</h1>
+		<AppIcon id={generic ? 'about' : 'device'} size={84} />
+		<h1>{t(generic ? 'login.title_linux' : 'login.title')}</h1>
 		{#if upgraded}
 			<p class="notice">
 				<b>{t('login.upgraded_title')}</b><span>{t('login.upgraded')}</span>
@@ -178,13 +207,25 @@
 			</form>
 			<p class="error" class:visible={!!error}>{error || ' '}</p>
 			<div class="links">
-				<button class="link" onclick={to_pair}>{t('login.use_pair')}</button>
+				{#if can_pair}
+					<button class="link" onclick={to_pair}>{t('login.use_pair')}</button>
+				{:else if generic}
+					<p class="hint">{t('login.token_where_linux')}</p>
+				{/if}
 			</div>
 		{/if}
 	</div>
 </div>
 
 <style>
+	.hint {
+		max-width: 280px;
+		font-size: 12px;
+		line-height: 1.45;
+		text-align: center;
+		color: var(--zd-text-secondary);
+	}
+
 	.screen {
 		position: fixed;
 		inset: 0;

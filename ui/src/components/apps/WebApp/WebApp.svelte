@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	// An app's own web UI in a ZeroDesk window (docs/APP-SPEC.md).
 	// The page runs in an opaque-origin sandbox; everything it may do on the
 	// desktop goes through this postMessage bridge, checked against the
@@ -28,14 +29,14 @@
 		try {
 			const r = await api<{ base: string; start: string }>(`/api/webapps/${encodeURIComponent(app_id)}/session`, { method: 'POST' });
 			capability = r.base.split('/')[2];
-			src = r.base + r.start;
+			src = devpath(r.base + r.start);
 		} catch (e) {
 			failure = e instanceof ApiError && e.status === 409 ? 'device' : 'error';
 		}
 	});
 
 	onDestroy(() => {
-		if (capability) fetch(`/api/webapps/session/${capability}`, { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
+		if (capability) fetch(devpath(`/api/webapps/session/${capability}`), { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
 	});
 
 	// ---- bridge ----
@@ -149,7 +150,7 @@
 			}
 			case 'files.read': {
 				need('files.read');
-				const res = await fetch(`/api/fs/get?path=${encodeURIComponent(home_path(p.path))}`, { credentials: 'same-origin' });
+				const res = await fetch(devpath(`/api/fs/get?path=${encodeURIComponent(home_path(p.path))}`), { credentials: 'same-origin' });
 				if (!res.ok) throw new Error(res.statusText);
 				const blob = await res.blob();
 				if (blob.size > 16 << 20) throw new Error('file too large');

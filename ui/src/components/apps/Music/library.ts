@@ -1,3 +1,4 @@
+import { devpath } from '🍎/lib/base.ts';
 import { api } from '🍎/lib/api.ts';
 
 export type Track = {
@@ -64,7 +65,7 @@ export function upload_files(dir: string, files: File[], progress: (pct: number)
 		progress(0);
 		xhr.upload.onprogress = (e) => e.lengthComputable && progress(Math.round((e.loaded / e.total) * 100));
 		xhr.onloadend = () => (xhr.status === 200 ? resolve() : reject(new Error(xhr.responseText || `HTTP ${xhr.status}`)));
-		xhr.open('POST', `/api/fs/upload?dir=${encodeURIComponent(dir)}`);
+		xhr.open('POST', devpath(`/api/fs/upload?dir=${encodeURIComponent(dir)}`));
 		xhr.send(fd);
 	});
 }

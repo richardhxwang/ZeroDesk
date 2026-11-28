@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Component } from 'svelte';
-	import { device_windows, is_device_window, is_web_window, type AppID, type BuiltinID } from '🍎/state/apps.svelte';
+	import { device_windows, is_device_window, is_peer_window, is_web_window, type AppID, type BuiltinID } from '🍎/state/apps.svelte';
 	import { app_loaders, loaded } from '🍎/state/app_preload.ts';
 
 	const { app_id, is_being_dragged }: { app_id: AppID; is_being_dragged: boolean } = $props();
@@ -9,12 +9,19 @@
 	// usually preloaded long before: state/app_preload.ts).
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const loaders = app_loaders as unknown as Partial<Record<BuiltinID, () => Promise<{ default: Component<any> }>>>;
-	const key = $derived(is_web_window(app_id) ? 'web' : is_device_window(app_id) ? 'dev' : app_id);
+	const key = $derived(is_peer_window(app_id) ? 'peer' : is_web_window(app_id) ? 'web' : is_device_window(app_id) ? 'dev' : app_id);
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const ready = $derived(loaded[key]?.default as any);
 </script>
 
-{#if ready && is_web_window(app_id)}
+{#if ready && is_peer_window(app_id)}
+	{@const C = ready}
+	<div class="app-root"><C window_id={app_id} {is_being_dragged} /></div>
+{:else if is_peer_window(app_id)}
+	{#await app_loaders.peer() then { default: PeerApp }}
+		<div class="app-root"><PeerApp window_id={app_id} {is_being_dragged} /></div>
+	{/await}
+{:else if ready && is_web_window(app_id)}
 	{@const C = ready}
 	<div class="app-root"><C window_id={app_id} {is_being_dragged} /></div>
 {:else if ready && is_device_window(app_id)}

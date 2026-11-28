@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	import { onMount, tick } from 'svelte';
 
 	// Chat with Zagent from ZeroDesk. The agent relays to the device's own
@@ -26,7 +27,7 @@
 	async function check() {
 		available = null;
 		try {
-			const res = await fetch('/api/zagent/web/status');
+			const res = await fetch(devpath('/api/zagent/web/status'));
 			available = res.ok;
 		} catch {
 			available = false;
@@ -79,7 +80,7 @@
 		controller = new AbortController();
 		scroll_down();
 		try {
-			const res = await fetch('/api/zagent/web/chat', {
+			const res = await fetch(devpath('/api/zagent/web/chat'), {
 				method: 'POST', headers, body: JSON.stringify({ message }), signal: controller.signal,
 			});
 			if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
@@ -119,13 +120,13 @@
 	}
 
 	async function stop() {
-		if (relay) await fetch('/api/zagent/web/chat/stop', { method: 'POST', headers, body: JSON.stringify({ relay }) }).catch(() => {});
+		if (relay) await fetch(devpath('/api/zagent/web/chat/stop'), { method: 'POST', headers, body: JSON.stringify({ relay }) }).catch(() => {});
 		controller?.abort();
 	}
 
 	async function answer(a: Approval, decision: string) {
 		a.answer = decision;
-		await fetch('/api/zagent/web/chat/approve', {
+		await fetch(devpath('/api/zagent/web/chat/approve'), {
 			method: 'POST', headers, body: JSON.stringify({ relay, request_id: a.id, decision }),
 		}).catch(() => {});
 	}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	import { cached, revalidate } from '🍎/lib/swr.svelte.ts';
 	import { data } from '🍎/state/app_preload.ts';
 	import { icon_url } from '🍎/lib/icons.svelte.ts';
@@ -55,7 +56,7 @@
 	function play(track: Track) {
 		if (current?.path !== track.path) {
 			current = track;
-			audio.src = `/api/fs/get?path=${encodeURIComponent(track.path)}`;
+			audio.src = devpath(`/api/fs/get?path=${encodeURIComponent(track.path)}`);
 		}
 		audio.play().catch(() => (playing = false));
 	}
@@ -261,7 +262,7 @@
 						role="row"
 						tabindex="-1"
 						draggable="true"
-						ondragstart={(e) => e.dataTransfer?.setData('text/uri-list', location.origin + `/api/fs/get?path=${encodeURIComponent(track.path)}&download=1`)}
+						ondragstart={(e) => e.dataTransfer?.setData('text/uri-list', location.origin + devpath(`/api/fs/get?path=${encodeURIComponent(track.path)}&download=1`))}
 						onclick={() => (selected = track.path)}
 						ondblclick={() => play(track)}
 					>

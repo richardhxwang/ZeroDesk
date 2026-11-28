@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	import { onMount } from 'svelte';
 	import AppIcon from '🍎/components/SVG/AppIcon.svelte';
 	import { format_bytes, format_uptime, t } from '🍎/state/i18n.svelte.ts';
@@ -9,7 +10,7 @@
 
 	async function refresh() {
 		try {
-			const r = await fetch('/api/sys', { credentials: 'same-origin' });
+			const r = await fetch(devpath('/api/sys'), { credentials: 'same-origin' });
 			if (r.ok) sys = session.sys = await r.json();
 		} catch {
 			/* keep last */

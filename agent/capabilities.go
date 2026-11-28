@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"time"
 )
 
 // version is stamped at build time (-ldflags "-X main.version=…").
@@ -36,7 +38,6 @@ type fsCapabilities struct {
 
 func (s *server) capabilities() capabilitiesInfo {
 	cp0 := isCP0()
-	_, fbErr := os.Stat(s.fbPath)
 	return capabilitiesInfo{
 		Platform:     platform,
 		OSFamily:     runtime.GOOS,
@@ -45,7 +46,7 @@ func (s *server) capabilities() capabilitiesInfo {
 		Edition:      edition,
 		Capabilities: map[string]bool{
 			// the CardputerZero's own LCD, mirrored and controlled from the browser
-			"device_screen": cp0 && fbErr == nil,
+			"device_screen": cp0,
 			// keys typed into the device's internal keyboard
 			"device_keyboard": cp0 && s.keys.deviceName() != "",
 			// apps of the launcher, each with a virtual copy of the LCD
@@ -54,10 +55,15 @@ func (s *server) capabilities() capabilitiesInfo {
 			// freedesktop apps of a generic machine, opened in its desktop session
 			"desktop_apps":      !cp0,
 			"graphical_session": !cp0 && graphicalEnv() != nil,
-			// the Linux desktop window (wayvnc on a Wayland session)
-			"linux_desktop": onPath("wayvnc"),
+			// the Linux desktop window: wayvnc on this user's Wayland session
+			// (vnc.go); the CardputerZero always offers it, as before
+			"linux_desktop": cp0 || linuxDesktopAvailable(),
 			// the CardputerZero Store installs arm64 packages built for the device
 			"store": cp0,
+			// Voice Memos records from this machine's sound card (recorder.go)
+			"microphone": cp0 || captureDevice() != "default",
+			// the Zagent window talks to Zagent's own tools and web page (zagent.go)
+			"zagent": cp0 || regularFile(zagentSettingsTool),
 		},
 		FS: fsCapabilities{PosixMode: true, Symlink: true, Trash: true, CaseSensitive: true, MaxName: 255},
 	}
@@ -68,8 +74,48 @@ func (s *server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 }
 
 // notOnThisMachine answers routes that only exist on the CardputerZero.
+// GET /api/hello, before sign-in: only which kind of machine this is, so the
+// sign-in page can name it and offer pairing where the device can confirm it.
+// Nothing else (no host name, no capabilities) is told to a browser without a session.
+func handleHello(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"platform": platform, "pairing": isCP0()})
+}
+
 func notOnThisMachine(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusNotFound, map[string]string{"error": "not available on this machine"})
+}
+
+// linuxDesktopCache keeps the answer for a while: finding the desktop runs
+// wlr-randr against every Wayland socket, too slow for each /api/capabilities.
+var linuxDesktopCache struct {
+	sync.Mutex
+	at time.Time
+	ok bool
+}
+
+const linuxDesktopTTL = 30 * time.Second
+
+// probeLinuxDesktop asks whether the Linux desktop window can work here: the
+// same lookup vnc.go does before starting wayvnc. Replaced in tests.
+var probeLinuxDesktop = func() bool {
+	if !onPath("wayvnc") {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _, _, err := findDesktop(ctx)
+	return err == nil
+}
+
+func linuxDesktopAvailable() bool {
+	c := &linuxDesktopCache
+	c.Lock()
+	defer c.Unlock()
+	if c.at.IsZero() || time.Since(c.at) >= linuxDesktopTTL {
+		c.ok, c.at = probeLinuxDesktop(), time.Now()
+	}
+	return c.ok
 }
 
 func onPath(prog string) bool {
@@ -85,22 +131,22 @@ func requirementMet(name string) bool {
 	case "cp0":
 		return isCP0()
 	case "camera":
+		// on the CardputerZero the app is always listed: it also browses saved photos
+		if isCP0() {
+			return true
+		}
 		m, _ := filepath.Glob("/dev/video*")
 		return len(m) > 0
-	case "ir":
-		rc, _ := filepath.Glob("/sys/class/rc/rc*")
-		lirc, _ := filepath.Glob("/dev/lirc*")
-		return len(rc) > 0 || len(lirc) > 0
 	}
 	return false
 }
 
-// missingRequirement returns the first requirement this machine lacks, or "".
-func missingRequirement(reqs []string) string {
+// missingRequirement returns the first requirement this machine lacks.
+func missingRequirement(reqs []string) (string, bool) {
 	for _, r := range reqs {
 		if !requirementMet(r) {
-			return r
+			return r, true
 		}
 	}
-	return ""
+	return "", false
 }

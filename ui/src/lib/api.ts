@@ -1,3 +1,4 @@
+import { devpath } from '🍎/lib/base.ts';
 import { session } from '🍎/state/session.svelte.ts';
 
 export class ApiError extends Error {
@@ -6,6 +7,8 @@ export class ApiError extends Error {
 		message: string,
 		/** the action needs the device user's password (agent/privileged.go) */
 		public need_password = false,
+		/** a machine-readable reason, for a sentence in the user's language */
+		public code = '',
 	) {
 		super(message);
 	}
@@ -14,14 +17,14 @@ export class ApiError extends Error {
 export async function api_error(res: Response): Promise<ApiError> {
 	try {
 		const body = await res.json();
-		return new ApiError(res.status, body?.error ?? res.statusText, !!body?.need_password);
+		return new ApiError(res.status, body?.error ?? res.statusText, !!body?.need_password, typeof body?.code === 'string' ? body.code : '');
 	} catch {
 		return new ApiError(res.status, res.statusText);
 	}
 }
 
 export async function api<T = unknown>(path: string, init?: RequestInit): Promise<T> {
-	const res = await fetch(path, { credentials: 'same-origin', ...init });
+	const res = await fetch(devpath(path), { credentials: 'same-origin', ...init });
 	if (res.status === 401) {
 		session.authed = false;
 		throw new ApiError(401, 'unauthorized');
@@ -40,5 +43,5 @@ export function post<T = unknown>(path: string, body: unknown): Promise<T> {
 
 export function ws_url(path: string): string {
 	const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-	return `${proto}//${location.host}${path}`;
+	return `${proto}//${location.host}${devpath(path)}`;
 }

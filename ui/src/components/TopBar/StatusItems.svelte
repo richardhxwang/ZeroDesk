@@ -9,17 +9,30 @@
 		return { pct, charging: b.status === 'Charging' || b.status === 'Full' };
 	});
 
-	const ip = $derived(session.sys?.addrs?.[0]?.addr ?? '');
+	const net = $derived(session.sys?.addrs?.[0]);
+	const ip = $derived(net?.addr ?? '');
+	// wlan0, wlp2s0…: Wi-Fi; anything else (eth0, enp3s0, a container's veth) is a cable
+	const wireless = $derived(/^wl/.test(net?.iface ?? ''));
 </script>
 
 <div class="status">
 	{#if ip}
-		<span class="item" title={ip}>
-			<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-				<path d="M2.5 8.2a10.6 10.6 0 0 1 15 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-				<path d="M5.2 11a6.8 6.8 0 0 1 9.6 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-				<circle cx="10" cy="14.3" r="1.7" fill="currentColor" />
-			</svg>
+		<span class="item" title="{net?.iface} {ip}">
+			{#if wireless}
+				<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+					<path d="M2.5 8.2a10.6 10.6 0 0 1 15 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+					<path d="M5.2 11a6.8 6.8 0 0 1 9.6 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+					<circle cx="10" cy="14.3" r="1.7" fill="currentColor" />
+				</svg>
+			{:else}
+				<!-- a wired network: the <···> mark macOS uses for Ethernet -->
+				<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+					<path d="M6 5.5 2 10l4 4.5M14 5.5l4 4.5-4 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+					<circle cx="7.4" cy="10" r="1.15" fill="currentColor" />
+					<circle cx="10" cy="10" r="1.15" fill="currentColor" />
+					<circle cx="12.6" cy="10" r="1.15" fill="currentColor" />
+				</svg>
+			{/if}
 		</span>
 	{/if}
 

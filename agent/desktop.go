@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/xml"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,14 +17,16 @@ import (
 	"time"
 )
 
-// handleWallpaper serves the wallpaper of the device's own Linux desktop, so
-// the web desktop looks like the device. pcmanfm keeps it per profile in
-// desktop-items-<n>.conf; the system default is the fallback.
+// handleWallpaper serves the wallpaper of the machine's own Linux desktop, so
+// the web desktop looks like the machine. On the CardputerZero that is
+// pcmanfm's; elsewhere the desktop that is running decides (desktopWallpaper).
 func handleWallpaper(w http.ResponseWriter, r *http.Request) {
-	p := findWallpaper()
-	if p == "" && !isCP0() {
+	var p string
+	if isCP0() {
+		p = findWallpaper()
+	} else {
 		home, _ := os.UserHomeDir()
-		p = findOtherDesktopWallpaper(home, "/", runGsettings)
+		p = findOtherDesktopWallpaper(home, "/", "/proc", runGsettings)
 	}
 	if p == "" {
 		http.NotFound(w, r)
@@ -30,15 +34,20 @@ func handleWallpaper(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "max-age=86400")
 	// SVG wallpapers (Debian's desktop-base) must never run as a page of this origin
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "sandbox")
-	http.ServeFile(w, r, p)
+	serveUntrustedFile(w, r, p)
 }
 
+// findWallpaper reads pcmanfm's wallpaper: it keeps it per profile in
+// desktop-items-<n>.conf; the system default is the fallback.
 func findWallpaper() string {
 	home, _ := os.UserHomeDir()
+	return pcmanfmWallpaper(home, "/")
+}
+
+// pcmanfmWallpaper is findWallpaper below root ("/" except in tests).
+func pcmanfmWallpaper(home, root string) string {
 	var confs []string
-	for _, base := range []string{filepath.Join(home, ".config"), "/etc/xdg"} {
+	for _, base := range []string{filepath.Join(home, ".config"), filepath.Join(root, "etc", "xdg")} {
 		m, _ := filepath.Glob(filepath.Join(base, "pcmanfm*", "*", "desktop-items-*.conf"))
 		confs = append(confs, m...)
 	}
@@ -58,8 +67,8 @@ func findWallpaper() string {
 		}
 		f.Close()
 	}
-	for _, pattern := range []string{"/usr/share/rpd-wallpaper/*.jpg", "/usr/share/rpd-wallpaper/*.png"} {
-		if m, _ := filepath.Glob(pattern); len(m) > 0 {
+	for _, pattern := range []string{"usr/share/rpd-wallpaper/*.jpg", "usr/share/rpd-wallpaper/*.png"} {
+		if m, _ := filepath.Glob(filepath.Join(root, pattern)); len(m) > 0 {
 			return m[0]
 		}
 	}
@@ -108,7 +117,8 @@ func usableWallpaper(v string) string {
 	if st.IsDir() {
 		return largestPackageImage(v)
 	}
-	if wallpaperExt[strings.ToLower(filepath.Ext(v))] {
+	// a FIFO or device named like an image would block or never end
+	if st.Mode().IsRegular() && wallpaperExt[strings.ToLower(filepath.Ext(v))] {
 		return v
 	}
 	return ""
@@ -127,7 +137,7 @@ func largestPackageImage(dir string) string {
 	var cands []cand
 	for _, e := range ents {
 		name := e.Name()
-		if e.IsDir() || !wallpaperExt[strings.ToLower(filepath.Ext(name))] {
+		if !wallpaperExt[strings.ToLower(filepath.Ext(name))] || !regularFile(filepath.Join(dir, "contents", "images", name)) {
 			continue
 		}
 		area := 0
@@ -150,13 +160,6 @@ func largestPackageImage(dir string) string {
 	return cands[0].p
 }
 
-// gsettingsKeys are the desktops that keep the wallpaper in GSettings.
-var gsettingsKeys = [][2]string{
-	{"org.gnome.desktop.background", "picture-uri"},
-	{"org.cinnamon.desktop.background", "picture-uri"},
-	{"org.mate.background", "picture-filename"},
-}
-
 func runGsettings(schema, key string) string {
 	if _, err := exec.LookPath("gsettings"); err != nil {
 		return ""
@@ -170,10 +173,150 @@ func runGsettings(schema, key string) string {
 	return strings.TrimSpace(string(out))
 }
 
-var (
-	kdeImageLine  = regexp.MustCompile(`^Image=(.+)$`)
-	xfceLastImage = regexp.MustCompile(`name="last-image"[^>]*value="([^"]+)"`)
+// Desktops whose wallpaper setting ZeroDesk reads.
+const (
+	deskGNOME    = "gnome"
+	deskCinnamon = "cinnamon"
+	deskMATE     = "mate"
+	deskKDE      = "kde"
+	deskXfce     = "xfce"
+	deskPCManFM  = "pcmanfm" // LXDE, Raspberry Pi OS
 )
+
+// desktopOrder is the order the settings are tried in when no running
+// desktop is recognised.
+var desktopOrder = []string{deskGNOME, deskCinnamon, deskMATE, deskKDE, deskXfce, deskPCManFM}
+
+// desktopProcs maps the process that draws a desktop to that desktop, in the
+// order they are looked for (pcmanfm also runs as a plain file manager, so it
+// comes last).
+var desktopProcs = [][2]string{
+	{"plasmashell", deskKDE},
+	{"gnome-shell", deskGNOME},
+	{"cinnamon", deskCinnamon},
+	{"xfdesktop", deskXfce},
+	{"mate-panel", deskMATE},
+	{"caja", deskMATE},
+	{"wf-panel-pi", deskPCManFM},
+	{"pcmanfm-qt", deskPCManFM},
+	{"pcmanfm", deskPCManFM},
+}
+
+// runningDesktop names the desktop this user is running, from the process
+// names in procRoot ("/proc" except in tests), or "".
+func runningDesktop(procRoot string, uid int) string {
+	ents, _ := os.ReadDir(procRoot)
+	running := map[string]bool{}
+	for _, e := range ents {
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		dir := filepath.Join(procRoot, e.Name())
+		if st, err := os.Stat(dir); err != nil || fileUID(st) != uid {
+			continue
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "comm")); err == nil {
+			running[strings.TrimSpace(string(b))] = true
+		}
+	}
+	for _, p := range desktopProcs {
+		if running[p[0]] {
+			return p[1]
+		}
+	}
+	return ""
+}
+
+// desktopWallpaper reads one desktop's wallpaper setting.
+func desktopWallpaper(desk, home, root string, gsettings func(schema, key string) string) string {
+	switch desk {
+	case deskGNOME:
+		keys := []string{"picture-uri"}
+		if strings.Trim(gsettings("org.gnome.desktop.interface", "color-scheme"), `'"`) == "prefer-dark" {
+			keys = []string{"picture-uri-dark", "picture-uri"}
+		}
+		for _, k := range keys {
+			if p := usableWallpaper(gsettings("org.gnome.desktop.background", k)); p != "" {
+				return p
+			}
+		}
+	case deskCinnamon:
+		return usableWallpaper(gsettings("org.cinnamon.desktop.background", "picture-uri"))
+	case deskMATE:
+		return usableWallpaper(gsettings("org.mate.background", "picture-filename"))
+	case deskKDE:
+		return kdeWallpaper(home)
+	case deskXfce:
+		return xfceWallpaper(home)
+	case deskPCManFM:
+		return pcmanfmWallpaper(home, root)
+	}
+	return ""
+}
+
+var kdeImageLine = regexp.MustCompile(`^Image=(.+)$`)
+
+func kdeWallpaper(home string) string {
+	if home == "" {
+		return ""
+	}
+	f, _, err := openRegular(filepath.Join(home, ".config", "plasma-org.kde.plasma.desktop-appletsrc"))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if m := kdeImageLine.FindStringSubmatch(strings.TrimSpace(sc.Text())); m != nil {
+			if p := usableWallpaper(m[1]); p != "" {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+// xfconfProperty is a <property> of an xfconf channel; they nest
+// (backdrop/screen0/monitor<name>/workspace<n>/last-image).
+type xfconfProperty struct {
+	Name  string           `xml:"name,attr"`
+	Value string           `xml:"value,attr"`
+	Props []xfconfProperty `xml:"property"`
+}
+
+// xfceWallpaper returns the first usable last-image in document order, which
+// is the first monitor and workspace xfdesktop wrote.
+func xfceWallpaper(home string) string {
+	if home == "" {
+		return ""
+	}
+	f, _, err := openRegular(filepath.Join(home, ".config", "xfce4", "xfconf", "xfce-perchannel-xml", "xfce4-desktop.xml"))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	var ch struct {
+		Props []xfconfProperty `xml:"property"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&ch); err != nil {
+		return ""
+	}
+	var walk func([]xfconfProperty) string
+	walk = func(props []xfconfProperty) string {
+		for _, p := range props {
+			if p.Name == "last-image" {
+				if w := usableWallpaper(p.Value); w != "" {
+					return w
+				}
+			}
+			if w := walk(p.Props); w != "" {
+				return w
+			}
+		}
+		return ""
+	}
+	return walk(ch.Props)
+}
 
 // distroWallpapers are the defaults distributions install with their desktop
 // packages, most specific first.
@@ -185,38 +328,18 @@ var distroWallpapers = []string{
 	"usr/share/wallpapers/Next",                    // KDE Plasma's default package
 }
 
-// findOtherDesktopWallpaper finds the wallpaper of a generic machine's desktop:
-// the user's GNOME / Cinnamon / MATE, KDE Plasma or Xfce setting, then the
-// distribution's default. root is "/" except in tests; gsettings is injected.
-func findOtherDesktopWallpaper(home, root string, gsettings func(schema, key string) string) string {
-	for _, k := range gsettingsKeys {
-		if p := usableWallpaper(gsettings(k[0], k[1])); p != "" {
-			return p
-		}
+// findOtherDesktopWallpaper finds the wallpaper of a generic machine: the
+// setting of the desktop this user is running, or, when none is recognised,
+// the first desktop setting found; then the distribution's default. root and
+// procRoot are "/" and "/proc" except in tests; gsettings is injected.
+func findOtherDesktopWallpaper(home, root, procRoot string, gsettings func(schema, key string) string) string {
+	desks := desktopOrder
+	if d := runningDesktop(procRoot, os.Getuid()); d != "" {
+		desks = []string{d}
 	}
-	if home != "" {
-		if f, err := os.Open(filepath.Join(home, ".config", "plasma-org.kde.plasma.desktop-appletsrc")); err == nil {
-			sc := bufio.NewScanner(f)
-			found := ""
-			for sc.Scan() {
-				if m := kdeImageLine.FindStringSubmatch(strings.TrimSpace(sc.Text())); m != nil {
-					if p := usableWallpaper(m[1]); p != "" {
-						found = p
-						break
-					}
-				}
-			}
-			f.Close()
-			if found != "" {
-				return found
-			}
-		}
-		if b, err := os.ReadFile(filepath.Join(home, ".config", "xfce4", "xfconf", "xfce-perchannel-xml", "xfce4-desktop.xml")); err == nil {
-			for _, m := range xfceLastImage.FindAllStringSubmatch(string(b), -1) {
-				if p := usableWallpaper(m[1]); p != "" {
-					return p
-				}
-			}
+	for _, d := range desks {
+		if p := desktopWallpaper(d, home, root, gsettings); p != "" {
+			return p
 		}
 	}
 	for _, rel := range distroWallpapers {

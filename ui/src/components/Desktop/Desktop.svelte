@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { load_web_apps } from '🍎/state/apps.svelte.ts';
+	import { close_app, load_web_apps, open_peer_app, type AppID } from '🍎/state/apps.svelte.ts';
+	import { load_peers } from '🍎/state/devices.svelte.ts';
 	import { preload_everything } from '🍎/state/app_preload.ts';
 	import { check_session, session } from '🍎/state/session.svelte.ts';
 	import Dock from '../Dock/Dock.svelte';
@@ -21,10 +22,27 @@
 
 	let main_el = $state<HTMLElement>();
 
-	onMount(check_session);
+	onMount(() => {
+		check_session();
+		// a window of another device (Embed.svelte) asks to open a window, which
+		// opens here as a window of that device, or to close itself
+		const on_message = (e: MessageEvent) => {
+			if (e.origin !== location.origin) return;
+			const frame = [...document.querySelectorAll<HTMLIFrameElement>('iframe[data-peer]')].find((f) => f.contentWindow === e.source);
+			if (!frame?.dataset.peer) return;
+			if (e.data?.zerodesk === 'open' && typeof e.data.window === 'string') {
+				open_peer_app(frame.dataset.peer, e.data.window, typeof e.data.name === 'string' ? e.data.name : undefined);
+			} else if (e.data?.zerodesk === 'close' && frame.dataset.window) {
+				close_app(frame.dataset.window as AppID);
+			}
+		};
+		addEventListener('message', on_message);
+		return () => removeEventListener('message', on_message);
+	});
 	$effect(() => {
 		if (session.authed) {
 			load_web_apps();
+			load_peers();
 			preload_everything();
 		}
 	});

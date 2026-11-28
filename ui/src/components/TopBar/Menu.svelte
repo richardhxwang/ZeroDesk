@@ -14,7 +14,9 @@
 	function run(item: MenuItem, i: number) {
 		if (item.disabled) return;
 		if (item.submenu) {
-			sub = sub === i ? null : i; // a click opens it too (touch screens have no hover)
+			// a click opens it too (touch screens have no hover); it never closes it, since
+			// with a mouse the hover has already opened it by the time the click arrives
+			sub = i;
 			return;
 		}
 		menubar_state.active = '';

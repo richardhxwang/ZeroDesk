@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	import { onMount } from 'svelte';
 	import { format_bytes, t } from '🍎/state/i18n.svelte.ts';
 	import FileGlyph from './FileGlyph.svelte';
@@ -7,7 +8,7 @@
 	const { entry, on_close, on_download }: { entry: Entry; on_close: () => void; on_download: () => void } = $props();
 
 	const ext = $derived(entry.name.split('.').pop()!.toLowerCase());
-	const url = $derived(`/api/fs/get?path=${encodeURIComponent(entry.path)}`);
+	const url = $derived(devpath(`/api/fs/get?path=${encodeURIComponent(entry.path)}`));
 	const kind = $derived(
 		/^(png|jpe?g|gif|webp|bmp|svg)$/.test(ext)
 			? 'image'

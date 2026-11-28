@@ -1,3 +1,4 @@
+import { devpath } from '🍎/lib/base.ts';
 import { api_error, ApiError } from '🍎/lib/api.ts';
 import { install_progress } from '🍎/lib/install_progress.ts';
 import { revalidate } from '🍎/lib/swr.svelte.ts';
@@ -92,7 +93,7 @@ async function install({ app: a, name }: Job) {
 				res = await as_admin(
 					async (password) => {
 						set({ pct: 0, phase: password ? 'waiting' : 'auth' });
-						const r = await fetch('/api/store/install', {
+						const r = await fetch(devpath('/api/store/install'), {
 							method: 'POST',
 							headers: { 'Content-Type': 'application/json' },
 							body: JSON.stringify({ id: a.id, password }),

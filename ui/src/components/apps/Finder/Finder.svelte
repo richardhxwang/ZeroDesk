@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	import { cached, revalidate } from '🍎/lib/swr.svelte.ts';
 	import { data } from '🍎/state/app_preload.ts';
 	import Glyph from '../common/Glyph.svelte';
@@ -254,7 +255,7 @@
 
 	function download(e: Entry) {
 		const a = document.createElement('a');
-		a.href = `/api/fs/get?download=1&path=${encodeURIComponent(e.path)}`;
+		a.href = devpath(`/api/fs/get?download=1&path=${encodeURIComponent(e.path)}`);
 		a.download = e.name;
 		a.click();
 	}
@@ -272,7 +273,7 @@
 			if (xhr.status !== 200) error = xhr.responseText || `HTTP ${xhr.status}`;
 			load(path);
 		};
-		xhr.open('POST', `/api/fs/upload?dir=${encodeURIComponent(path)}`);
+		xhr.open('POST', devpath(`/api/fs/upload?dir=${encodeURIComponent(path)}`));
 		xhr.send(fd);
 	}
 

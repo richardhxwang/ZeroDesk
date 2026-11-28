@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	import { onDestroy, onMount } from 'svelte';
 	import { ApiError, post } from '🍎/lib/api.ts';
 	import { download_blob, stamp } from '🍎/lib/download.ts';
@@ -52,7 +53,7 @@
 			// notice when the app quits by itself
 			poll = setInterval(async () => {
 				try {
-					const list = await (await fetch('/api/vapps')).json();
+					const list = await (await fetch(devpath('/api/vapps'))).json();
 					const mine = list.find((x: { id: string; exited: boolean }) => x.id === session);
 					if (!mine || mine.exited) {
 						ended = true;

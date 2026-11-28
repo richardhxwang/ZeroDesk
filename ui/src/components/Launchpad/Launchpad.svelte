@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	import { tick, untrack } from 'svelte';
 	import { elevation } from '🍎/actions';
 	import { decode_all, icon_url, is_decoded, learn_device_icons } from '🍎/lib/icons.svelte.ts';
@@ -75,7 +76,7 @@
 		return l
 			.map((a) =>
 				a.id.startsWith('web:')
-					? `/api/webapps/${encodeURIComponent(a.id.slice(4))}/icon?scheme=${m}`
+					? devpath(`/api/webapps/${encodeURIComponent(a.id.slice(4))}/icon?scheme=${m}`)
 					: native_of[a.id]
 						? icon_url(`${ART[native_of[a.id]] ?? 'settings'}-${m}`)
 						: a.hasIcon

@@ -2,6 +2,8 @@ import { apps_config } from '🍎/configs/apps/apps-config';
 import { api, post } from '🍎/lib/api.ts';
 import { available, caps } from '🍎/state/capabilities.svelte.ts';
 import { notify } from '🍎/state/notifications.svelte.ts';
+import { peer_of } from '🍎/state/devices.svelte.ts';
+import { EMBED } from '🍎/lib/base.ts';
 import { create_app_config, type AppConfig } from '🍎/helpers/create-app-config.ts';
 import { t } from '🍎/state/i18n.svelte.ts';
 import { launchpad, pinned } from '🍎/state/launchpad.svelte.ts';
@@ -21,6 +23,18 @@ export type DeviceWindow = { app: string; name: string };
 export const device_windows = $state<Record<string, DeviceWindow>>({});
 
 export const is_device_window = (id: AppID) => id.startsWith('dev:');
+
+/** Windows of another device on this desktop: peer:<device id>:<window id there>.
+ * The window loads that device's own ZeroDesk under /d/<device id>/ (agent/peers.go). */
+export type PeerWindow = { peer: string; app: AppID; name?: string };
+export const peer_windows = $state<Record<string, PeerWindow>>({});
+export const is_peer_window = (id: AppID) => id.startsWith('peer:');
+export const peer_window_id = (peer: string, app: AppID) => `peer:${peer}:${app}`;
+/** The window id on the other device for a peer window, else undefined. */
+export function peer_app(id: AppID): AppID | undefined {
+	if (!is_peer_window(id)) return undefined;
+	return id.split(':').slice(2).join(':');
+}
 
 /** Apps that ship a ZeroDesk web UI (GET /api/webapps). */
 export type WebAppInfo = {
@@ -71,6 +85,8 @@ const device_config = create_app_config({
 });
 
 export function config_of(id: AppID): Required<Pick<AppConfig, 'resizable' | 'expandable' | 'width' | 'height' | 'min_width' | 'min_height'>> & AppConfig {
+	const inner = peer_app(id);
+	if (inner !== undefined) return config_of(inner);
 	if (is_web_window(id)) {
 		const a = web_apps[id.slice(4)];
 		if (a) {
@@ -89,6 +105,13 @@ export function config_of(id: AppID): Required<Pick<AppConfig, 'resizable' | 'ex
 }
 
 export function title_of(id: AppID): string {
+	const inner = peer_app(id);
+	if (inner !== undefined) {
+		const w = peer_windows[id];
+		const peer = peer_of(w?.peer ?? id.split(':')[1]);
+		const own = w?.name || (inner.startsWith('dev:') || inner.startsWith('web:') ? '' : t(config_of(inner).title));
+		return peer ? `${own} — ${peer.name}` : own;
+	}
 	if (is_web_window(id)) return web_windows[id]?.title || web_apps[id.slice(4)]?.name || '';
 	if (is_device_window(id)) {
 		const app = id.slice(4);
@@ -150,6 +173,12 @@ export const apps = $state({
 });
 
 export function open_app(id: AppID) {
+	// inside another device's window the desktop around it opens the window (Embed.svelte)
+	if (EMBED && open_in_host(id)) return;
+	// a window this machine cannot fill (the LCD on a generic Linux machine) never opens,
+	// whichever menu asks for it
+	const needs = (apps_config as Record<string, AppConfig>)[id]?.requires;
+	if (needs && !available(needs)) return;
 	// opening an app (from the Dock, Finder, …) takes focus away from Launchpad, like macOS
 	launchpad.open = false;
 	apps.open[id] = true;
@@ -181,6 +210,8 @@ export function closed_since(id: AppID): () => boolean {
 }
 
 export function close_app(id: AppID) {
+	// the window shown inside another device's desktop: that desktop owns the frame
+	if (EMBED && id === EMBED && window.parent !== window) window.parent.postMessage({ zerodesk: 'close' }, location.origin);
 	close_count[id] = (close_count[id] ?? 0) + 1;
 	apps.open[id] = false;
 	apps.minimized[id] = false;
@@ -191,6 +222,9 @@ export function close_app(id: AppID) {
 	}
 	if (is_web_window(id)) {
 		setTimeout(() => !apps.open[id] && delete web_windows[id], 400);
+	}
+	if (is_peer_window(id)) {
+		setTimeout(() => !apps.open[id] && delete peer_windows[id], 400);
 	}
 	if (apps.active === id) {
 		// focus the top-most remaining window, like macOS
@@ -213,7 +247,7 @@ export function minimize_app(id: AppID) {
 
 /** Every window id that can be open right now. */
 export function open_ids(): AppID[] {
-	return [...builtin_ids.filter((id) => id !== 'launchpad'), ...Object.keys(device_windows), ...Object.keys(web_windows)];
+	return [...builtin_ids.filter((id) => id !== 'launchpad'), ...Object.keys(device_windows), ...Object.keys(web_windows), ...Object.keys(peer_windows)];
 }
 
 /** Close the windows this machine cannot fill (the LCD window opens by default on a CardputerZero). */
@@ -224,4 +258,19 @@ export function apply_capabilities() {
 			if (apps.active === id) apps.active = '';
 		}
 	}
+}
+
+/** Open a window of another device on this desktop. */
+export function open_peer_app(peer: string, app: AppID, name?: string) {
+	const wid = peer_window_id(peer, app);
+	if (!peer_windows[wid]) peer_windows[wid] = { peer, app, name };
+	open_app(wid);
+}
+
+/** In an embedded window: hand the request to the desktop around it. */
+function open_in_host(id: AppID): boolean {
+	if (window.parent === window) return false;
+	const name = is_device_window(id) ? device_windows[id]?.name : is_web_window(id) ? web_apps[id.slice(4)]?.name : undefined;
+	window.parent.postMessage({ zerodesk: 'open', window: id, name }, location.origin);
+	return true;
 }
