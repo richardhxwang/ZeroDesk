@@ -91,6 +91,22 @@
 	let query = $state('');
 	let cat = $state<Cat | null>(null);
 	let search_el = $state<HTMLInputElement>();
+	let scroll_el = $state<HTMLDivElement>();
+	// fade the bottom edge only while there are more apps below it
+	let more_below = $state(false);
+	const check_more = () => {
+		const el = scroll_el;
+		if (el) more_below = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+	};
+	$effect(() => {
+		const el = scroll_el;
+		if (!el) return;
+		const ro = new ResizeObserver(check_more);
+		ro.observe(el);
+		if (el.firstElementChild) ro.observe(el.firstElementChild);
+		check_more();
+		return () => ro.disconnect();
+	});
 
 	const cats = $derived((Object.keys(CAT_LABEL) as Cat[]).filter((c) => list.some((a) => category_of(a) === c)));
 
@@ -216,7 +232,7 @@
 			{/if}
 		</div>
 
-		<div class="scroll">
+		<div class="scroll" class:more-below={more_below} bind:this={scroll_el} onscroll={check_more}>
 			<div class="page" style:visibility={icons_ready ? 'visible' : 'hidden'}>
 				{#if recent_apps.length}
 					<div class="grid">
@@ -345,8 +361,8 @@
 		background: hsla(0, 0%, 100%, 0.18);
 	}
 
-	/* The scroll area ends above the Dock, so the last row is never drawn
-	   behind it; the bottom edge fades out to show there is more below. */
+	/* The scroll area ends 24px above the Dock, so the last row is never
+	   drawn behind it; the bottom edge fades only while more apps are below. */
 	.scroll {
 		flex: 1;
 		width: 100%;
@@ -354,8 +370,11 @@
 		overflow-y: auto;
 		scrollbar-width: none;
 		padding: 28px 24px 32px;
-		margin-bottom: calc(var(--zd-dock-height, 92px) + 8px);
-		mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+		margin-bottom: calc(var(--zd-dock-height, 92px) + 24px);
+
+		&.more-below {
+			mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+		}
 	}
 
 	.page {
