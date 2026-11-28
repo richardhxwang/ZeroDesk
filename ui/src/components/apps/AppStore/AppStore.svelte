@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { devpath } from '🍎/lib/base.ts';
 	import { onDestroy, onMount } from 'svelte';
 	import { api, api_error } from '🍎/lib/api.ts';
 	import { open_device_app } from '🍎/state/apps.svelte.ts';
@@ -102,6 +103,8 @@
 		if (refresh) refreshing = true;
 		try {
 			const r = await api<{ apps: StoreApp[] }>(`/api/store/catalog${refresh ? '?refresh=1' : ''}`);
+			// the agent's image links are paths of this device: under /d/<id>/ they need its prefix
+			r.apps = r.apps.map((a) => ({ ...a, icon: a.icon && devpath(a.icon), screenshots: a.screenshots?.map(devpath) }));
 			store_state.apps = r.apps;
 			store_state.loaded = true;
 			error = '';

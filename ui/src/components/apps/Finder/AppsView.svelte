@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { fetch_device_apps } from '🍎/state/app_preload.ts';
 	import { onMount } from 'svelte';
-	import { api, post } from '🍎/lib/api.ts';
+	import { post } from '🍎/lib/api.ts';
 	import AppIcon from '🍎/components/SVG/AppIcon.svelte';
 	import DeviceIcon from '🍎/components/SVG/DeviceIcon.svelte';
 	import { native_of, open_app, open_device_app } from '🍎/state/apps.svelte.ts';
@@ -26,7 +27,7 @@
 
 	async function load() {
 		try {
-			list = (await api<DeviceApp[]>('/api/apps')).filter((a) => !a.terminal);
+			list = (await fetch_device_apps()).filter((a) => !a.terminal);
 		} catch (e) {
 			error = (e as Error).message;
 		}

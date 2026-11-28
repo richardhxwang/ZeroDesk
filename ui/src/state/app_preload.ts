@@ -59,6 +59,12 @@ function builtin_icon_srcs(mode = icon_look()): string[] {
 }
 
 /** Decode every Dock and Apps icon, so opening Apps paints them all at once. */
+/** The device's apps. Their icon links are paths of this device: a page under
+ * /d/<id>/ (a window of another device) needs that prefix on them. */
+export function fetch_device_apps(): Promise<DeviceApp[]> {
+	return api<DeviceApp[]>('/api/apps').then((list) => list.map((a) => (a.icon ? { ...a, icon: devpath(a.icon) } : a)));
+}
+
 export function preload_icons(apps: DeviceApp[] = cached<DeviceApp[]>('apps') ?? []) {
 	for (const src of builtin_icon_srcs()) decode(src);
 	for (const a of apps) {
@@ -80,7 +86,7 @@ export const data = {
 	recordings: () => list_audio('~/Recordings', 1),
 	peaks: (path: string) => () => api<{ duration: number; peaks: number[] }>(`/api/audio/peaks?path=${encodeURIComponent(path)}`),
 	zagent: () => api(`/api/zagent/settings?lang=${zagent_lang(preferences.lang)}`),
-	apps: () => api<DeviceApp[]>('/api/apps'),
+	apps: fetch_device_apps,
 	fs: (path: string) => () => api(`/api/fs/list?path=${encodeURIComponent(path)}`),
 };
 
