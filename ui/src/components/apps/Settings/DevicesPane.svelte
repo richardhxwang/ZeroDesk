@@ -100,87 +100,54 @@
 	const platform = (p: Peer) => (p.platform === 'cp0' ? t('devices.platform_cp0') : t('devices.platform_generic'));
 </script>
 
-<h2>{t('devices.other')}</h2>
-<div class="card">
-	{#each devices.peers as p (p.id)}
-		<div class="row">
-			<button class="peer grow" disabled={!p.online} onclick={() => open_peer_app(p.id, 'finder')}>
-				<span class="name">{p.name}</span>
-				<small>
-					<span class="dot" class:on={p.online}></span>
-					{p.online ? t('devices.online') : t('devices.unreachable')} · {platform(p)} · {p.url.replace(/^https?:\/\//, '')}
-				</small>
-			</button>
-			<button class="more" aria-label={t('devices.rename')} onclick={(e) => menu(e, p)}><i class="f7-icons">ellipsis_circle</i></button>
-		</div>
-	{:else}
-		<div class="row"><span class="grow muted">{devices.loaded ? t('devices.none') : ''}</span></div>
-	{/each}
-</div>
-
-<form class="card add" onsubmit={connect}>
-	<label class="row">
-		<span class="label">{t('devices.address')}</span>
-		<input bind:value={address} placeholder={t('devices.address_ph')} autocomplete="off" spellcheck="false" />
-	</label>
-	<label class="row">
-		<span class="label">{t('devices.token')}</span>
-		<input bind:value={token} placeholder={t('devices.token_ph')} autocomplete="off" spellcheck="false" type="password" />
-	</label>
-	<div class="row end">
-		{#if error}<span class="error grow">{error}</span>{/if}
-		<button class="btn primary" type="submit" disabled={adding || !address.trim() || !token.trim()}>{adding ? t('devices.adding') : t('devices.add')}</button>
+<div class="pane">
+	<h2>{t('devices.other')}</h2>
+	<div class="card">
+		{#each devices.peers as p (p.id)}
+			<div class="row">
+				<button class="peer grow" disabled={!p.online} onclick={() => open_peer_app(p.id, 'finder')}>
+					<span class="name">{p.name}</span>
+					<small>
+						<span class="dot" class:on={p.online}></span>
+						{p.online ? t('devices.online') : t('devices.unreachable')} · {platform(p)} · {p.url.replace(/^https?:\/\//, '')}
+					</small>
+				</button>
+				<button class="more" aria-label={t('devices.rename')} onclick={(e) => menu(e, p)}><i class="f7-icons">ellipsis_circle</i></button>
+			</div>
+		{:else}
+			<div class="row"><span class="grow muted">{devices.loaded ? t('devices.none') : ''}</span></div>
+		{/each}
 	</div>
-</form>
 
-<h2>{t('devices.this_token')}</h2>
-<div class="card">
-	<div class="row">
-		<code class="grow token">{own_shown ? own : '••••••••••••••••••••••••'}</code>
-		<button class="btn" onclick={toggle_own}>{own_shown ? t('devices.hide') : t('devices.show')}</button>
-		<button class="btn" onclick={copy_own}>{copied ? t('devices.copied') : t('devices.copy')}</button>
+	<form class="card add" onsubmit={connect}>
+		<label class="row">
+			<span class="label">{t('devices.address')}</span>
+			<input class="field" bind:value={address} placeholder={t('devices.address_ph')} autocomplete="off" spellcheck="false" />
+		</label>
+		<label class="row">
+			<span class="label">{t('devices.token')}</span>
+			<input class="field" bind:value={token} placeholder={t('devices.token_ph')} autocomplete="off" spellcheck="false" type="password" />
+		</label>
+		<div class="row end">
+			{#if error}<span class="err grow">{error}</span>{/if}
+			<button class="btn primary" type="submit" disabled={adding || !address.trim() || !token.trim()}>{adding ? t('devices.adding') : t('devices.add')}</button>
+		</div>
+	</form>
+
+	<h2>{t('devices.this_token')}</h2>
+	<div class="card">
+		<div class="row">
+			<code class="grow token">{own_shown ? own : '••••••••••••••••••••••••'}</code>
+			<button class="btn" onclick={toggle_own}>{own_shown ? t('devices.hide') : t('devices.show')}</button>
+			<button class="btn" onclick={copy_own}>{copied ? t('devices.copied') : t('devices.copy')}</button>
+		</div>
 	</div>
 </div>
 
 <style>
-	h2,
-	.card {
-		flex: none;
-	}
-
-	h2 {
-		margin: 6px 4px -4px;
-		font-size: 13px;
-		font-weight: 600;
-	}
-
-	.card {
-		border-radius: 12px;
-		background: var(--zd-hover);
-		box-shadow: inset 0 0 0 0.5px var(--zd-hairline);
-		padding: 0 14px;
-	}
-
-	.row {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		min-height: 44px;
-		padding: 6px 0;
-		font-size: 13px;
-
-		& + .row {
-			box-shadow: 0 -0.5px 0 var(--zd-hairline);
-		}
-
-		&.end {
-			justify-content: flex-end;
-		}
-	}
-
-	.grow {
-		flex: 1;
-		min-width: 0;
+	/* cards, rows, buttons and fields come from settings.css */
+	.row.end {
+		justify-content: flex-end;
 	}
 
 	.peer {
@@ -232,31 +199,9 @@
 		flex: none;
 	}
 
-	input {
+	.field {
 		flex: 1;
 		min-width: 0;
-		height: 26px;
-		padding: 0 9px;
-		border: 0;
-		outline: 0;
-		border-radius: 6px;
-		background: var(--zd-control-bg);
-		box-shadow: inset 0 0 0 0.5px var(--zd-hairline-strong);
-		font: inherit;
-		color: var(--zd-text);
-
-		&:focus-visible {
-			box-shadow: 0 0 0 3px var(--zd-focus-ring, hsla(0, 0%, 50%, 0.35));
-		}
-	}
-
-	.muted {
-		color: var(--zd-text-secondary);
-	}
-
-	.error {
-		color: var(--zd-red);
-		font-size: 12px;
 	}
 
 	.token {
@@ -264,31 +209,5 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-
-	.btn {
-		height: 24px;
-		padding: 0 12px;
-		border-radius: 7px;
-		background: var(--zd-control-bg);
-		box-shadow:
-			0 0 0 0.5px var(--zd-hairline-strong),
-			0 0.5px 1.5px hsla(0, 0%, 0%, 0.12);
-		font-size: 13px;
-		color: var(--zd-text);
-
-		&:disabled {
-			opacity: 0.5;
-		}
-
-		&.primary {
-			background: var(--system-color-primary);
-			color: var(--system-color-light, #fff);
-			box-shadow: none;
-		}
-	}
-
-	:global(body.dark) .btn.primary {
-		color: #1d1d1f;
 	}
 </style>

@@ -1,0 +1,30 @@
+#!/sbin/openrc-run
+# ZeroDesk web desktop. Runs as the regular user set in /etc/conf.d/zerodesk
+# (ZERODESK_USER, ZERODESK_GROUP, ZERODESK_HOME), written at install time.
+
+name="ZeroDesk"
+description="ZeroDesk web desktop"
+supervisor=supervise-daemon
+command=/usr/bin/zerodesk
+command_args="-platform generic -addr ${ZERODESK_ADDR:-:8686} -also="
+command_user="${ZERODESK_USER}:${ZERODESK_GROUP:-$ZERODESK_USER}"
+output_log=/var/log/zerodesk.log
+error_log=/var/log/zerodesk.log
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need net
+	after firewall
+}
+
+start_pre() {
+	if [ -z "$ZERODESK_USER" ] || [ "$(id -u "$ZERODESK_USER" 2>/dev/null)" = 0 ]; then
+		eerror "no user set: put ZERODESK_USER=<user> in /etc/conf.d/zerodesk"
+		return 1
+	fi
+	[ -n "$ZERODESK_HOME" ] || ZERODESK_HOME=$(awk -F: -v u="$ZERODESK_USER" '$1 == u { print $6 }' /etc/passwd)
+	directory="$ZERODESK_HOME"
+	supervise_daemon_args="--env HOME=$ZERODESK_HOME --env USER=$ZERODESK_USER"
+	checkpath -f -m 0640 -o "$ZERODESK_USER:${ZERODESK_GROUP:-$ZERODESK_USER}" /var/log/zerodesk.log
+}

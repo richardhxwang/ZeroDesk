@@ -1,0 +1,86 @@
+# ZeroDesk for any Linux machine other than the CardputerZero
+# (packaging/build-linux.sh). One config for deb, rpm, apk and archlinux;
+# the maintainer scripts are generated from hooks.sh into build/scripts/.
+name: zerodesk-linux
+arch: ${ZERODESK_ARCH}
+platform: linux
+version: ${ZERODESK_VERSION}
+release: ${ZERODESK_RELEASE}
+section: web
+priority: optional
+maintainer: ZeroDesk <richardhxwang@users.noreply.github.com>
+homepage: https://github.com/richardhxwang/ZeroDesk
+description: |
+  A macOS-style desktop for this Linux machine, in a browser.
+  Windows, a Dock, Finder on your home folder, a Terminal and your desktop
+  apps, served on port 8686 as the user it was installed for.
+license: MIT
+# the CardputerZero package serves the same ports
+conflicts:
+  - zerodesk-cp0
+contents:
+  - src: ./build/${ZERODESK_ARCH}/zerodesk
+    dst: /usr/bin/zerodesk
+    expand: true
+    file_info: { mode: 0755 }
+  - src: ./zerodesk.service
+    dst: /usr/lib/systemd/system/zerodesk.service
+    file_info: { mode: 0644 }
+    packager: deb
+  - src: ./zerodesk.service
+    dst: /usr/lib/systemd/system/zerodesk.service
+    file_info: { mode: 0644 }
+    packager: rpm
+  - src: ./zerodesk.service
+    dst: /usr/lib/systemd/system/zerodesk.service
+    file_info: { mode: 0644 }
+    packager: archlinux
+  - src: ./zerodesk.openrc
+    dst: /etc/init.d/zerodesk
+    file_info: { mode: 0755 }
+    packager: apk
+  - src: ./README.md
+    dst: /usr/share/doc/zerodesk-linux/README.md
+    file_info: { mode: 0644 }
+  - src: ../../LICENSE
+    dst: /usr/share/doc/zerodesk-linux/copyright
+    file_info: { mode: 0644 }
+  - src: ../../THIRD_PARTY_NOTICES.md
+    dst: /usr/share/doc/zerodesk-linux/THIRD_PARTY_NOTICES.md
+    file_info: { mode: 0644 }
+  - src: ../../LICENSE
+    dst: /usr/share/licenses/zerodesk-linux/LICENSE
+    file_info: { mode: 0644 }
+    packager: archlinux
+overrides:
+  deb:
+    scripts:
+      postinstall: ./build/scripts/deb-postinst
+      preremove: ./build/scripts/deb-prerm
+      postremove: ./build/scripts/deb-postrm
+  rpm:
+    scripts:
+      postinstall: ./build/scripts/rpm-post
+      preremove: ./build/scripts/rpm-preun
+      postremove: ./build/scripts/rpm-postun
+  apk:
+    scripts:
+      postinstall: ./build/scripts/post-install
+      preremove: ./build/scripts/pre-remove
+      postremove: ./build/scripts/post-remove
+    apk:
+      scripts:
+        postupgrade: ./build/scripts/post-upgrade
+  archlinux:
+    scripts:
+      postinstall: ./build/scripts/post-install
+      preremove: ./build/scripts/pre-remove
+      postremove: ./build/scripts/post-remove
+    archlinux:
+      scripts:
+        postupgrade: ./build/scripts/post-upgrade
+rpm:
+  group: Applications/Internet
+  summary: A macOS-style web desktop for this Linux machine
+archlinux:
+  packager: ZeroDesk <richardhxwang@users.noreply.github.com>

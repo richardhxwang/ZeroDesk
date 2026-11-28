@@ -5,3 +5,4 @@ agent/web/
 *.log
 dist/
 .cache/
+packaging/linux/build/

@@ -1,0 +1,266 @@
+/* The look shared by the Settings panes in their own files (cards, rows,
+ * buttons, fields). A pane wraps its markup in <div class="pane">, which takes
+ * no box of its own, so these rules reach only those panes. */
+.settings .pane {
+	display: contents;
+
+	.f7-icons {
+		font-size: inherit;
+		line-height: 1;
+		font-style: normal;
+	}
+
+	/* a macOS pop-up button: the native list (works on phones), our own look */
+	.popup {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+
+		select {
+			appearance: none;
+			height: 24px;
+			padding: 0 26px 0 10px;
+			border: 0;
+			outline: 0;
+			border-radius: 6px;
+			background: var(--zd-control-bg);
+			box-shadow: var(--zd-control-shadow);
+			font: inherit;
+			font-size: 13px;
+			color: var(--zd-text);
+			cursor: default;
+
+			&:focus-visible {
+				box-shadow:
+					var(--zd-control-shadow),
+					0 0 0 2px var(--zd-hairline-strong);
+			}
+		}
+
+		i {
+			position: absolute;
+			right: 8px;
+			font-size: 10px;
+			font-weight: 600;
+			color: var(--zd-text-secondary);
+			pointer-events: none;
+		}
+	}
+
+	.skeleton .row {
+		min-height: 44px;
+	}
+
+	.hero {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		padding: 4px 4px 6px;
+
+		.hero-text {
+			flex: 1;
+			display: flex;
+			flex-direction: column;
+			gap: 2px;
+			min-width: 0;
+
+			b {
+				font-size: 15px;
+				font-weight: 600;
+			}
+
+			.big {
+				font-size: 20px;
+				font-weight: 700;
+			}
+
+			small {
+				font-size: 12px;
+				color: var(--zd-text-secondary);
+			}
+		}
+	}
+
+	h2 {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 6px 4px -4px;
+		font-size: 13px;
+		font-weight: 600;
+	}
+
+	.card {
+		border-radius: 12px;
+		background: var(--zd-hover);
+		box-shadow: inset 0 0 0 0.5px var(--zd-hairline);
+		padding: 0 14px;
+	}
+
+	.row {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 44px;
+		padding: 6px 0;
+		font-size: 13px;
+
+		& + .row {
+			box-shadow: 0 -0.5px 0 var(--zd-hairline);
+		}
+
+		&.tall {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 8px;
+			padding: 12px 0;
+		}
+
+		&.net {
+			cursor: default;
+		}
+	}
+
+	.grow {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+
+		small {
+			font-size: 11px;
+		}
+	}
+
+	.name {
+		font-weight: 500;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.value,
+	.muted {
+		color: var(--zd-text-secondary);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.ok {
+		color: var(--zd-green);
+	}
+
+	.lock {
+		font-size: 12px;
+		color: var(--zd-text-tertiary);
+	}
+
+	.foot,
+	.empty-note {
+		margin: -4px 4px 0;
+		font-size: 11px;
+		color: var(--zd-text-tertiary);
+	}
+
+	.empty-note {
+		margin-top: 30px;
+		text-align: center;
+		font-size: 13px;
+	}
+
+	.err {
+		font-size: 12px;
+		color: var(--zd-red);
+		margin: 0 4px;
+	}
+
+	/* ---- controls ---- */
+
+	.btn {
+		height: 24px;
+		padding: 0 12px;
+		border-radius: 7px;
+		background: var(--zd-control-bg);
+		box-shadow:
+			0 0 0 0.5px var(--zd-hairline-strong),
+			0 0.5px 1.5px hsla(0, 0%, 0%, 0.12);
+		font-size: 13px;
+		color: var(--zd-text);
+
+		&:disabled {
+			opacity: 0.5;
+		}
+
+		&.primary {
+			background: var(--system-color-primary);
+			color: var(--system-color-light, #fff);
+			box-shadow: none;
+		}
+
+		&.danger {
+			background: var(--zd-red);
+			color: #fff;
+			box-shadow: none;
+		}
+	}
+
+	.icon-btn {
+		width: 22px;
+		height: 22px;
+		border-radius: 11px;
+		color: var(--zd-text-secondary);
+		font-size: 13px;
+
+		&:hover {
+			background: var(--zd-hover);
+		}
+
+		&.spin i {
+			animation: zd-settings-spin 0.9s linear infinite;
+		}
+	}
+
+	.field {
+		height: 26px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: 7px;
+		outline: 0;
+		background: var(--zd-control-bg);
+		box-shadow: 0 0 0 0.5px var(--zd-hairline-strong);
+		font: inherit;
+		font-size: 13px;
+		color: var(--zd-text);
+
+		&:focus {
+			box-shadow: 0 0 0 3px color-mix(in srgb, var(--system-color-primary) 30%, transparent);
+		}
+	}
+
+	.select {
+		appearance: none;
+		padding-right: 26px;
+		background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+		background-position:
+			calc(100% - 13px) 11px,
+			calc(100% - 9px) 11px;
+		background-size:
+			4px 4px,
+			4px 4px;
+		background-repeat: no-repeat;
+	}
+
+	.label {
+		font-size: 13px;
+	}
+}
+
+body.dark .settings .pane .btn.primary {
+	color: #1d1d1f;
+}
+
+@keyframes zd-settings-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}

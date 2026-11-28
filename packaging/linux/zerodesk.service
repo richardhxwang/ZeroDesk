@@ -1,0 +1,20 @@
+[Unit]
+Description=ZeroDesk web desktop
+Documentation=file:///usr/share/doc/zerodesk-linux/README.md
+After=network-online.target systemd-user-sessions.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Runs as the regular user picked at install time, set in
+# /etc/systemd/system/zerodesk.service.d/user.conf (User=, Group=,
+# Environment=HOME=). Without that file it refuses to start rather than
+# serve root's files.
+ExecStartPre=/bin/sh -c 'if [ "$$(id -u)" = 0 ]; then echo "zerodesk: no user set; put User=<user> under [Service] in /etc/systemd/system/zerodesk.service.d/user.conf" >&2; exit 1; fi'
+ExecStart=/usr/bin/zerodesk -platform generic -addr :8686 -also=
+WorkingDirectory=~
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
