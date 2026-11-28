@@ -16,14 +16,15 @@
 		variant_of,
 		type Mode,
 		type Prompt,
-		type PresetFont,
 	} from '🍎/state/presets.svelte.ts';
 	import type { MsgKey } from '🍎/state/i18n.svelte.ts';
 	import Segmented from '../common/Segmented.svelte';
 
 	// Settings › Terminal. Colour schemes and fonts that are not on the device
-	// yet sit among the others with a small cloud mark; picking one downloads
-	// it (agent/presets.go) and applies it.
+	// yet sit among the others with a small cloud mark. Picking a scheme shows
+	// it in the preview first; nothing is downloaded (agent/presets.go) until
+	// Download and Use. Downloaded ones can be removed again. The preview has
+	// its own Light/Dark switch, apart from Appearance.
 
 	const MONO = '"SF Mono", ui-monospace, Menlo, "Noto Sans Mono CJK SC", monospace';
 	// the built-in scheme, drawn like the others: bg, fg, red, green, yellow, blue, magenta, cyan
@@ -77,12 +78,16 @@
 		set_shell(next, 'shell');
 	}
 
-	// the variant the Terminal shows right now
-	const colors = $derived.by(() => {
-		const scheme = preferences.theme.scheme;
-		const th = presets.themes.find((p) => p.id === preferences.term_theme);
-		return (th && th.preview[variant_of(th, scheme)]) || ZERODESK[scheme];
-	});
+	// a scheme or font picked but not downloaded yet: shown, waiting for Download and Use
+	let pending = $state<{ kind: 'theme' | 'font'; id: string } | null>(null);
+	// the preview's own Light/Dark, starting from Appearance
+	let preview_mode = $state<Mode>(preferences.theme.scheme);
+
+	// the scheme the preview shows: the one waiting to be downloaded, or the one in use
+	const shown_theme = $derived(pending?.kind === 'theme' ? pending.id : preferences.term_theme);
+	const shown = $derived(presets.themes.find((p) => p.id === shown_theme));
+	const both_modes = $derived(!shown || (!!shown.preview.light && !!shown.preview.dark));
+	const colors = $derived((shown && shown.preview[variant_of(shown, preview_mode)]) || ZERODESK[preview_mode]);
 
 	// the preview uses the same font the Terminal will
 	let preview_family = $state(MONO);
@@ -101,21 +106,46 @@
 		preferences.term_font === 'local' && !!preferences.term_font_local.trim() && !local_font_available(preferences.term_font_local),
 	);
 
-	async function pick_theme(id: string) {
+	function pick_theme(id: string) {
 		if (presets.busy[id]) return;
-		if (id === 'zerodesk' || (await get_preset(id))) preferences.term_theme = id;
+		const th = presets.themes.find((p) => p.id === id);
+		if (th && !th.installed) {
+			pending = { kind: 'theme', id };
+			if (!th.preview[preview_mode]) preview_mode = preview_mode === 'dark' ? 'light' : 'dark';
+			return;
+		}
+		pending = null;
+		preferences.term_theme = id;
 	}
 
-	async function pick_font(id: string) {
+	function pick_font(id: string) {
 		if (presets.busy[id]) return;
-		if (id === 'system' || id === 'local' || (await get_preset(id))) preferences.term_font = id;
+		const f = presets.fonts.find((p) => p.id === id);
+		if (f && !f.installed) {
+			pending = { kind: 'font', id };
+			return;
+		}
+		pending = null;
+		preferences.term_font = id;
 	}
 
-	async function remove_font(f: PresetFont) {
+	async function download_pending() {
+		const p = pending;
+		if (!p || presets.busy[p.id]) return;
+		if (!(await get_preset(p.id))) return; // the failure shows on the item
+		if (pending?.id === p.id) pending = null;
+		if (p.kind === 'theme') preferences.term_theme = p.id;
+		else preferences.term_font = p.id;
+	}
+
+	async function remove(kind: 'theme' | 'font', id: string) {
+		// a removed scheme or font in use falls back to the built-in one
+		if (kind === 'theme' && preferences.term_theme === id) preferences.term_theme = 'zerodesk';
+		if (kind === 'font' && preferences.term_font === id) preferences.term_font = 'system';
 		try {
-			await remove_preset(f.id);
+			await remove_preset(id);
 		} catch (e) {
-			presets.failed[f.id] = (e as Error).message;
+			presets.failed[id] = (e as Error).message;
 		}
 	}
 
@@ -144,6 +174,7 @@
 	{/if}
 {/snippet}
 
+<div class="preview-wrap">
 <div class="preview" style:background={colors[0]} style:color={colors[1]} style:font-family={preview_family} style:font-size="{preferences.term_font_size}px">
 	<div class="line">
 		<span class="seg" style:background={colors[5]} style:color={colors[0]}>&nbsp;~/zerodesk&nbsp;</span><span style:color={colors[5]}
@@ -162,15 +193,43 @@
 		>
 	</div>
 </div>
+{#if both_modes}
+	<div class="mode {preview_mode}">
+		<Segmented
+			options={[
+				{ value: 'light' as Mode, label: t('settings.light') },
+				{ value: 'dark' as Mode, label: t('settings.dark') },
+			]}
+			value={preview_mode}
+			onchange={(v) => (preview_mode = v)}
+		/>
+	</div>
+{/if}
+</div>
+
+{#if pending?.kind === 'theme' && shown}
+	<div class="confirm">
+		<span class="grow"><b>{shown.name}</b><small>{format_bytes(shown.size)}</small></span>
+		<button class="btn" onclick={() => (pending = null)} disabled={presets.busy[shown.id]}>{t('settings.cancel')}</button>
+		<button class="btn primary" onclick={download_pending} disabled={presets.busy[shown.id]}>
+			{#if presets.busy[shown.id]}<span class="spinner"></span>{/if}{t('settings.download_use')}
+		</button>
+	</div>
+{:else if shown?.installed}
+	<div class="confirm">
+		<span class="grow"><b>{shown.name}</b><small>{t('settings.downloaded')} · {format_bytes(shown.size)}</small></span>
+		<button class="btn" onclick={() => remove('theme', shown.id)}>{t('settings.remove')}</button>
+	</div>
+{/if}
 
 <h2>{t('settings.term_colors')}</h2>
 <div class="themes">
-	<button class="theme" class:on={preferences.term_theme === 'zerodesk'} onclick={() => pick_theme('zerodesk')}>
+	<button class="theme" class:on={shown_theme === 'zerodesk'} onclick={() => pick_theme('zerodesk')}>
 		<span class="swatch">{@render swatch(ZERODESK)}</span>
 		<span class="cap"><b>ZeroDesk</b></span>
 	</button>
 	{#each presets.themes as th (th.id)}
-		<button class="theme" class:on={preferences.term_theme === th.id} onclick={() => pick_theme(th.id)} title={presets.failed[th.id] ?? th.name}>
+		<button class="theme" class:on={shown_theme === th.id} class:trial={pending?.id === th.id} onclick={() => pick_theme(th.id)} title={presets.failed[th.id] ?? th.name}>
 			<span class="swatch">
 				{@render swatch(th.preview)}
 				{@render cloud(th.id, th.installed)}
@@ -197,13 +256,22 @@
 				{#if presets.failed[f.id]}<small class="err">{t('settings.download_failed')}</small>
 				{:else if f.nerd}<small>{t('settings.term_nerd')}</small>{/if}
 			</span>
-			{#if f.installed && f.nerd && preferences.term_font !== f.id}
-				<button class="link" onclick={(e) => (e.stopPropagation(), remove_font(f))}>{t('settings.remove')}</button>
+			{#if f.installed}
+				<button class="link" onclick={(e) => (e.stopPropagation(), remove('font', f.id))}>{t('settings.remove')}</button>
 			{/if}
 			{#if !f.installed && !presets.busy[f.id]}<span class="size">{format_bytes(f.size)}</span>{/if}
 			{@render cloud(f.id, f.installed)}
 			{#if preferences.term_font === f.id}<i class="f7-icons check">checkmark_alt</i>{/if}
 		</div>
+		{#if pending?.kind === 'font' && pending.id === f.id}
+			<div class="row sub">
+				<span class="grow"><small>{t('settings.font_preview_later')}</small></span>
+				<button class="btn" onclick={() => (pending = null)} disabled={presets.busy[f.id]}>{t('settings.cancel')}</button>
+				<button class="btn primary" onclick={download_pending} disabled={presets.busy[f.id]}>
+					{#if presets.busy[f.id]}<span class="spinner"></span>{/if}{t('settings.download_use')}
+				</button>
+			</div>
+		{/if}
 	{/each}
 	<div class="row pick local" role="button" tabindex="0" onclick={() => pick_font('local')} onkeydown={(e) => e.key === 'Enter' && pick_font('local')}>
 		<span class="grow">
@@ -318,6 +386,8 @@
 
 <style>
 	/* Settings' content column is a flex column that scrolls: keep every block at its own height */
+	.preview-wrap,
+	.confirm,
 	.preview,
 	h2,
 	.themes,
@@ -339,6 +409,115 @@
 		transition:
 			background-color 260ms ease,
 			color 260ms ease;
+	}
+
+	.preview-wrap {
+		position: relative;
+
+		/* the preview's own Light/Dark, top right over the sample; it takes
+		   the preview's light or dark colours, not Appearance's */
+		.mode {
+			position: absolute;
+			top: 10px;
+			right: 10px;
+
+			&.light {
+				--zd-hover: hsla(0, 0%, 0%, 0.06);
+				--zd-hairline: hsla(0, 0%, 0%, 0.1);
+				--zd-text: #1d1d1f;
+				--zd-text-secondary: hsla(0, 0%, 0%, 0.55);
+				--zd-control-bg: #fff;
+				--zd-control-shadow: 0 0.5px 2px hsla(0, 0%, 0%, 0.18);
+			}
+
+			&.dark {
+				--zd-hover: hsla(0, 0%, 100%, 0.08);
+				--zd-hairline: hsla(0, 0%, 100%, 0.12);
+				--zd-text: #f5f5f7;
+				--zd-text-secondary: hsla(0, 0%, 100%, 0.6);
+				--zd-control-bg: hsla(0, 0%, 100%, 0.2);
+				--zd-control-shadow: none;
+			}
+		}
+	}
+
+	/* under the preview: what picking a scheme would download, or remove a downloaded one */
+	.confirm {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 10px 12px 10px 16px;
+		border-radius: 10px;
+		background: var(--zd-hover);
+		animation: confirm-in 220ms var(--zd-ease-out);
+
+		.grow {
+			display: flex;
+			align-items: baseline;
+			gap: 8px;
+			min-width: 0;
+		}
+
+		small {
+			color: var(--zd-text-secondary);
+			font-size: 12px;
+		}
+	}
+
+	/* the same buttons as the rest of Settings */
+	.btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		flex: none;
+		height: 24px;
+		padding: 0 12px;
+		border-radius: 7px;
+		background: var(--zd-control-bg);
+		box-shadow:
+			0 0 0 0.5px var(--zd-hairline-strong),
+			0 0.5px 1.5px hsla(0, 0%, 0%, 0.12);
+		font-size: 13px;
+		color: var(--zd-text);
+		white-space: nowrap;
+
+		&:disabled {
+			opacity: 0.5;
+		}
+
+		&.primary {
+			background: var(--system-color-primary);
+			color: var(--system-color-light, #fff);
+			box-shadow: none;
+		}
+	}
+
+	:global(body.dark) .btn.primary {
+		color: #1d1d1f;
+	}
+
+	/* under a font row: confirm the download */
+	.row.sub {
+		gap: 10px;
+		animation: confirm-in 220ms var(--zd-ease-out);
+
+		small {
+			color: var(--zd-text-secondary);
+			font-size: 12px;
+		}
+	}
+
+	.theme.trial .swatch {
+		box-shadow:
+			0 0 0 2px var(--zd-window-bg),
+			0 0 0 4px var(--zd-text-tertiary);
+	}
+
+	@keyframes confirm-in {
+		from {
+			opacity: 0;
+			transform: translateY(-4px);
+		}
 	}
 
 	.line {
