@@ -27,8 +27,10 @@ import (
 // did not start cannot be approved by a stray Enter.
 //
 // One request waits at a time. A browser can replace its own request only by
-// naming it (its id, or its pairing cookie), not just by coming from the
-// same address, since browsers behind one proxy share an address. A new
+// naming it (its id), not just by coming from the same address, since
+// browsers behind one proxy share an address; asking again with its pairing
+// cookie while that request waits returns the same request, so all its tabs
+// show one code. A new
 // prompt from an address needs pairCooldown since its last one, however
 // that one ended, and each address can start only a few per ten minutes;
 // the browser that asked last is exempt (a reload, an expired code) until
@@ -302,13 +304,27 @@ func (s *server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		owner = randomHex(16)
 	}
 	http.SetCookie(w, &http.Cookie{Name: pairOwnerCookie, Value: owner, Path: "/api/pair/", MaxAge: 86400, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	// The same value for the QR sign-in link (/q/), so a sign-in there can
+	// tell whether it came from the browser whose prompt is on the device.
+	// Lax: the link is opened from the camera, not from ZeroDesk's pages.
+	http.SetCookie(w, &http.Cookie{Name: pairOwnerCookie, Value: owner, Path: qrLoginPrefix, MaxAge: 86400, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 
 	p := &s.pair
 	p.mu.Lock()
 	pending := p.cancel != nil && now.Before(p.expires)
 	// the browser that asked last, while nobody denied it on the device
 	renew := p.owner != "" && p.owner == owner && p.ip == ip && !p.denied
-	own := pending && p.ip == ip && (renew || body.Replace != "" && body.Replace == p.id)
+	// Another tab of the same browser shares the pairing cookie: it gets the
+	// request that is already waiting, the same code, instead of replacing
+	// it, or two tabs would keep invalidating each other's code (each one
+	// asks again when its code expires).
+	if pending && renew {
+		id, code, confirm, left := p.id, p.code, p.confirm, p.expires.Sub(now)
+		p.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "code": code, "expiresIn": max(1, int(left/time.Second)), "confirm": confirm})
+		return
+	}
+	own := pending && p.ip == ip && body.Replace != "" && body.Replace == p.id
 	// One prompt at a time: only the browser that started it can replace it.
 	if pending && !own {
 		wait := p.expires.Sub(now)
@@ -367,10 +383,10 @@ func (s *server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 // under it. Either may be empty.
 func pairSignInQR() (qr, addr string) {
 	info := gatherScreenInfo()
-	addr = info.Host
-	if !info.Port80 {
-		addr += ":8686"
-	}
+	// this process knows what it bound; gatherScreenInfo reads the same from
+	// the file it published, which another process could have replaced
+	port := servedPort()
+	addr = info.Host + portSuffix(port)
 	if len(info.Addrs) == 0 {
 		return "", addr
 	}
@@ -378,7 +394,7 @@ func pairSignInQR() (qr, addr string) {
 	if err != nil {
 		return "", addr
 	}
-	return qrLoginURL(info.Addrs[0], info.Port80, k.key), addr
+	return qrLoginURL(info.Addrs[0], port, k.key), addr
 }
 
 // pairLock serialises device prompts so a replaced request has fully

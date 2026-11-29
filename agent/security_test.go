@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,7 +18,7 @@ func newTestServer(t *testing.T) *server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &server{
+	s := &server{
 		token:      "devicetoken123",
 		sessions:   st,
 		loginLimit: newAttemptLimiter(3, time.Minute),
@@ -25,6 +26,16 @@ func newTestServer(t *testing.T) *server {
 		hosts:      &hostPolicy{path: filepath.Join(dir, hostsFile), name: "cardputerzero"},
 		webapps:    newWebApps(nil),
 	}
+	// a prompt still waiting (e.g. out its cooldown) holds pairLock, which
+	// is shared by every test: end it with the test
+	t.Cleanup(func() {
+		s.pair.mu.Lock()
+		if s.pair.cancel != nil {
+			s.pair.cancel()
+		}
+		s.pair.mu.Unlock()
+	})
+	return s
 }
 
 func TestSessionsCreateLookupRevoke(t *testing.T) {
@@ -392,12 +403,15 @@ func TestPairOwnerRenewsWithoutCooldown(t *testing.T) {
 }
 
 // When the browser that asked to pair signs in by scanning the device's QR
-// code instead, its prompt is put away; another address's prompt stays.
+// code instead, its prompt is put away. A sign-in from any other browser,
+// even at the same address (one proxy or NAT in front of several), leaves
+// the prompt alone, and so does one whose browser cannot be told.
 func TestQRSignInEndsOwnPrompt(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", dir)
 	s := newTestServer(t)
-	scan := func(ip string) {
+	mine, theirs := strings.Repeat("ab", 16), strings.Repeat("cd", 16)
+	scan := func(ip, cookie string) {
 		k, err := currentQRKey(qrKeyPath(), time.Now())
 		if err != nil {
 			t.Fatal(err)
@@ -405,19 +419,86 @@ func TestQRSignInEndsOwnPrompt(t *testing.T) {
 		r := httptest.NewRequest("GET", "/q/"+k.key, nil)
 		r.SetPathValue("key", k.key)
 		r.RemoteAddr = ip + ":5000"
+		if cookie != "" {
+			r.AddCookie(&http.Cookie{Name: pairOwnerCookie, Value: cookie})
+		}
 		s.handleQRLogin(httptest.NewRecorder(), r)
 	}
 	cancelled := false
-	s.pair.ip, s.pair.id, s.pair.expires, s.pair.cancel = "192.168.1.10", "x", time.Now().Add(time.Minute), func() { cancelled = true }
-	scan("192.168.1.11")
+	s.pair.ip, s.pair.id, s.pair.owner = "192.168.1.10", "x", mine
+	s.pair.expires, s.pair.cancel = time.Now().Add(time.Minute), func() { cancelled = true }
+	scan("192.168.1.11", "")
+	scan("192.168.1.10", "")     // a phone behind the same address
+	scan("192.168.1.10", theirs) // another browser that once paired from there
 	if cancelled || s.pair.id != "x" {
-		t.Fatal("a phone at another address put away someone else's prompt")
+		t.Fatal("a sign-in from another browser put away the waiting prompt")
 	}
-	scan("192.168.1.10")
+	scan("192.168.1.10", mine)
 	if !cancelled || s.pair.id != "" {
 		t.Fatal("the asking browser signed in by QR but its prompt stayed up")
 	}
-	if n := len(s.sessions.list()); n != 2 {
-		t.Fatalf("%d sessions, want 2", n)
+	if n := len(s.sessions.list()); n != 4 {
+		t.Fatalf("%d sessions, want 4", n)
+	}
+}
+
+// The QR sign-in link (/q/) receives the pairing cookie, so it can tell
+// which browser scanned it.
+func TestPairCookieReachesQRLink(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	s := newTestServer(t)
+	r := httptest.NewRequest("POST", "/api/pair/start", strings.NewReader(`{}`))
+	r.RemoteAddr = "192.168.1.10:5000"
+	w := httptest.NewRecorder()
+	s.handlePairStart(w, r)
+	paths := map[string]string{}
+	for _, c := range w.Result().Cookies() {
+		if c.Name == pairOwnerCookie {
+			paths[c.Path] = c.Value
+		}
+	}
+	if paths["/api/pair/"] == "" || paths[qrLoginPrefix] != paths["/api/pair/"] {
+		t.Fatalf("pairing cookies by path: %v", paths)
+	}
+}
+
+// Two tabs of one browser share its pairing cookie. The second tab gets the
+// request the first one is showing, not a new code that would invalidate
+// it; when that code expires, both tabs ask again and end up with the same
+// new one instead of replacing each other's.
+func TestPairTabsShareRequest(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	s := newTestServer(t)
+	mine := strings.Repeat("ab", 16)
+	type started struct {
+		ID, Code string
+	}
+	start := func(replace string) (int, started) {
+		r := httptest.NewRequest("POST", "/api/pair/start", strings.NewReader(`{"replace":"`+replace+`"}`))
+		r.RemoteAddr = "192.168.1.10:5000"
+		r.AddCookie(&http.Cookie{Name: pairOwnerCookie, Value: mine})
+		w := httptest.NewRecorder()
+		s.handlePairStart(w, r)
+		var got started
+		_ = json.Unmarshal(w.Body.Bytes(), &got)
+		return w.Code, got
+	}
+	pairLock.Lock() // prompts wait here instead of failing for lack of a screen
+	defer pairLock.Unlock()
+	cancelled := 0
+	s.pair.ip, s.pair.id, s.pair.code, s.pair.owner = "192.168.1.10", "first", "1234", mine
+	s.pair.expires, s.pair.cancel = time.Now().Add(time.Minute), func() { cancelled++ }
+	// tab 2 opens while tab 1 shows "1234"
+	if code, got := start(""); code != 200 || got.ID != "first" || got.Code != "1234" || cancelled != 0 {
+		t.Fatalf("second tab: %d %+v (prompt cancelled %d times)", code, got, cancelled)
+	}
+	// the code expires; both tabs ask again naming the expired request
+	s.pair.mu.Lock()
+	s.pair.expires = time.Now().Add(-time.Second)
+	s.pair.mu.Unlock()
+	_, a := start("first")
+	_, b := start("first")
+	if a.ID == "" || a.ID == "first" || b != a {
+		t.Fatalf("after expiry the tabs got %+v and %+v", a, b)
 	}
 }

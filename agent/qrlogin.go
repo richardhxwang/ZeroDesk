@@ -27,6 +27,7 @@ import (
 // qrKeyLifetime and is deleted when used; the screen then shows a new one.
 
 const (
+	qrLoginPrefix = "/q/" // the sign-in link's path, before the key
 	qrKeyLifetime = 3 * time.Minute
 	qrKeyRenew    = 2 * time.Minute // the screen replaces a key this old
 )
@@ -132,9 +133,13 @@ func (s *server) handleQRLogin(w http.ResponseWriter, r *http.Request) {
 		} else {
 			log.Printf("pair: signed in with the device QR code (%s)", ip)
 			// the browser that asked to pair scanned the code instead: its
-			// prompt is no longer needed (its page sees the sign-in)
+			// prompt is no longer needed (its page sees the sign-in). Only
+			// that browser, by its pairing cookie: others can share its
+			// address (one proxy, one NAT), and a prompt whose owner cannot
+			// be told stays until it is answered or expires.
+			owner := pairOwnerOf(r)
 			s.pair.mu.Lock()
-			if s.pair.cancel != nil && s.pair.ip == ip {
+			if s.pair.cancel != nil && owner != "" && s.pair.owner == owner {
 				s.pair.cancel()
 				s.pair.id, s.pair.cancel = "", nil
 			}
@@ -147,13 +152,9 @@ func (s *server) handleQRLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// qrLoginURL is what the screen encodes.
-func qrLoginURL(addr string, port80 bool, key string) string {
-	port := ":8686"
-	if port80 {
-		port = ""
-	}
-	return fmt.Sprintf("http://%s%s/q/%s", addr, port, key)
+// qrLoginURL is what the screen encodes; port is servedPort ("" for 80).
+func qrLoginURL(addr, port, key string) string {
+	return fmt.Sprintf("http://%s%s%s%s", addr, portSuffix(port), qrLoginPrefix, key)
 }
 
 // qrModules encodes text and returns the module grid size and a lookup.

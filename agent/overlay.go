@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"net"
 	"os"
 	"strings"
 	"syscall"
@@ -97,32 +98,75 @@ func fillRoundRect(dst *image.RGBA, r image.Rectangle, radius float64, c color.R
 	}
 }
 
-// renderPrompt returns the prompt as row-packed RGB565 (w*h*2 bytes). When
-// the code is typed on the device (show == ""), it is shown only in the
-// browser and the device shows one slot per digit with what has been typed
-// so far. When pairing is set to confirm with OK, the device shows the code
-// (show) to compare with the browser.
-// fitTitle joins the prompt title and who is asking, dropping trailing
-// " · " parts of who, then shortening it with "…", until it fits maxW.
+// splitRequester separates the IPv4 address requesterLabel puts last from
+// the browser and system before it ("Chrome · macOS · 192.168.1.23" gives
+// "Chrome · macOS" and "192.168.1.23"). ip is "" when who ends otherwise.
+func splitRequester(who string) (rest, ip string) {
+	parts := strings.Split(who, " · ")
+	last := parts[len(parts)-1]
+	if v4 := net.ParseIP(last); v4 == nil || v4.To4() == nil || !strings.Contains(last, ".") {
+		return who, ""
+	}
+	return strings.Join(parts[:len(parts)-1], " · "), last
+}
+
+// fitTitle joins the prompt title and who is asking into one line of at
+// most maxW. The IPv4 address at the end of who is what tells two computers
+// with the same browser apart, so it is never the part that goes: trailing
+// browser/system parts are dropped first, then the first one is shortened
+// with "…", then the title.
 func fitTitle(fc font.Face, title, who string, maxW int) string {
 	if who == "" {
 		return title
 	}
-	parts := strings.Split(who, " · ")
+	rest, ip := splitRequester(who)
+	tail := ""
+	if ip != "" {
+		tail = " · " + ip
+	}
+	if rest == "" {
+		if s := title + tail; textWidth(fc, s) <= maxW {
+			return s
+		}
+		return ip
+	}
+	parts := strings.Split(rest, " · ")
 	for n := len(parts); n > 0; n-- {
-		if s := title + " · " + strings.Join(parts[:n], " · "); textWidth(fc, s) <= maxW {
+		if s := title + " · " + strings.Join(parts[:n], " · ") + tail; textWidth(fc, s) <= maxW {
 			return s
 		}
 	}
 	r := []rune(parts[0])
 	for n := len(r) - 1; n > 0; n-- {
-		if s := title + " · " + string(r[:n]) + "…"; textWidth(fc, s) <= maxW {
+		if s := title + " · " + string(r[:n]) + "…" + tail; textWidth(fc, s) <= maxW {
 			return s
 		}
+	}
+	if ip != "" {
+		if s := title + tail; textWidth(fc, s) <= maxW {
+			return s
+		}
+		return ip
 	}
 	return title
 }
 
+// requesterLines is the header of the prompt beside the QR code, where the
+// column is too narrow for one line: the title with the browser and system,
+// shortened as needed, and the IPv4 address on a line of its own, whole.
+func requesterLines(fc font.Face, title, who string, maxW int) []string {
+	rest, ip := splitRequester(who)
+	if ip == "" {
+		return []string{fitTitle(fc, title, who, maxW)}
+	}
+	return []string{fitTitle(fc, title, rest, maxW), ip}
+}
+
+// renderPrompt returns the prompt as row-packed RGB565 (w*h*2 bytes). When
+// the code is typed on the device (show == ""), it is shown only in the
+// browser and the device shows one slot per digit with what has been typed
+// so far. When pairing is set to confirm with OK, the device shows the code
+// (show) to compare with the browser.
 func renderPrompt(w, h int, typed string, slots int, show, from, lang, qr, addr string) ([]byte, error) {
 	f, err := loadFont(lang)
 	if err != nil {
@@ -132,7 +176,7 @@ func renderPrompt(w, h int, typed string, slots int, show, from, lang, qr, addr 
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{14, 14, 16, 255}), image.Point{}, draw.Src)
 	if qr != "" {
-		if drawPromptWithQR(img, f, t, lang, typed, slots, show, from, qr, addr) {
+		if _, ok := drawPromptWithQR(img, f, t, lang, typed, slots, show, from, qr, addr); ok {
 			return toRGB565(img), nil
 		}
 		// the code did not fit: the prompt without it
@@ -203,8 +247,9 @@ func renderPrompt(w, h int, typed string, slots int, show, from, lang, qr, addr 
 // drawPromptWithQR lays the prompt out in two columns: who is asking, the
 // code and the keys on the left; on the right a sign-in QR code, so a phone
 // can sign in by scanning instead of typing; the address along the bottom.
-// It reports false when the code does not fit.
-func drawPromptWithQR(img *image.RGBA, f *opentype.Font, t promptText, lang, typed string, slots int, show, from, qr, addr string) bool {
+// It returns the header lines it drew (requesterLines) and reports false
+// when the code does not fit.
+func drawPromptWithQR(img *image.RGBA, f *opentype.Font, t promptText, lang, typed string, slots int, show, from, qr, addr string) ([]string, bool) {
 	w, h := img.Bounds().Dx(), img.Bounds().Dy()
 	dim := color.RGBA{142, 142, 147, 255}
 	white := color.RGBA{242, 242, 243, 255}
@@ -214,13 +259,21 @@ func drawPromptWithQR(img *image.RGBA, f *opentype.Font, t promptText, lang, typ
 	side := h - 48
 	box, err := drawQR(img, image.Rect(w-10-side, 12, w-10, 12+side), qr, 2)
 	if err != nil || box.Dx() < 90 {
-		return false
+		return nil, false
 	}
 	drawCentered(img, small, screenTextFor(lang).scan, (box.Min.X+box.Max.X)/2, box.Max.Y+17, white)
 
 	left, right := 14, box.Min.X-12
 	colW := right - left
-	drawText(img, small, fitTitle(small, t.title, from, colW), left, 24, dim)
+	header := requesterLines(small, t.title, from, colW)
+	// with the address on its own line the rest moves down a little
+	top, qy, slotY, slotH := 24, 50, 62, 42
+	if len(header) > 1 {
+		top, qy, slotY, slotH = 20, 56, 64, 40
+	}
+	for i, line := range header {
+		drawText(img, small, line, left, top+15*i, dim)
+	}
 
 	question := t.question
 	digits := []rune(typed)
@@ -233,12 +286,12 @@ func drawPromptWithQR(img *image.RGBA, f *opentype.Font, t promptText, lang, typ
 			break
 		}
 	}
-	drawText(img, qf, question, left, 50, white)
+	drawText(img, qf, question, left, qy, white)
 
-	const gap, slotH = 7, 42
+	const gap = 7
 	slotW := min(38, (colW-(slots-1)*gap)/slots)
 	if slotW < 24 {
-		return false
+		return nil, false
 	}
 	codeFace := face(f, 28)
 	x := left
@@ -247,9 +300,9 @@ func drawPromptWithQR(img *image.RGBA, f *opentype.Font, t promptText, lang, typ
 		if show == "" && i == len(digits) {
 			bg = color.RGBA{58, 58, 62, 255}
 		}
-		fillRoundRect(img, image.Rect(x, 62, x+slotW, 62+slotH), 8, bg)
+		fillRoundRect(img, image.Rect(x, slotY, x+slotW, slotY+slotH), 8, bg)
 		if i < len(digits) {
-			drawCentered(img, codeFace, string(digits[i]), x+slotW/2, 62+slotH/2+10, white)
+			drawCentered(img, codeFace, string(digits[i]), x+slotW/2, slotY+slotH/2+10, white)
 		}
 		x += slotW + gap
 	}
@@ -273,7 +326,7 @@ func drawPromptWithQR(img *image.RGBA, f *opentype.Font, t promptText, lang, typ
 		}
 		drawText(img, af, addr, left, h-12, dim)
 	}
-	return true
+	return header, true
 }
 
 // fbOverlay paints a prompt over the LCD and can restore what was there.

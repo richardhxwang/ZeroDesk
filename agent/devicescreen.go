@@ -37,7 +37,7 @@ type screenInfo struct {
 	Running bool
 	Host    string   // e.g. cardputerzero.local
 	Addrs   []string // LAN IPv4 addresses
-	Port80  bool
+	Port    string   // the port in links to the device, "" for 80 (servedPort)
 	Lang    string
 	QR      string // sign-in link shown as a QR code; empty hides it
 	Pending string // "starting" or "stopping" while S is being acted on
@@ -56,13 +56,14 @@ func gatherScreenInfo() screenInfo {
 	info := screenInfo{Lang: launcherLang()}
 	host, _ := os.Hostname()
 	info.Host = strings.ToLower(host) + ".local"
-	for _, port := range []string{"80", "8686"} {
-		if c, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 300*time.Millisecond); err == nil {
+	// Where the service listens is what it published (port80.go), not what
+	// answers on port 80: that may be another web server.
+	info.Port = "8686"
+	if sv, ok := readServing(); ok {
+		info.Port = sv.Port
+		if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", sv.Listen), 300*time.Millisecond); err == nil {
 			c.Close()
 			info.Running = true
-			if port == "80" {
-				info.Port80 = true
-			}
 		}
 	}
 	ifs, _ := net.Interfaces()
@@ -211,10 +212,7 @@ func renderScreen(w, h int, info screenInfo) (*image.RGBA, error) {
 	}
 
 	// address
-	port := ""
-	if !info.Port80 {
-		port = ":8686"
-	}
+	port := portSuffix(info.Port)
 	open := t.open
 	if !info.Running {
 		open = t.openAfterStart // the address does not answer yet
@@ -293,10 +291,7 @@ func renderQRScreen(img *image.RGBA, info screenInfo, t screenText, title, small
 	label := face(mustFont(info.Lang), 15)
 	drawText(img, label, t.scan, 16, 63, white)
 	drawText(img, small, t.orOpen, 16, 83, dim)
-	host := info.Host
-	if !info.Port80 {
-		host += ":8686"
-	}
+	host := info.Host + portSuffix(info.Port)
 	hf := small
 	for size := 13.0; size >= 9; size-- {
 		hf = face(mustFont(info.Lang), size)
@@ -471,7 +466,7 @@ func runDeviceScreen(fbPath, kbdMatch string) int {
 		}
 		if info.Running && len(info.Addrs) > 0 {
 			if k, err := currentQRKey(qrKeyPath(), time.Now()); err == nil {
-				info.QR = qrLoginURL(info.Addrs[0], info.Port80, k.key)
+				info.QR = qrLoginURL(info.Addrs[0], info.Port, k.key)
 			}
 		}
 		img, err := renderScreen(geo.width, geo.height, info)

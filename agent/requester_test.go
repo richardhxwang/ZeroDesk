@@ -2,6 +2,7 @@ package main
 
 import (
 	"image"
+	"strings"
 	"testing"
 
 	"golang.org/x/image/font"
@@ -54,7 +55,7 @@ func TestPromptTitleFitsScreen(t *testing.T) {
 }
 
 func TestPromptWithQRFits(t *testing.T) {
-	q := qrLoginURL("192.168.100.234", false, "abcdefghijklmnop")
+	q := qrLoginURL("192.168.100.234", "8686", "abcdefghijklmnop")
 	for _, lang := range []string{"en", "zh"} {
 		f, err := loadFont(lang)
 		if err != nil {
@@ -62,9 +63,52 @@ func TestPromptWithQRFits(t *testing.T) {
 		}
 		for _, show := range []string{"", "4821"} {
 			img := image.NewRGBA(image.Rect(0, 0, 320, 170))
-			if !drawPromptWithQR(img, f, promptFor(lang), lang, "", 4, show, "Chrome · macOS · 192.168.1.23", q, "cardputerzero.local:8686") {
+			if _, ok := drawPromptWithQR(img, f, promptFor(lang), lang, "", 4, show, "Chrome · macOS · 192.168.1.23", q, "cardputerzero.local:8686"); !ok {
 				t.Errorf("%s show=%q: the prompt with a QR code did not fit 320x170", lang, show)
 			}
 		}
+	}
+}
+
+// Beside the QR code the column is narrow. The IPv4 address, which tells
+// two computers with the same browser apart, gets a line of its own and is
+// drawn whole; the browser and system are what gets shortened.
+func TestQRPromptKeepsRequesterAddress(t *testing.T) {
+	q := qrLoginURL("192.168.100.234", "8686", "abcdefghijklmnop")
+	for _, lang := range []string{"en", "zh"} {
+		f, err := loadFont(lang)
+		if err != nil {
+			t.Skip("font:", err)
+		}
+		for _, who := range []string{"Chrome · macOS · 192.168.100.123", "Firefox · ChromeOS · 192.168.100.123"} {
+			img := image.NewRGBA(image.Rect(0, 0, 320, 170))
+			header, ok := drawPromptWithQR(img, f, promptFor(lang), lang, "", 4, "", who, q, "cardputerzero.local:8686")
+			if !ok {
+				t.Fatalf("%s: did not fit", lang)
+			}
+			if len(header) != 2 || header[1] != "192.168.100.123" {
+				t.Fatalf("%s %q: header %q, want the address whole on its own line", lang, who, header)
+			}
+			small := face(f, 12)
+			for _, line := range header {
+				// the column ends left of the code, which starts past x=180
+				if w := textWidth(small, line); 14+w > 182 {
+					t.Errorf("%s: %q is %dpx, runs into the code", lang, line, w)
+				}
+			}
+			if !strings.HasPrefix(header[0], promptFor(lang).title) {
+				t.Errorf("%s: header %q", lang, header[0])
+			}
+		}
+	}
+	// one line (no QR code): the address stays, the browser goes first
+	f, _ := loadFont("en")
+	small := face(f, 12)
+	got := fitTitle(small, "ZeroDesk", "Chrome · macOS · 192.168.100.123", textWidth(small, "ZeroDesk · Chrome · 192.168.100.123"))
+	if got != "ZeroDesk · Chrome · 192.168.100.123" {
+		t.Errorf("fitTitle = %q", got)
+	}
+	if got := fitTitle(small, "ZeroDesk", "Chrome · macOS · 192.168.100.123", 40); got != "192.168.100.123" {
+		t.Errorf("narrow fitTitle = %q", got)
 	}
 }
