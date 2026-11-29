@@ -92,10 +92,35 @@ type httpsReport struct {
 	Addresses []string          `json:"addresses"`
 	Port      int               `json:"port"`
 	// PublicPort is the router's external port while it forwards ZeroDesk's
-	// port to this device (portmap.go), 0 otherwise: the public name is
-	// reached there, the others at Port.
-	PublicPort int       `json:"public_port,omitempty"`
+	// port to this device (portmap.go), 0 otherwise. Mapped is the router's
+	// internet address it forwards from: that address (and the public name
+	// while it points there) is reached at PublicPort, every other address
+	// at Port.
+	PublicPort int    `json:"public_port,omitempty"`
+	Mapped     string `json:"mapped,omitempty"`
+	// PublicAt is the address the public name points at ("" for none).
+	PublicAt   string    `json:"public_at,omitempty"`
 	ReportedAt time.Time `json:"reported_at"`
+}
+
+// portOf is the port the device is reached at on addr.
+func (r httpsReport) portOf(addr string) int {
+	if r.PublicPort != 0 && addr != "" && addr == r.Mapped {
+		return r.PublicPort
+	}
+	return r.Port
+}
+
+// publicPort is the port of the public name: the one of the address it
+// points at. A state.json from before PublicAt only knew one external port.
+func (r httpsReport) publicPort() int {
+	if r.PublicAt != "" {
+		return r.portOf(r.PublicAt)
+	}
+	if r.PublicPort != 0 {
+		return r.PublicPort
+	}
+	return r.Port
 }
 
 func readJSON(path string, v any) bool {
@@ -249,6 +274,14 @@ func testCertificate(certs [][]byte) bool {
 	return false
 }
 
+// chainProblem is why a chain of certs is not served: "" when it can be.
+func chainProblem(certs [][]byte) string {
+	if testCertificate(certs) && !acceptTestCerts() {
+		return "the certificate is from the issuing service's test environment, which browsers do not trust (a test bed sets ZERODESK_ACME_DIRECTORY=staging on the device too)"
+	}
+	return ""
+}
+
 func loadDiskCert(dir string) diskCert {
 	certPEM, err := os.ReadFile(filepath.Join(dir, "cert.pem"))
 	if err != nil {
@@ -267,24 +300,33 @@ func loadDiskCert(dir string) diskCert {
 		return diskCert{problem: "cert.pem is damaged"}
 	}
 	pair.Leaf = leaf
-	if testCertificate(pair.Certificate) && !acceptTestCerts() {
-		return diskCert{problem: "the certificate is from the issuing service's test environment, which browsers do not trust"}
+	if p := chainProblem(pair.Certificate); p != "" {
+		return diskCert{problem: p}
 	}
 	return diskCert{pair: &pair}
 }
 
+// certServes is the one check of a certificate against this device's
+// names: in force now and covering every name of id under domain (the
+// wildcard and the apex). The status, the listener and the renewal all use
+// it, so a certificate the listener would not serve is never ready.
+func certServes(leaf *x509.Certificate, id, domain string, now time.Time) bool {
+	return leaf != nil && id != "" && domain != "" && now.Before(leaf.NotAfter) && checkNames(leaf, certNames(id, domain)) == nil
+}
+
 // preferredHost: the apex when the device is public, else the name of the
-// first reported address (they are reported private IPv4 first).
-func preferredHost(rep httpsReport) string {
+// first reported address (they are reported private IPv4 first); with the
+// port it is reached at.
+func preferredHost(rep httpsReport) (string, int) {
 	if rep.Public != "" {
-		return rep.Public
+		return rep.Public, rep.publicPort()
 	}
 	for _, a := range rep.Addresses {
 		if n := rep.Names[a]; n != "" {
-			return n
+			return n, rep.portOf(a)
 		}
 	}
-	return ""
+	return "", 0
 }
 
 func loadHTTPSView(dir string, now time.Time) httpsView {
@@ -298,10 +340,10 @@ func loadHTTPSView(dir string, now time.Time) httpsView {
 	if !readJSON(filepath.Join(dir, "device.json"), &id) || !readJSON(filepath.Join(dir, "state.json"), &rep) || rep.ID != id.ID {
 		return v
 	}
-	v.ID, v.Domain, v.Names, v.Public, v.Reachable, v.Port = id.ID, rep.Domain, rep.Names, rep.Public, rep.Reachable, rep.Port
-	v.Host = preferredHost(rep)
-	if v.Host != "" && v.Host == rep.Public && rep.PublicPort != 0 {
-		v.Port = rep.PublicPort // the router's port for the public name
+	v.ID, v.Domain, v.Names, v.Public, v.Reachable = id.ID, rep.Domain, rep.Names, rep.Public, rep.Reachable
+	v.Host, v.Port = preferredHost(rep)
+	if v.Port == 0 {
+		v.Port = rep.Port
 	}
 	dc := loadDiskCert(dir)
 	leaf := dc.leaf()
@@ -309,17 +351,14 @@ func loadHTTPSView(dir string, now time.Time) httpsView {
 	if leaf != nil {
 		v.NotAfter = leaf.NotAfter
 	}
-	if v.Host != "" && leaf != nil && now.Before(leaf.NotAfter) && leaf.VerifyHostname(v.Host) == nil {
+	if v.Host != "" && certServes(leaf, id.ID, rep.Domain, now) && leaf.VerifyHostname(v.Host) == nil {
 		v.Ready = true
 		v.URL = "https://" + v.Host + portSuffixHTTPS(v.Port) + "/"
 		v.URLs = []string{v.URL}
 		for _, n := range append(slices.Clone(rep.Addresses), "") {
-			host, port := rep.Names[n], rep.Port
+			host, port := rep.Names[n], rep.portOf(n)
 			if n == "" { // the public name last, when it is not the preferred one
-				host = rep.Public
-				if rep.PublicPort != 0 {
-					port = rep.PublicPort
-				}
+				host, port = rep.Public, rep.publicPort()
 			}
 			if host == "" || leaf.VerifyHostname(host) != nil {
 				continue
@@ -363,13 +402,14 @@ func certNames(id, domain string) []string {
 	return []string{"*." + id + "." + domain, id + "." + domain}
 }
 
-// needCert: none yet, ending within 30 days, or for other names.
-func needCert(leaf *x509.Certificate, want []string, now time.Time) bool {
-	if leaf == nil || leaf.NotAfter.Sub(now) < certRenewBefore {
+// needCert: none that serves (certServes), ending within 30 days, or for
+// other names.
+func needCert(leaf *x509.Certificate, id, domain string, now time.Time) bool {
+	if !certServes(leaf, id, domain, now) || leaf.NotAfter.Sub(now) < certRenewBefore {
 		return true
 	}
 	got := append([]string{}, leaf.DNSNames...)
-	w := append([]string{}, want...)
+	w := certNames(id, domain)
 	slices.Sort(got)
 	slices.Sort(w)
 	return !slices.Equal(got, w)
@@ -422,6 +462,10 @@ func checkChain(chainPEM, keyPEM []byte, names []string) (tls.Certificate, error
 	}
 	if err := checkNames(leaf, names); err != nil {
 		return tls.Certificate{}, err
+	}
+	if p := chainProblem(pair.Certificate); p != "" {
+		// stored, it would be refused and asked for again at every step
+		return tls.Certificate{}, errors.New("the issuing service sent a certificate this device does not use: " + p)
 	}
 	pair.Leaf = leaf
 	return pair, nil
@@ -496,15 +540,22 @@ func mappedAddrPort() (netip.Addr, int) {
 // reportedAddrs is what the device reports: its own addresses, plus the
 // router's internet address while the router forwards ZeroDesk's port here
 // (in the same order, at most 8). publicPort is the router's external port
-// then (0 otherwise); it is also the port the service checks.
+// then (0 otherwise): that address is reached there, the others at port.
 func (m *httpsManager) reportedAddrs() (list []netip.Addr, port, publicPort int) {
+	list, port, publicPort, _ = m.reportPlan()
+	return list, port, publicPort
+}
+
+// reportPlan is reportedAddrs with the forwarded address (invalid when
+// there is none).
+func (m *httpsManager) reportPlan() (list []netip.Addr, port, publicPort int, wan netip.Addr) {
 	list, port = m.addrs(), m.port()
 	if m.mapped == nil {
-		return list, port, 0
+		return list, port, 0, netip.Addr{}
 	}
 	wan, ext := m.mapped()
 	if !wan.IsValid() || ext <= 0 || reportClass(wan) != 2 {
-		return list, port, 0
+		return list, port, 0, netip.Addr{}
 	}
 	var out []netip.Addr
 	placed := slices.Contains(list, wan)
@@ -519,16 +570,11 @@ func (m *httpsManager) reportedAddrs() (list []netip.Addr, port, publicPort int)
 	}
 	if len(out) > maxReportedAddrs {
 		// the forwarded address is what makes the device reachable from
-		// the internet: it stays
-		keep := out[:0:0]
-		for _, a := range out {
-			if len(keep) < maxReportedAddrs-1 || a == wan {
-				keep = append(keep, a)
-			}
-		}
-		out = keep
+		// the internet: it stays, and so does one address of every other
+		// kind (diverseAddrs)
+		out = diverseAddrs(out, maxReportedAddrs, wan)
 	}
-	return out, port, ext
+	return out, port, ext, wan
 }
 
 // listenedAddrs keeps the addresses the listener at addr takes
@@ -571,7 +617,7 @@ func (m *httpsManager) loadCert() {
 	}
 	httpsNames.set(id.ID, domain)
 	dc := loadDiskCert(m.dir)
-	if dc.pair == nil || domain == "" || checkNames(dc.pair.Leaf, certNames(id.ID, domain)) != nil {
+	if dc.pair == nil || !certServes(dc.pair.Leaf, id.ID, domain, m.now()) {
 		m.cert.Store(nil)
 		return
 	}
@@ -693,8 +739,16 @@ func addrStrings(list []netip.Addr) []string {
 }
 
 // needReport: a new id, other addresses or ports, or 6 h since the last one.
-func needReport(prev httpsReport, id string, addrs []string, port, publicPort int, now time.Time) bool {
-	return prev.ID != id || !slices.Equal(prev.Addresses, addrs) || prev.Port != port || prev.PublicPort != publicPort || now.Sub(prev.ReportedAt) >= reportEvery || now.Before(prev.ReportedAt)
+func needReport(prev httpsReport, id string, addrs []string, port, publicPort int, mapped string, now time.Time) bool {
+	return prev.ID != id || !slices.Equal(prev.Addresses, addrs) || prev.Port != port || prev.PublicPort != publicPort || prev.Mapped != mapped || now.Sub(prev.ReportedAt) >= reportEvery || now.Before(prev.ReportedAt)
+}
+
+// mappedString is the forwarded address as reported, "" for none.
+func mappedString(wan netip.Addr, publicPort int) string {
+	if !wan.IsValid() || publicPort == 0 {
+		return ""
+	}
+	return wan.String()
 }
 
 func (m *httpsManager) identity() (httpsIdentity, bool) {
@@ -727,12 +781,13 @@ func (m *httpsManager) stepService(ctx context.Context, set httpsSettings, now t
 		_ = os.Remove(filepath.Join(m.dir, "cert.pem")) // for the old id
 		log.Printf("https: registered with %s", base)
 	}
-	list, port, publicPort := m.reportedAddrs()
+	list, port, publicPort, wan := m.reportPlan()
 	addrs := addrStrings(list)
+	mapped := mappedString(wan, publicPort)
 	rep := m.report()
-	if needReport(rep, id.ID, addrs, port, publicPort, now) {
+	if needReport(rep, id.ID, addrs, port, publicPort, mapped, now) {
 		var err error
-		if rep, err = m.putAddresses(ctx, svc, set, id, addrs, port, publicPort, rep, now); err != nil {
+		if rep, err = m.putAddresses(ctx, svc, set, id, addrs, port, publicPort, mapped, rep, now); err != nil {
 			return err
 		}
 	}
@@ -750,21 +805,33 @@ func (m *httpsManager) stepService(ctx context.Context, set httpsSettings, now t
 		// the service's reachability check ran before there was a
 		// certificate to answer it: report again so it checks the port
 		// with TLS being served
-		_, err = m.putAddresses(ctx, svc, set, id, addrs, port, publicPort, rep, now)
+		_, err = m.putAddresses(ctx, svc, set, id, addrs, port, publicPort, mapped, rep, now)
 	}
 	return err
 }
 
 // putAddresses reports addrs and stores the answer in state.json. The
-// service checks the public name's port: the router's external port when
-// it forwards one (publicPort), else ZeroDesk's own.
-func (m *httpsManager) putAddresses(ctx context.Context, svc certService, set httpsSettings, id httpsIdentity, addrs []string, port, publicPort int, prev httpsReport, now time.Time) (httpsReport, error) {
+// service checks the public name's port at the address the request came
+// from: the router's external port for the forwarded address (mapped),
+// ZeroDesk's own for the device's own addresses. Which one the request
+// comes from is known once the service said so (Seen): the last answer's
+// guides the first try, and an answer that shows the check ran at the other
+// address's port is asked again with the right one.
+func (m *httpsManager) putAddresses(ctx context.Context, svc certService, set httpsSettings, id httpsIdentity, addrs []string, port, publicPort int, mapped string, prev httpsReport, now time.Time) (httpsReport, error) {
+	plan := httpsReport{Port: port, PublicPort: publicPort, Mapped: mapped}
 	checked := port
 	if publicPort != 0 {
 		checked = publicPort
 	}
+	if prev.Seen != "" && slices.Contains(addrs, prev.Seen) {
+		checked = plan.portOf(prev.Seen)
+	}
 	rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	ans, err := svc.PutAddresses(rctx, id.ID, id.Secret, addrs, checked)
+	if err == nil && ans.Public != "" && slices.Contains(addrs, ans.Seen) && plan.portOf(ans.Seen) != checked {
+		checked = plan.portOf(ans.Seen)
+		ans, err = svc.PutAddresses(rctx, id.ID, id.Secret, addrs, checked)
+	}
 	cancel()
 	if apiStatus(err) == 401 {
 		// the service no longer knows this device (removed after 180
@@ -793,7 +860,11 @@ func (m *httpsManager) putAddresses(ctx context.Context, svc certService, set ht
 		// closed one: unknown until it runs again with TLS served
 		reachable = nil
 	}
-	rep := httpsReport{ID: id.ID, Domain: domain, Names: ans.Names, Public: ans.Public, Reachable: reachable, Seen: ans.Seen, Addresses: addrs, Port: port, PublicPort: publicPort, ReportedAt: now}
+	publicAt := ""
+	if ans.Public != "" && slices.Contains(addrs, ans.Seen) {
+		publicAt = ans.Seen // the service points the public name at the address it saw
+	}
+	rep := httpsReport{ID: id.ID, Domain: domain, Names: ans.Names, Public: ans.Public, Reachable: reachable, Seen: ans.Seen, Addresses: addrs, Port: port, PublicPort: publicPort, Mapped: mapped, PublicAt: publicAt, ReportedAt: now}
 	if err := saveJSON(filepath.Join(m.dir, "state.json"), rep); err != nil {
 		return prev, err
 	}
@@ -804,7 +875,7 @@ func (m *httpsManager) putAddresses(ctx context.Context, svc certService, set ht
 // ensureCert asks for a certificate when needCert says so, through issue.
 func (m *httpsManager) ensureCert(now time.Time, id, domain string, issue func(csrPEM string) ([]byte, error)) error {
 	want := certNames(id, domain)
-	if !needCert(loadDiskCert(m.dir).leaf(), want, now) {
+	if !needCert(loadDiskCert(m.dir).leaf(), id, domain, now) {
 		if m.cert.Load() == nil {
 			m.changed()
 		}

@@ -57,12 +57,20 @@ func newLocalHTTPSID() string {
 }
 
 // domainRecords are the names and records for addrs under id.domain: one
-// per address, and the apex for the device's public addresses.
-func domainRecords(id, domain string, addrs []netip.Addr) (map[string]string, string, []dnsRecord) {
-	names := map[string]string{}
-	var recs []dnsRecord
-	public := ""
+// per address, and the apex for the device's public addresses. The apex has
+// one port in its URL: it points at the device's own public addresses
+// (reached at ZeroDesk's port), and at the router's forwarded address
+// (wan, reached at the router's port) only when there are none. publicAt is
+// the first address the apex points at.
+func domainRecords(id, domain string, addrs []netip.Addr, wan netip.Addr) (names map[string]string, public, publicAt string, recs []dnsRecord) {
+	names = map[string]string{}
 	apex := id + "." + domain
+	own := false
+	for _, a := range addrs {
+		if c := reportClass(a); (c == 2 || c == 3) && a != wan {
+			own = true
+		}
+	}
 	for _, a := range addrs {
 		t := "A"
 		if a.Is6() {
@@ -71,12 +79,14 @@ func domainRecords(id, domain string, addrs []netip.Addr) (map[string]string, st
 		n := addrLabel(a) + "." + apex
 		names[a.String()] = n
 		recs = append(recs, dnsRecord{t, n, a.String()})
-		if c := reportClass(a); c == 2 || c == 3 {
-			public = apex
+		if c := reportClass(a); (c == 2 || c == 3) && (a != wan || !own) {
+			if public == "" {
+				public, publicAt = apex, a.String()
+			}
 			recs = append(recs, dnsRecord{t, apex, a.String()})
 		}
 	}
-	return names, public, recs
+	return names, public, publicAt, recs
 }
 
 func (m *httpsManager) stepDomain(ctx context.Context, set httpsSettings, now time.Time) error {
@@ -103,22 +113,23 @@ func (m *httpsManager) stepDomain(ctx context.Context, set httpsSettings, now ti
 		}
 		return ds, nil
 	}
-	list, port, publicPort := m.reportedAddrs()
+	list, port, publicPort, wan := m.reportPlan()
 	addrs := addrStrings(list)
+	mapped := mappedString(wan, publicPort)
 	rep := m.report()
-	if needReport(rep, id.ID, addrs, port, publicPort, now) {
+	if needReport(rep, id.ID, addrs, port, publicPort, mapped, now) {
 		d, err := getDS()
 		if err != nil {
 			return err
 		}
-		names, public, recs := domainRecords(id.ID, set.Domain, list)
+		names, public, publicAt, recs := domainRecords(id.ID, set.Domain, list, wan)
 		rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		err = d.SyncRecords(rctx, id.ID, set.Domain, recs)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("DNS records: %w", err)
 		}
-		rep = httpsReport{ID: id.ID, Domain: set.Domain, Names: names, Public: public, Addresses: addrs, Port: port, PublicPort: publicPort, ReportedAt: now}
+		rep = httpsReport{ID: id.ID, Domain: set.Domain, Names: names, Public: public, Addresses: addrs, Port: port, PublicPort: publicPort, Mapped: mapped, PublicAt: publicAt, ReportedAt: now}
 		if err := saveJSON(filepath.Join(m.dir, "state.json"), rep); err != nil {
 			return err
 		}

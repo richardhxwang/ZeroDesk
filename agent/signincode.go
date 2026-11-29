@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,14 +121,17 @@ func sealBlob(key []byte, url string, nonce []byte) (string, error) {
 }
 
 // sealAddresses is sealBlob for a device reachable at several addresses:
-// {"v":1,"url":urls[0],"urls":urls}, the first being the preferred one. A
+// {"v":1,"url":urls[0],"urls":[…]}, the first being the preferred one. A
 // device on a home network and on Tailscale is then also found from
-// elsewhere on the tailnet. Alternatives that do not fit in a blob are
-// left out, the last ones first.
+// elsewhere on the tailnet. The others follow in the order of urls, except
+// that one address of every kind of network (LAN, Tailscale, public IPv4,
+// IPv6) comes before a second one of the same kind; what does not fit in a
+// blob is left out from the end.
 func sealAddresses(key []byte, urls []string) (string, error) {
 	if len(urls) == 0 {
 		return "", errors.New("no address")
 	}
+	urls = diverseURLs(urls)
 	for n := len(urls); n > 1; n-- {
 		plain, _ := json.Marshal(struct {
 			V    int      `json:"v"`
@@ -139,6 +143,43 @@ func sealAddresses(key []byte, urls []string) (string, error) {
 		}
 	}
 	return sealBlob(key, urls[0], nil)
+}
+
+// urlClass is the kind of network a device URL's host is on: reportClass
+// of its address, 2 (public) for the apex, -2 for other names.
+func urlClass(raw string) int {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return -2
+	}
+	addr, apex := hostAddr(u.Hostname())
+	switch {
+	case apex:
+		return 2
+	case addr.IsValid():
+		return reportClass(addr)
+	}
+	return -2
+}
+
+// diverseURLs is urls with the first one first, then the first URL of
+// every other kind of network, then the rest, each group in urls order.
+func diverseURLs(urls []string) []string {
+	out := []string{urls[0]}
+	seen := map[int]bool{urlClass(urls[0]): true}
+	used := map[int]bool{0: true}
+	for i, u := range urls {
+		if c := urlClass(u); !used[i] && !seen[c] {
+			seen[c], used[i] = true, true
+			out = append(out, u)
+		}
+	}
+	for i, u := range urls {
+		if !used[i] {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 func sealPlain(key, plain, nonce []byte) (string, error) {
