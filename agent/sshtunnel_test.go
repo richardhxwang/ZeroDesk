@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 // ---- fake programs on PATH ----
@@ -486,5 +488,49 @@ func TestSSHReadsTheDevicesToken(t *testing.T) {
 	write("echo 'zd@box.example: Permission denied (publickey).' >&2\nexit 255\n")
 	if _, err := sshReadToken(context.Background(), target); peerErrCode(err) != sshErrAuth {
 		t.Errorf("refused key: %v (%s)", err, peerErrCode(err))
+	}
+}
+
+// A terminal's WebSocket through the tunnel keeps it in use for as long as it
+// is open, without any other request: the idle stop starts only once the
+// last connection through it closed.
+func TestSSHTunnelStaysUpUnderAnOpenWebSocket(t *testing.T) {
+	oldStop, oldCheck := sshIdleStop, sshIdleCheck
+	sshIdleStop, sshIdleCheck = 150*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { sshIdleStop, sshIdleCheck = oldStop, oldCheck })
+	s, mux, _ := sshGateway(t)
+	rec := addSSHPeer(t, mux, `{"url":"ssh://pi@box.example","token":"peertoken"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("add: %d %s", rec.Code, rec.Body)
+	}
+	var v peerView
+	_ = json.Unmarshal(rec.Body.Bytes(), &v)
+	gw := httptest.NewServer(mux)
+	t.Cleanup(gw.Close)
+	c := s.peerWins.open(v.ID, "", &s.conns)
+	ws, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(gw.URL, "http")+"/p/"+c+"/ws/echo", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	time.Sleep(10 * sshIdleStop) // in use the whole time, nothing else asked
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := ws.Write(ctx, websocket.MessageText, []byte("ls")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if _, b, err := ws.Read(ctx); err != nil || string(b) != "peer:ls" {
+		t.Fatalf("the open terminal lost its tunnel: %q %v", b, err)
+	}
+	// once it closed, the tunnel stops after the idle time
+	ws.Close(websocket.StatusNormalClosure, "")
+	ts := s.peers.tun()
+	ts.mu.Lock()
+	r := ts.m["ssh://pi@box.example:22"].cur
+	ts.mu.Unlock()
+	select {
+	case <-r.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the idle tunnel was not stopped")
 	}
 }

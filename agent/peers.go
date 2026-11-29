@@ -61,6 +61,16 @@ func (ps *peerStore) reach(ctx context.Context, addr string) (string, error) {
 	return addr, nil
 }
 
+// hold is reach for a request that stays open (a terminal's WebSocket): an
+// SSH tunnel counts as in use until done is called, so it is not stopped as
+// idle under an active connection.
+func (ps *peerStore) hold(ctx context.Context, addr string) (base string, done func(), err error) {
+	if isSSHAddress(addr) {
+		return ps.tun().hold(ctx, addr)
+	}
+	return addr, func() {}, nil
+}
+
 var peerIDRe = regexp.MustCompile(`^[a-f0-9]{8}$`)
 
 func newPeerStore() *peerStore {
@@ -873,8 +883,9 @@ func (s *server) handlePeerWindowChild(w http.ResponseWriter, r *http.Request, c
 // proxyToPeer forwards prefix+rest here to scope+rest on the device.
 func (s *server) proxyToPeer(w http.ResponseWriter, r *http.Request, p peer, prefix, scope, rest string) {
 	ctx, cancel := context.WithTimeout(r.Context(), sshReadyTimeout)
-	base, err := s.peers.reach(ctx, p.URL)
+	base, release, err := s.peers.hold(ctx, p.URL)
 	cancel()
+	defer release() // after the proxied request, WebSocket or stream, ended
 	if err != nil {
 		log.Printf("peers: %s: %v", p.Name, err)
 		w.Header().Set("Access-Control-Allow-Origin", "*")

@@ -39,6 +39,7 @@ const (
 var (
 	sshReadyTimeout = 20 * time.Second
 	sshIdleStop     = 15 * time.Minute
+	sshIdleCheck    = time.Minute
 	sshRestartDelay = time.Second
 	sshRetryFailed  = 3 * time.Second // a failed start is retried no sooner than this
 )
@@ -247,12 +248,19 @@ type sshTunnel struct {
 	key      string
 	target   sshTarget
 	cur      *sshRun
-	lastUse  time.Time
+	lastUse  time.Time // the last request through it began or ended
+	active   int       // requests through it still open (a terminal's WebSocket, a download)
 	stopped  bool
 	starts   int
 	deaths   int // deaths in a row soon after coming up: the restart waits longer
 	upSince  time.Time
 	restarts bool // a restart is scheduled
+}
+
+// idle: nothing open through it, and nothing asked for it in sshIdleStop
+// (ts.mu held).
+func (tn *sshTunnel) idle() bool {
+	return tn.active == 0 && time.Since(tn.lastUse) > sshIdleStop
 }
 
 type sshTunnels struct {
@@ -266,9 +274,19 @@ func newSSHTunnels() *sshTunnels { return &sshTunnels{m: map[string]*sshTunnel{}
 // to addr, starting it if it is not running. The tunnel keeps starting when
 // ctx ends first; the next call finds it.
 func (ts *sshTunnels) ensure(ctx context.Context, addr string) (string, error) {
+	base, done, err := ts.hold(ctx, addr)
+	done()
+	return base, err
+}
+
+// hold is ensure for a request that stays open (a proxied WebSocket, an event
+// stream): the tunnel counts as in use until done is called, however long
+// that is, and its idle time starts then.
+func (ts *sshTunnels) hold(ctx context.Context, addr string) (base string, done func(), err error) {
+	done = func() {}
 	t, err := parseSSHTarget(addr)
 	if err != nil {
-		return "", &peerError{"bad_address", err}
+		return "", done, &peerError{"bad_address", err}
 	}
 	key := t.String()
 	ts.mu.Lock()
@@ -280,6 +298,27 @@ func (ts *sshTunnels) ensure(ctx context.Context, addr string) (string, error) {
 		tn = &sshTunnel{key: key, target: t}
 		ts.m[key] = tn
 	}
+	tn.active++
+	var once sync.Once
+	done = func() {
+		once.Do(func() {
+			ts.mu.Lock()
+			tn.active--
+			tn.lastUse = time.Now()
+			ts.mu.Unlock()
+		})
+	}
+	ts.mu.Unlock()
+	base, err = ts.ensureTunnel(ctx, tn)
+	if err != nil {
+		done()
+	}
+	return base, done, err
+}
+
+func (ts *sshTunnels) ensureTunnel(ctx context.Context, tn *sshTunnel) (string, error) {
+	t := tn.target
+	ts.mu.Lock()
 	tn.stopped = false
 	tn.lastUse = time.Now()
 	r := tn.cur
@@ -444,7 +483,7 @@ func (ts *sshTunnels) run(tn *sshTunnel, r *sshRun) {
 	log.Printf("ssh: %s: tunnel up on %s", tn.key, r.local)
 
 	// stop when nobody used it for sshIdleStop; otherwise wait for ssh to end
-	tick := time.NewTicker(time.Minute)
+	tick := time.NewTicker(sshIdleCheck)
 	defer tick.Stop()
 	for {
 		select {
@@ -455,7 +494,7 @@ func (ts *sshTunnels) run(tn *sshTunnel, r *sshRun) {
 			return
 		case <-tick.C:
 			ts.mu.Lock()
-			idle := time.Since(tn.lastUse) > sshIdleStop
+			idle := tn.idle()
 			ts.mu.Unlock()
 			if idle {
 				killSSH(cmd)
@@ -468,7 +507,7 @@ func (ts *sshTunnels) run(tn *sshTunnel, r *sshRun) {
 func (ts *sshTunnels) afterExit(tn *sshTunnel, r *sshRun, why string) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	if tn.cur != r || tn.stopped || time.Since(tn.lastUse) > sshIdleStop {
+	if tn.cur != r || tn.stopped || tn.idle() {
 		return
 	}
 	if time.Since(tn.upSince) < 10*time.Second {
