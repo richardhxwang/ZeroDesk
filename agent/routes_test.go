@@ -22,8 +22,8 @@ func TestRoutesRegisterOnBothPlatforms(t *testing.T) {
 			mux := s.routes()
 			// the peer proxy answers every method, and the web UI still owns GET /
 			for _, c := range []struct{ method, path, want string }{
-				{"GET", "/d/0123abcd/", "/d/{id}/{rest...}"},
-				{"POST", "/d/0123abcd/api/apps/open", "/d/{id}/{rest...}"},
+				{"GET", "/p/0123456789abcdef0123456789abcdef/", "/p/{cap}/{rest...}"},
+				{"POST", "/p/0123456789abcdef0123456789abcdef/api/apps/open", "/p/{cap}/{rest...}"},
 				{"GET", "/", "/"},
 				{"GET", "/api/hello", "/api/hello"},
 			} {

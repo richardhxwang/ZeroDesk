@@ -241,7 +241,8 @@ func (s *server) guard(next http.Handler) http.Handler {
 		// frames send Origin "null", and every request there is checked
 		// against its capability. On zagent.local the same path goes to
 		// zagent-web, so it gets no exemption there.
-		capPath := strings.HasPrefix(r.URL.Path, "/x/") && requestHost(r) != zagentHost
+		// /p/ (a window of another device, peers.go) works the same way.
+		capPath := (strings.HasPrefix(r.URL.Path, "/x/") || strings.HasPrefix(r.URL.Path, "/p/")) && requestHost(r) != zagentHost
 		if changesState(r) && !capPath && !sameOrigin(r) {
 			log.Printf("guard: refused cross-site %s %s (Origin %q, Sec-Fetch-Site %q)", r.Method, r.URL.Path, r.Header.Get("Origin"), r.Header.Get("Sec-Fetch-Site"))
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site request refused"})

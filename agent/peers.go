@@ -53,12 +53,13 @@ func newPeerStore() *peerStore {
 	return ps
 }
 
-// saveLocked writes the list (tokens inside) readable by this user only.
-func (ps *peerStore) saveLocked() error {
+// replaceLocked writes list (tokens inside, readable by this user only) and
+// only then makes it the current list, so a failed write changes nothing.
+func (ps *peerStore) replaceLocked(list []peer) error {
 	if err := os.MkdirAll(filepath.Dir(ps.path), 0o700); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(ps.peers, "", "  ")
+	b, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -66,7 +67,12 @@ func (ps *peerStore) saveLocked() error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, ps.path)
+	if err := os.Rename(tmp, ps.path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	ps.peers = list
+	return nil
 }
 
 func (ps *peerStore) get(id string) (peer, bool) {
@@ -110,7 +116,12 @@ func normalizePeerURL(raw string) (string, error) {
 	return u.Scheme + "://" + host, nil
 }
 
-var peerClient = &http.Client{Timeout: 4 * time.Second}
+var peerClient = &http.Client{
+	Timeout: 4 * time.Second,
+	// the token goes in a header, which Go would carry along to wherever a
+	// redirect points: a device that redirects is not answered at all
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
 
 // peerInfo is what a device tells about itself (its own /api/capabilities
 // and /api/session).
@@ -166,6 +177,9 @@ func peerGet(ctx context.Context, base, token, path string, v any) error {
 		return &peerError{peerTooOld, errors.New("that device runs a ZeroDesk older than 0.5; update it first")}
 	case res.StatusCode != http.StatusOK:
 		return &peerError{peerBadAnswer, fmt.Errorf("that device answered %s", res.Status)}
+	case path == "/api/capabilities" && strings.HasPrefix(res.Header.Get("Content-Type"), "text/html"):
+		// before 0.5 an unknown path got the web page itself
+		return &peerError{peerTooOld, errors.New("that device runs a ZeroDesk older than 0.5; update it first")}
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(v); err != nil {
 		return &peerError{peerBadAnswer, err}
@@ -179,12 +193,17 @@ func probePeer(ctx context.Context, base, token string) (peerInfo, error) {
 	if err := peerGet(ctx, base, token, "/api/capabilities", &info); err != nil {
 		return info, err
 	}
+	// a ZeroDesk names its platform; anything else that answers 200 is not one
+	if info.Platform != platformCP0 && info.Platform != platformGeneric {
+		return info, &peerError{peerBadAnswer, errors.New("that address does not answer like ZeroDesk")}
+	}
 	var sess struct {
 		Hostname string `json:"hostname"`
 	}
-	if err := peerGet(ctx, base, token, "/api/session", &sess); err == nil {
-		info.Hostname = sess.Hostname
+	if err := peerGet(ctx, base, token, "/api/session", &sess); err != nil {
+		return info, err
 	}
+	info.Hostname = sess.Hostname
 	return info, nil
 }
 
@@ -249,15 +268,16 @@ func (s *server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "enter that device's access token", "code": "no_token"})
 		return
 	}
+	// this device's own token never leaves it, not even to find out where it was pasted
+	if s.validToken(token) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "that is this device", "code": "self"})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 	defer cancel()
 	info, err := probePeer(ctx, base, token)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error(), "code": peerErrCode(err)})
-		return
-	}
-	if s.validToken(token) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "that is this device", "code": "self"})
 		return
 	}
 	name := strings.TrimSpace(body.Name)
@@ -275,8 +295,9 @@ func (s *server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 	for i, p := range s.peers.peers {
 		if p.URL == base {
 			// connecting the same address again replaces its token and name
-			s.peers.peers[i].Token, s.peers.peers[i].Name, s.peers.peers[i].Platform = token, name, info.Platform
-			if err := s.peers.saveLocked(); err != nil {
+			list := append([]peer(nil), s.peers.peers...)
+			list[i].Token, list[i].Name, list[i].Platform = token, name, info.Platform
+			if err := s.peers.replaceLocked(list); err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
 			}
@@ -291,9 +312,7 @@ func (s *server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 	buf := make([]byte, 4)
 	_, _ = rand.Read(buf)
 	p := peer{ID: hex.EncodeToString(buf), Name: name, URL: base, Token: token, Platform: info.Platform}
-	s.peers.peers = append(s.peers.peers, p)
-	if err := s.peers.saveLocked(); err != nil {
-		s.peers.peers = s.peers.peers[:len(s.peers.peers)-1]
+	if err := s.peers.replaceLocked(append(append([]peer(nil), s.peers.peers...), p)); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -319,8 +338,9 @@ func (s *server) handlePeersRename(w http.ResponseWriter, r *http.Request) {
 	defer s.peers.mu.Unlock()
 	for i := range s.peers.peers {
 		if s.peers.peers[i].ID == id {
-			s.peers.peers[i].Name = name
-			if err := s.peers.saveLocked(); err != nil {
+			list := append([]peer(nil), s.peers.peers...)
+			list[i].Name = name
+			if err := s.peers.replaceLocked(list); err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
 			}
@@ -338,11 +358,13 @@ func (s *server) handlePeersRemove(w http.ResponseWriter, r *http.Request) {
 	defer s.peers.mu.Unlock()
 	for i, p := range s.peers.peers {
 		if p.ID == id {
-			s.peers.peers = append(s.peers.peers[:i], s.peers.peers[i+1:]...)
-			if err := s.peers.saveLocked(); err != nil {
+			list := append(append([]peer(nil), s.peers.peers[:i]...), s.peers.peers[i+1:]...)
+			if err := s.peers.replaceLocked(list); err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
 			}
+			// its windows on this desktop close, with every connection they had open
+			s.peerWins.closePeer(id, &s.conns)
 			log.Printf("peers: removed %s (%s)", p.Name, p.URL)
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 			return
@@ -355,6 +377,13 @@ func (s *server) handlePeersRemove(w http.ResponseWriter, r *http.Request) {
 // here can connect this device from another ZeroDesk desktop.
 func (s *server) handleAccessToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	// Only for a browser signed in to this device itself: a request with the
+	// token (a script, or a window of this device on another desktop) does not
+	// get it handed out again.
+	if rec, _ := sessionFrom(r); rec.ID == "" && !s.noAuth {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "open this device's own page to see its access token", "code": "browser_only"})
+		return
+	}
 	s.tokenMu.RLock()
 	t := s.token
 	s.tokenMu.RUnlock()
@@ -370,29 +399,183 @@ func (s *server) handleAccessToken(w http.ResponseWriter, r *http.Request) {
 // script, and the token below is what authorises it there.
 var peerForwardHeaders = []string{"Cookie", "Origin", "Referer", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-Fetch-User", "Authorization", "X-ZeroDesk-Token"}
 
-// handlePeerProxy forwards /d/<id>/<rest> to that device's /<rest>,
-// WebSockets included.
-func (s *server) handlePeerProxy(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if !peerIDRe.MatchString(id) {
-		http.NotFound(w, r)
-		return
+// ---- windows of other devices: /p/<capability>/… ----
+//
+// A window of another device runs that device's own web page, which this
+// desktop cannot vouch for: a device that was taken over could serve any
+// script. So the page never shares this desktop's origin. The desktop asks
+// for a capability (POST /api/peers/{id}/window) and loads /p/<capability>/
+// in a frame sandboxed without allow-same-origin: the page gets an opaque
+// origin, no cookies of this desktop, no storage, and cannot call this
+// desktop's API (cross-origin, and the guard refuses changes from other
+// origins). The path is its only credential, like a web app's /x/ window,
+// and it reaches that one device only. It lasts as long as the browser
+// session that asked (at most peerWindowTTL), the window, or the device's
+// place on this desktop, whichever ends first; every connection it opened
+// closes with it.
+
+const peerWindowTTL = 12 * time.Hour
+
+var peerCapRe = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+type peerWindow struct {
+	peer    string
+	owner   string // the browser session that opened it
+	created time.Time
+}
+
+type peerWindows struct {
+	mu sync.Mutex
+	m  map[string]peerWindow
+}
+
+func (pw *peerWindows) open(peerID, owner string) string {
+	buf := make([]byte, 16)
+	_, _ = rand.Read(buf)
+	c := hex.EncodeToString(buf)
+	pw.mu.Lock()
+	defer pw.mu.Unlock()
+	if pw.m == nil {
+		pw.m = map[string]peerWindow{}
 	}
-	p, ok := s.peers.get(id)
-	if !ok {
+	// windows of sessions that are gone are dropped here as well as on use
+	for k, w := range pw.m {
+		if time.Since(w.created) > peerWindowTTL {
+			delete(pw.m, k)
+		}
+	}
+	pw.m[c] = peerWindow{peer: peerID, owner: owner, created: time.Now()}
+	return c
+}
+
+func (pw *peerWindows) get(c string) (peerWindow, bool) {
+	pw.mu.Lock()
+	defer pw.mu.Unlock()
+	w, ok := pw.m[c]
+	if ok && time.Since(w.created) > peerWindowTTL {
+		delete(pw.m, c)
+		ok = false
+	}
+	return w, ok
+}
+
+// close ends one window: no new requests, and its open connections close.
+func (pw *peerWindows) close(c string, conns *liveConns) bool {
+	pw.mu.Lock()
+	_, ok := pw.m[c]
+	delete(pw.m, c)
+	pw.mu.Unlock()
+	conns.closeOwner("pw:" + c)
+	return ok
+}
+
+// closePeer ends every window of a device that left this desktop.
+func (pw *peerWindows) closePeer(peerID string, conns *liveConns) {
+	pw.mu.Lock()
+	var gone []string
+	for c, w := range pw.m {
+		if w.peer == peerID {
+			gone = append(gone, c)
+			delete(pw.m, c)
+		}
+	}
+	pw.mu.Unlock()
+	for _, c := range gone {
+		conns.closeOwner("pw:" + c)
+	}
+}
+
+// POST /api/peers/{id}/window: a capability for one window of that device.
+func (s *server) handlePeerWindowOpen(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := s.peers.get(id); !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such device"})
 		return
 	}
+	rec, _ := sessionFrom(r)
+	writeJSON(w, http.StatusOK, map[string]string{"cap": s.peerWins.open(id, rec.ID)})
+}
+
+// DELETE /api/peers/windows/{cap}: the window closed.
+func (s *server) handlePeerWindowClose(w http.ResponseWriter, r *http.Request) {
+	c := r.PathValue("cap")
+	if pw, ok := s.peerWins.get(c); ok {
+		if rec, _ := sessionFrom(r); pw.owner != "" && rec.ID != pw.owner {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such window"})
+			return
+		}
+	}
+	s.peerWins.close(c, &s.conns)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// peerWindowSandbox: the same flags as the frame PeerApp.svelte draws, so the
+// page stays opaque-origin even when its URL is opened on its own.
+const peerWindowSandbox = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock"
+
+// /p/<cap>/…: a window of another device (see above).
+func (s *server) handlePeerWindow(w http.ResponseWriter, r *http.Request) {
+	c := r.PathValue("cap")
+	h := w.Header()
+	// The page has an opaque origin: everything it loads is a cross-origin
+	// request without credentials, readable because the path is the
+	// credential. Set here for the answers this handler writes itself; the
+	// proxy sets them on the device's answers (setting both would send two).
+	cors := func() {
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("Cross-Origin-Resource-Policy", "cross-origin")
+		h.Set("Referrer-Policy", "no-referrer")
+	}
+	if r.Method == http.MethodOptions {
+		cors()
+		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
+		h.Set("Access-Control-Allow-Headers", r.Header.Get("Access-Control-Request-Headers"))
+		h.Set("Access-Control-Max-Age", "600")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	pw, ok := s.peerWins.get(c)
+	if ok && pw.owner != "" && s.sessions != nil && !s.sessions.has(pw.owner) {
+		s.peerWins.close(c, &s.conns)
+		ok = false
+	}
+	if !peerCapRe.MatchString(c) || !ok {
+		cors()
+		writeJSON(w, http.StatusGone, map[string]string{"error": "window closed"})
+		return
+	}
+	p, ok := s.peers.get(pw.peer)
+	if !ok {
+		cors()
+		writeJSON(w, http.StatusGone, map[string]string{"error": "window closed"})
+		return
+	}
+	// what this window opens closes with it, with the session, or with the device's removal
+	var done1, done2 func()
+	w, r, done1 = s.conns.trackAll(pw.owner, w, r)
+	defer done1()
+	w, r, done2 = s.conns.trackAll("pw:"+c, w, r)
+	defer done2()
+	if _, still := s.peerWins.get(c); !still || (pw.owner != "" && s.sessions != nil && !s.sessions.has(pw.owner)) {
+		cors()
+		writeJSON(w, http.StatusGone, map[string]string{"error": "window closed"})
+		return
+	}
+	prefix := "/p/" + c
+	rest := strings.TrimPrefix(r.URL.Path, prefix)
+	if rest == "" {
+		// /p/<cap> → /p/<cap>/ so relative asset paths resolve under the prefix
+		cors()
+		http.Redirect(w, r, prefix+"/", http.StatusFound)
+		return
+	}
+	s.proxyToPeer(w, r, p, prefix, rest)
+}
+
+func (s *server) proxyToPeer(w http.ResponseWriter, r *http.Request, p peer, prefix, rest string) {
 	target, err := url.Parse(p.URL)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "bad device address"})
-		return
-	}
-	prefix := "/d/" + id
-	rest := strings.TrimPrefix(r.URL.Path, prefix)
-	if rest == "" {
-		// /d/<id> → /d/<id>/ so relative asset paths resolve under the prefix
-		http.Redirect(w, r, prefix+"/", http.StatusFound)
 		return
 	}
 	rp := &httputil.ReverseProxy{
@@ -408,17 +591,45 @@ func (s *server) handlePeerProxy(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Header.Set("X-ZeroDesk-Token", p.Token)
 		},
 		ModifyResponse: func(res *http.Response) error {
-			res.Header.Del("Set-Cookie") // the other device's sign-in stays there
-			if loc := res.Header.Get("Location"); strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
-				res.Header.Set("Location", prefix+loc)
+			h := res.Header
+			h.Del("Set-Cookie") // the other device's sign-in stays there
+			if loc := h.Get("Location"); strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
+				h.Set("Location", prefix+loc)
+			}
+			h.Set("Access-Control-Allow-Origin", "*")
+			h.Set("Cross-Origin-Resource-Policy", "cross-origin")
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Del("Access-Control-Allow-Credentials")
+			// The window and anything it frames (a web app's /x/ page) sit
+			// inside this desktop's opaque frame, which no frame-ancestors
+			// source can name; the sandbox below keeps them contained.
+			csp := dropFrameAncestors(h.Get("Content-Security-Policy"))
+			if strings.HasPrefix(h.Get("Content-Type"), "text/html") && !strings.Contains(csp, "sandbox") {
+				csp = strings.TrimSpace(strings.Trim(csp+"; "+peerWindowSandbox, "; "))
+			}
+			if csp != "" {
+				h.Set("Content-Security-Policy", csp)
+			} else {
+				h.Del("Content-Security-Policy")
 			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			log.Printf("peers: %s: %v", p.Name, err)
+			w.Header().Set("Access-Control-Allow-Origin", "*")
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": p.Name + " is not reachable"})
 		},
 		FlushInterval: -1, // stream (WebSocket, event streams, downloads)
 	}
 	rp.ServeHTTP(w, r)
+}
+
+func dropFrameAncestors(csp string) string {
+	var keep []string
+	for _, d := range strings.Split(csp, ";") {
+		if d = strings.TrimSpace(d); d != "" && !strings.HasPrefix(strings.ToLower(d), "frame-ancestors") {
+			keep = append(keep, d)
+		}
+	}
+	return strings.Join(keep, "; ")
 }

@@ -26,7 +26,8 @@ export const is_device_window = (id: AppID) => id.startsWith('dev:');
 
 /** Windows of another device on this desktop: peer:<device id>:<window id there>.
  * The window loads that device's own ZeroDesk under /d/<device id>/ (agent/peers.go). */
-export type PeerWindow = { peer: string; app: AppID; name?: string };
+/** pane: the Settings pane to open at */
+export type PeerWindow = { peer: string; app: AppID; name?: string; pane?: string };
 export const peer_windows = $state<Record<string, PeerWindow>>({});
 export const is_peer_window = (id: AppID) => id.startsWith('peer:');
 export const peer_window_id = (peer: string, app: AppID) => `peer:${peer}:${app}`;
@@ -217,7 +218,7 @@ export function closed_since(id: AppID): () => boolean {
 
 export function close_app(id: AppID) {
 	// the window shown inside another device's desktop: that desktop owns the frame
-	if (EMBED && id === EMBED && window.parent !== window) window.parent.postMessage({ zerodesk: 'close' }, location.origin);
+	if (EMBED && id === EMBED && window.parent !== window) window.parent.postMessage({ zerodesk: 'close' }, '*');
 	close_count[id] = (close_count[id] ?? 0) + 1;
 	apps.open[id] = false;
 	apps.minimized[id] = false;
@@ -267,9 +268,9 @@ export function apply_capabilities() {
 }
 
 /** Open a window of another device on this desktop. */
-export function open_peer_app(peer: string, app: AppID, name?: string) {
+export function open_peer_app(peer: string, app: AppID, name?: string, pane?: string) {
 	const wid = peer_window_id(peer, app);
-	if (!peer_windows[wid]) peer_windows[wid] = { peer, app, name };
+	if (!peer_windows[wid]) peer_windows[wid] = { peer, app, name, pane };
 	open_app(wid);
 }
 
@@ -277,6 +278,10 @@ export function open_peer_app(peer: string, app: AppID, name?: string) {
 function open_in_host(id: AppID): boolean {
 	if (window.parent === window) return false;
 	const name = is_device_window(id) ? device_windows[id]?.name : is_web_window(id) ? web_apps[id.slice(4)]?.name : undefined;
-	window.parent.postMessage({ zerodesk: 'open', window: id, name }, location.origin);
+	// Settings opened at one pane (the Terminal's Appearance button) keeps it
+	const pane = id === 'settings' ? settings_nav.pane || undefined : undefined;
+	settings_nav.pane = '';
+	// '*': this page has an opaque origin, and nothing in the message is secret
+	window.parent.postMessage({ zerodesk: 'open', window: id, name, pane }, '*');
 	return true;
 }

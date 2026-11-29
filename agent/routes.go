@@ -46,10 +46,13 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("DELETE /api/peers/{id}", s.auth(s.handlePeersRemove))
 	mux.HandleFunc("GET /api/access-token", s.auth(s.handleAccessToken))
 	// other devices: /d/<id>/… is that device's own ZeroDesk (peers.go)
-	// every method, spelt out: a method-less pattern would conflict with "GET /"
+	mux.HandleFunc("POST /api/peers/{id}/window", s.auth(s.handlePeerWindowOpen))
+	mux.HandleFunc("DELETE /api/peers/windows/{cap}", s.auth(s.handlePeerWindowClose))
+	// a window of another device: the capability in the path is its credential (peers.go);
+	// every method spelt out, since a method-less pattern would conflict with "GET /"
 	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
-		mux.HandleFunc(m+" /d/{id}", s.auth(s.handlePeerProxy))
-		mux.HandleFunc(m+" /d/{id}/{rest...}", s.auth(s.handlePeerProxy))
+		mux.HandleFunc(m+" /p/{cap}", s.handlePeerWindow)
+		mux.HandleFunc(m+" /p/{cap}/{rest...}", s.handlePeerWindow)
 	}
 	mux.HandleFunc("GET /api/wallpaper", s.auth(handleWallpaper))
 	mux.HandleFunc("GET /api/wallpaper/custom", s.auth(handleCustomWallpaperGet))

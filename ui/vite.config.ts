@@ -37,6 +37,8 @@ export default defineConfig({
 			'/ws': { target: DEVICE, ws: true, changeOrigin: true, rewriteWsOrigin: true },
 			// web-app windows (docs/APP-SPEC.md) are served under /x/<capability>/
 			'/x/': { target: DEVICE, ws: true, changeOrigin: true, rewriteWsOrigin: true },
+			// windows of other devices connected to that device (agent/peers.go)
+			'/p/': { target: DEVICE, ws: true, changeOrigin: true, rewriteWsOrigin: true },
 		},
 	},
 });

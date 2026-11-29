@@ -513,6 +513,8 @@ func (s *server) handleSessionsReset(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not replace the access token: " + err.Error()})
 		return
 	}
+	// terminals and screens opened with the old token (scripts, other ZeroDesk desktops) close now
+	s.conns.closeOwner(tokenConnsOwner)
 	// From a browser: keep that browser (and its Zagent hand-off). From a
 	// script (access token, no browser session): sign everyone out.
 	n, err := s.sessions.revokeWhere(func(rec *sessionRec) bool {

@@ -40,6 +40,7 @@ type server struct {
 
 	sessions   *sessionStore // nil with -no-auth
 	peers      *peerStore    // other devices on this desktop (peers.go)
+	peerWins   peerWindows   // their windows open here: /p/<capability>/ (peers.go)
 	loginLimit *attemptLimiter
 	pairLimit  *attemptLimiter
 	hosts      *hostPolicy
@@ -260,7 +261,13 @@ func (s *server) auth(next http.HandlerFunc) http.HandlerFunc {
 		if testHookAfterAuth != nil {
 			testHookAfterAuth()
 		}
-		w2, r3, done := s.conns.track(rec.ID, w, r2)
+		// a script or another ZeroDesk desktop (the access token, no browser
+		// session): its open connections end when the token is replaced
+		owner := rec.ID
+		if owner == "" && !s.noAuth {
+			owner = tokenConnsOwner
+		}
+		w2, r3, done := s.conns.track(owner, w, r2)
 		defer done()
 		// Checked again once registered: a sign-out between the check
 		// above and the registration would otherwise miss this connection.

@@ -44,6 +44,10 @@ func (lc *liveConn) close() {
 	}
 }
 
+// tokenConnsOwner groups the connections opened with the access token
+// instead of a browser session (scripts, other ZeroDesk desktops).
+const tokenConnsOwner = "token"
+
 type liveConns struct {
 	mu sync.Mutex
 	m  map[string]map[*liveConn]struct{}

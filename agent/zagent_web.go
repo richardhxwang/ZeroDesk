@@ -208,6 +208,8 @@ func handleZagentWeb() http.HandlerFunc {
 			pr.Out.Header.Del("X-Forwarded-For")
 			pr.Out.Header.Del("Forwarded")
 			pr.Out.Header.Del("Cookie")
+			// a script's or another ZeroDesk's access token stays here too
+			pr.Out.Header.Del("X-ZeroDesk-Token")
 		},
 		FlushInterval: -1,
 	}
