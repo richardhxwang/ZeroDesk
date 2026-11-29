@@ -1,14 +1,19 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { ARROWS, DEVICE_ROWS, KEY_BY_NAME, KEYCODES } from '🍎/lib/keymap.ts';
+	import { KEY_BY_NAME, KEYCODES } from '🍎/lib/keymap.ts';
 	import { ScreenStream, type ScreenStatus } from '🍎/lib/screen.ts';
 	import type { UpscaleBackend } from '🍎/lib/upscale.ts';
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import { preferences } from '🍎/state/preferences.svelte.ts';
+	import LauncherHints from './screen/LauncherHints.svelte';
+	import ScreenKeys from './screen/ScreenKeys.svelte';
+	import { KEY, swipe_key, unlocker, wheel_to_keys, zone_keys, zone_of as zone_at, type Zone } from './screen/screen_input.ts';
 
 	// A live 320x170 screen with keyboard capture, wheel/trackpad scrolling,
 	// mouse touch (apps on a virtual screen) and an optional on-screen
 	// keyboard. Used for the mirrored LCD and for apps on a virtual screen.
+	// The stream itself (socket, decoding, painting) is lib/screen.ts; how
+	// wheel, taps and swipes become keys is ./screen/screen_input.ts.
 	let {
 		path,
 		show_keys = false,
@@ -159,33 +164,7 @@
 		focused = false;
 	}
 
-	// Apps are driven by the keyboard, so scrolling becomes arrow keys:
-	// a mouse wheel moves one item per notch; a trackpad accumulates pixels
-	// (one item per ~36 px) in both directions; a gesture that pauses starts
-	// fresh, like a native list that follows the fingers.
-	let acc = { x: 0, y: 0 };
-	let last_wheel = 0;
-	function on_wheel(e: WheelEvent) {
-		if (e.ctrlKey) return; // pinch: let the browser zoom
-		e.preventDefault();
-		const now = performance.now();
-		if (now - last_wheel > 220) acc = { x: 0, y: 0 };
-		last_wheel = now;
-		// a notched wheel reports lines, or ±100-ish pixels without fine steps
-		const notched = e.deltaMode === 1 || (Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY) && e.deltaX === 0);
-		const k = e.deltaMode === 1 ? 36 : 1;
-		acc.x += e.deltaX * k;
-		acc.y += e.deltaY * k;
-		const step = notched ? Math.max(1, Math.abs(e.deltaY * k)) : 36;
-		while (Math.abs(acc.y) >= step) {
-			stream?.tap(acc.y > 0 ? 108 : 103); // down : up
-			acc.y -= Math.sign(acc.y) * step;
-		}
-		while (Math.abs(acc.x) >= 36) {
-			stream?.tap(acc.x > 0 ? 106 : 105); // right : left
-			acc.x -= Math.sign(acc.x) * 36;
-		}
-	}
+	const on_wheel = wheel_to_keys(() => stream);
 
 	// Mouse and trackpad clicks/drags become touches on the app's screen.
 	let touching = false;
@@ -195,74 +174,15 @@
 		const r = canvas!.getBoundingClientRect();
 		return { x: ((e.clientX - r.left) / r.width) * size.w, y: ((e.clientY - r.top) / r.height) * size.h };
 	}
-	// The launcher and the official apps only take keys (they ignore touch even
-	// with a pointer device), so taps and swipes are turned into keys. On the
-	// launcher, whose layout is fixed, a tap opens the icon under it, like a
-	// phone's home screen; elsewhere a tap confirms and a swipe moves.
-	const KEY = { up: 103, down: 108, left: 105, right: 106, enter: 28, esc: 1, tab: 15 } as const;
-	// 'tap' is a plain Enter: any screen other than the launcher's home
-	type Zone = 'prev' | 'next' | 'left' | 'center' | 'right' | 'wake' | 'tap' | 'none';
-	// the launcher's carousel, in its 320x170 screen pixels
-	const ICONS: Record<'left' | 'center' | 'right', [number, number, number, number]> = {
-		left: [20, 48, 102, 158],
-		center: [108, 28, 212, 158],
-		right: [218, 48, 300, 158],
-	};
+	// Without a pointer, taps and swipes become keys (./screen/screen_input.ts).
 	let gesture: { x: number; y: number } | null = null;
 	let hover_zone = $state<Zone>('none');
 
-	function zone_of(e: PointerEvent | MouseEvent): Zone {
-		const r = canvas!.getBoundingClientRect();
-		const x = ((e.clientX - r.left) / r.width) * 320;
-		const y = ((e.clientY - r.top) / r.height) * 170;
-		if (layout !== 'launcher') return 'tap';
-		// off or locked ("Press TAB to unlock"): any tap wakes and unlocks it
-		const f = stream?.frame_stats();
-		if (!f || !f.lit || f.locked) return 'wake';
-		// CLI, Python, Settings and the games are drawn by the launcher itself,
-		// so only the frame tells its home screen apart from them
-		if (!f.home) return 'tap';
-		if (y < 26) return 'none'; // status bar
-		for (const [z, [x0, y0, x1, y1]] of Object.entries(ICONS)) if (x >= x0 && x < x1 && y >= y0 && y < y1) return z as Zone;
-		if (y >= 48 && y < 140) return x < 20 ? 'prev' : x >= 300 ? 'next' : 'none';
-		return 'none';
-	}
-
-	// A tap on the dark or locked screen wakes it and answers the lock screen,
-	// which can ask for more than one key in a row ("Press TAB", then "Press
-	// ENTER"). The screen can take seconds to light, so Shift is pressed again
-	// while it stays dark. Each prompt is read until two readings agree, its key is pressed
-	// once, and the next prompt is read after the screen has redrawn. Once the
-	// prompt is gone nothing more is pressed, so no key lands on the home
-	// screen and opens the app in the middle.
-	let unlocking = false;
-	function unlock() {
-		if (unlocking) return;
-		const f = stream?.frame_stats();
-		if (!f) return;
-		if (f.lit && !f.locked) return;
-		unlocking = true;
-		if (!f.lit) stream?.tap(42); // Shift only lights the screen
-		let last = 0;
-		let tries = 0;
-		let pressed = 0;
-		const check = () => {
-			const g = stream?.frame_stats();
-			if (g?.lit && !g.locked && pressed > 0) return void (unlocking = false);
-			if (g?.locked && g.unlock_key === last) {
-				press(g.unlock_key);
-				last = 0;
-				if (++pressed < 3) return void setTimeout(check, 900);
-				return void setTimeout(() => (unlocking = false), 900);
-			}
-			last = g?.locked ? g.unlock_key : 0;
-			// from deep sleep the screen can take seconds to light: ask again
-			if (g && !g.lit && tries % 8 === 7) stream?.tap(42);
-			if (++tries < 32) setTimeout(check, 250);
-			else unlocking = false;
-		};
-		setTimeout(check, f.lit ? 0 : 400);
-	}
+	const zone_of = (e: PointerEvent | MouseEvent) => zone_at(e, canvas!, layout, stream);
+	const unlock = unlocker(
+		() => stream,
+		(code) => press(code),
+	);
 
 	function press(...codes: number[]) {
 		codes.forEach((c, i) => setTimeout(() => stream?.tap(c), i * 260)); // let the carousel slide first
@@ -302,20 +222,14 @@
 			const dx = e.clientX - gesture.x;
 			const dy = e.clientY - gesture.y;
 			gesture = null;
-			const swipe = Math.max(16, r.width * 0.08);
-			if (Math.abs(dx) >= swipe || Math.abs(dy) >= swipe) {
-				// content follows the finger: swiping left brings in the next item
-				if (Math.abs(dx) > Math.abs(dy)) press(dx < 0 ? KEY.right : KEY.left);
-				else press(dy < 0 ? KEY.down : KEY.up);
-				return;
-			}
+			const arrow = swipe_key(dx, dy, r.width);
+			if (arrow !== null) return void press(arrow);
 			const z = zone_of(e);
 			if (z === 'wake') unlock();
-			else if (z === 'center' || z === 'tap') press(KEY.enter);
-			else if (z === 'left') press(KEY.left, KEY.enter);
-			else if (z === 'right') press(KEY.right, KEY.enter);
-			else if (z === 'prev') press(KEY.left);
-			else if (z === 'next') press(KEY.right);
+			else {
+				const keys = zone_keys(z);
+				if (keys.length) press(...keys);
+			}
 			return;
 		}
 		if (!touching) return;
@@ -379,24 +293,7 @@
 				style:visibility={backend === 'websr' ? 'visible' : 'hidden'}
 			></canvas>
 			{#if !pointer && status === 'live' && layout === 'launcher'}
-				<!-- what a tap would open or move to, shown while the mouse is over it -->
-				{#each Object.entries(ICONS) as [z, [x0, y0, x1, y1]] (z)}
-					<span
-						class="hint-box"
-						class:on={hover_zone === z}
-						style:left="{(x0 / 320) * 100}%"
-						style:top="{(y0 / 170) * 100}%"
-						style:width="{((x1 - x0) / 320) * 100}%"
-						style:height="{((y1 - y0) / 170) * 100}%"
-						aria-hidden="true"
-					></span>
-				{/each}
-				<span class="hint left" class:on={hover_zone === 'prev'} aria-hidden="true">
-					<svg viewBox="0 0 12 20"><path d="M9 3 3 10l6 7" /></svg>
-				</span>
-				<span class="hint right" class:on={hover_zone === 'next'} aria-hidden="true">
-					<svg viewBox="0 0 12 20"><path d="M3 3l6 7-6 7" /></svg>
-				</span>
+				<LauncherHints {hover_zone} />
 			{/if}
 		</div>
 		{#if status !== 'live'}
@@ -409,35 +306,7 @@
 
 
 	{#if show_keys}
-		<div class="keys" role="group" aria-label={t('device.keyboard')}>
-			{#each DEVICE_ROWS as row}
-				<div class="row">
-					{#each row as [label, code, w]}
-						<button
-							class="key"
-							class:down={held[code]}
-							style:flex-grow={w ?? 1}
-							tabindex="-1"
-							onpointerdown={(e) => (e.preventDefault(), vkey_down(code))}
-							onpointerup={() => vkey_up(code)}
-							onpointerleave={() => vkey_up(code)}>{label}</button
-						>
-					{/each}
-				</div>
-			{/each}
-			<div class="row arrows">
-				{#each ARROWS as [label, code]}
-					<button
-						class="key"
-						class:down={held[code]}
-						tabindex="-1"
-						onpointerdown={(e) => (e.preventDefault(), vkey_down(code))}
-						onpointerup={() => vkey_up(code)}
-						onpointerleave={() => vkey_up(code)}>{label}</button
-					>
-				{/each}
-			</div>
-		</div>
+		<ScreenKeys {held} down={vkey_down} up={vkey_up} />
 	{/if}
 </div>
 
@@ -524,52 +393,6 @@
 		animation: spin 0.9s linear infinite;
 	}
 
-	.keys {
-		width: min(640px, calc(100% - 40px));
-		display: flex;
-		flex-direction: column;
-		gap: 5px;
-		padding: 10px;
-		border-radius: var(--zd-radius-panel);
-		background: var(--zd-control-bg);
-		box-shadow: var(--zd-control-shadow);
-		animation: rise 320ms var(--zd-spring);
-	}
-
-	.row {
-		display: flex;
-		gap: 5px;
-
-		&.arrows {
-			justify-content: flex-end;
-
-			.key {
-				flex: 0 0 52px;
-			}
-		}
-	}
-
-	.key {
-		flex: 1 1 0;
-		min-width: 0;
-		height: 30px;
-		border-radius: var(--zd-radius-control);
-		background: var(--zd-window-bg);
-		box-shadow:
-			0 0.5px 0 hsla(0, 0%, 0%, 0.18),
-			inset 0 0 0 0.5px var(--zd-hairline);
-		font-size: 12px;
-		color: var(--zd-text);
-		transition:
-			transform 160ms var(--zd-spring),
-			background-color 100ms ease;
-
-		&.down {
-			transform: scale(0.94);
-			background: var(--zd-selected);
-		}
-	}
-
 	@keyframes spin {
 		to {
 			transform: rotate(360deg);
@@ -582,67 +405,8 @@
 		}
 	}
 
-	@keyframes rise {
-		from {
-			opacity: 0;
-			transform: translateY(10px);
-		}
-	}
-
 	.keys-by-tap {
 		cursor: pointer;
 		touch-action: none;
-	}
-
-	.hint-box {
-		position: absolute;
-		border-radius: 10%;
-		background: hsla(0, 0%, 100%, 0.1);
-		box-shadow: inset 0 0 0 1.5px hsla(0, 0%, 100%, 0.35);
-		opacity: 0;
-		transition: opacity 140ms ease;
-		pointer-events: none;
-
-		&.on {
-			opacity: 1;
-		}
-	}
-
-	.hint {
-		position: absolute;
-		top: 50%;
-		display: grid;
-		place-items: center;
-		width: 28px;
-		height: 28px;
-		margin-top: -14px;
-		border-radius: 50%;
-		background: hsla(0, 0%, 100%, 0.16);
-		backdrop-filter: blur(8px);
-		opacity: 0;
-		transition: opacity 140ms ease;
-		pointer-events: none;
-
-		&.left {
-			left: 0;
-		}
-
-		&.right {
-			right: 0;
-		}
-
-		&.on {
-			opacity: 1;
-		}
-
-		svg {
-			width: 9px;
-			height: 15px;
-			fill: none;
-			stroke: #fff;
-			stroke-width: 2.4;
-			stroke-linecap: round;
-			stroke-linejoin: round;
-		}
 	}
 </style>
