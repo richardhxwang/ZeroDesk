@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -215,6 +217,55 @@ func TestFlathubListCache(t *testing.T) {
 	}
 	if code, _ := get("c=cat:../../admin"); code != http.StatusBadRequest {
 		t.Fatalf("unknown category: %d", code)
+	}
+}
+
+// Flathub reports more pages than this device reads: the count it passes on
+// is the pages it can serve, and a page past it is refused instead of being
+// answered with the last one (Astra round 5, item 46).
+func TestFlathubListPagesReachable(t *testing.T) {
+	asGeneric(t)
+	t.Setenv("PATH", t.TempDir()) // no flatpak
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Query().Get("page")
+		asked = append(asked, p)
+		fmt.Fprintf(w, `{"hits":[{"app_id":"org.test.Page%s","name":"Page %s","type":"desktop-application"}],"totalPages":%d,"totalHits":%d}`, p, p, fhPageMax+1, (fhPageMax+1)*1)
+	}))
+	defer srv.Close()
+	old := flathubAPIBase
+	flathubAPIBase = srv.URL
+	flathubCache = fhCache{}
+	t.Cleanup(func() { flathubAPIBase = old; flathubCache = fhCache{} })
+
+	get := func(q string) (int, int, int, []fhApp) {
+		rec := httptest.NewRecorder()
+		handleFlathubList(rec, httptest.NewRequest("GET", "/api/flathub/list?c=popular&"+q, nil))
+		var res struct {
+			Apps  []fhApp
+			Page  int
+			Pages int
+		}
+		json.NewDecoder(rec.Body).Decode(&res)
+		return rec.Code, res.Page, res.Pages, res.Apps
+	}
+	code, page, pages, apps := get("page=1")
+	if code != 200 || page != 1 || pages != fhPageMax || len(apps) != 1 || apps[0].ID != "org.test.Page1" {
+		t.Fatalf("first page: %d page %d of %d, %v; want page 1 of %d", code, page, pages, apps, fhPageMax)
+	}
+	last := strconv.Itoa(fhPageMax)
+	code, page, pages, apps = get("page=" + last)
+	if code != 200 || page != fhPageMax || pages != fhPageMax || len(apps) != 1 || apps[0].ID != "org.test.Page"+last {
+		t.Fatalf("last page: %d page %d of %d, %v", code, page, pages, apps)
+	}
+	n := len(asked)
+	for _, q := range []string{"page=" + strconv.Itoa(fhPageMax+1), "page=0", "page=x"} {
+		if code, _, _, apps := get(q); code != http.StatusBadRequest || len(apps) != 0 {
+			t.Errorf("%s: %d with %d apps, want 400 and none", q, code, len(apps))
+		}
+	}
+	if len(asked) != n {
+		t.Errorf("a refused page still asked Flathub: %v", asked[n:])
 	}
 }
 

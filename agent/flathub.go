@@ -633,7 +633,16 @@ func handleFlathubList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown list"})
 		return
 	}
-	page := boundedInt(q.Get("page"), 1, 1, fhPageMax)
+	// a page past the last one this device reads is refused, not answered with another page
+	page := 1
+	if s := q.Get("page"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > fhPageMax {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no such page"})
+			return
+		}
+		page = n
+	}
 	per := boundedInt(q.Get("per"), 30, 1, fhPerPageMax)
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
@@ -643,7 +652,13 @@ func handleFlathubList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Flathub cannot be reached: " + err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"apps": flathub.annotate(fhHitApps(res.Hits)), "pages": res.TotalPages, "total": res.TotalHits})
+	// pages: how many of them can be read here, the same bound the page number has
+	writeJSON(w, http.StatusOK, map[string]any{"apps": flathub.annotate(fhHitApps(res.Hits)), "page": page, "pages": fhReachablePages(res.TotalPages), "total": res.TotalHits})
+}
+
+// fhReachablePages is how many pages of a list the UI can ask for: Flathub's count, at most fhPageMax.
+func fhReachablePages(total int) int {
+	return min(max(total, 1), fhPageMax)
 }
 
 func fhHitApps(hits []fhHit) []fhApp { return fhHitAppsFor(hits, flathubArch()) }

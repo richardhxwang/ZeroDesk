@@ -1,5 +1,6 @@
 import { apps_config } from '🍎/configs/apps/apps-config';
-import { api, post } from '🍎/lib/api.ts';
+import { post } from '🍎/lib/api.ts';
+import { session } from '🍎/state/session.svelte.ts';
 import { available, caps } from '🍎/state/capabilities.svelte.ts';
 import { notify } from '🍎/state/notifications.svelte.ts';
 import { here, peer_of, several } from '🍎/state/devices.svelte.ts';
@@ -78,23 +79,54 @@ export const is_web_window = (id: AppID) => id.startsWith('web:');
 
 let web_loading: Promise<boolean> | null = null;
 /** The device answered, but not with a list: an agent from before web apps has no such route
- * and its page fallback answers with HTML. Not set by a failed or unanswered request. */
+ * and its page fallback answers with its HTML page. Not set by a failed, unanswered, cut-off
+ * or malformed answer: those are read again. */
 let web_unsupported = false;
+
+/** What an answer of GET /api/webapps says. Only a successful HTML page is the old agent's
+ * page fallback; a JSON body that is cut off or is not a list of apps could not be read. */
+export function read_web_apps_answer(
+	status: number,
+	content_type: string,
+	body: string,
+): { list: WebAppInfo[] } | 'unsupported' | 'unreadable' {
+	if (status < 200 || status > 299) return 'unreadable';
+	const type = content_type.split(';')[0].trim().toLowerCase();
+	if (type === 'text/html') return body.trimStart().startsWith('<') ? 'unsupported' : 'unreadable';
+	if (type !== 'application/json') return 'unreadable';
+	let list: unknown;
+	try {
+		list = JSON.parse(body);
+	} catch {
+		return 'unreadable';
+	}
+	if (!Array.isArray(list)) return 'unreadable';
+	const ok = list.every((a) => a && typeof a === 'object' && typeof a.id === 'string' && a.id !== '' && typeof a.name === 'string');
+	return ok ? { list: list as WebAppInfo[] } : 'unreadable';
+}
+
 /** Reads the device's web apps; resolves to whether the list is known (a failure is retried on the next call). */
 export function load_web_apps(force = false): Promise<boolean> {
 	if (web_loading && !force) return web_loading;
-	web_loading = api<WebAppInfo[]>('/api/webapps')
-		.then((list) => {
-			if (!Array.isArray(list)) throw new SyntaxError('not a list');
+	web_loading = fetch(devpath('/api/webapps'), { credentials: 'same-origin' })
+		.then(async (res) => {
+			if (res.status === 401) {
+				session.authed = false;
+				return 'unreadable' as const;
+			}
+			return read_web_apps_answer(res.status, res.headers.get('Content-Type') ?? '', await res.text());
+		})
+		.catch(() => 'unreadable' as const)
+		.then((answer) => {
+			web_unsupported = answer === 'unsupported';
+			if (typeof answer === 'string') {
+				web_loading = null;
+				return false;
+			}
+			const list = answer.list;
 			for (const k of Object.keys(web_apps)) if (!list.some((a) => a.id === k)) delete web_apps[k];
 			for (const a of list) web_apps[a.id] = a;
-			web_unsupported = false;
 			return true;
-		})
-		.catch((e) => {
-			web_unsupported = e instanceof SyntaxError;
-			web_loading = null;
-			return false;
 		});
 	return web_loading;
 }
