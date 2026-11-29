@@ -1000,31 +1000,49 @@ zd_setup_report() {
 	return 0
 }
 
+# zd_migrate_or_keep: zd_migrate_tarball for a script after the package's
+# files are in place; 1 (and says so) when the tarball install is left as it
+# is, so the caller leaves the services alone: the tarball's service file
+# still wins over the package's, and enabling or (re)starting now would run
+# the tarball's binary under the package's name.
+zd_migrate_or_keep() {
+	zd_migrate_tarball && return 0
+	zd_log "ERROR: the zerodesk-linux package is installed, but its service is NOT set up: the tarball install above is still the one in use."
+	zd_log "  Move or remove the file named above by hand, then reinstall the package."
+	return 1
+}
+
 # zd_hook <packager-script> <args...>: the argument conventions of each format
 #   deb:  postinst configure [old-version]; prerm remove|upgrade|...; postrm remove|purge|upgrade|...
 #   rpm:  %post 1|2; %preun 0|1; %postun 0|1   (1 = installs left after the step)
 #   apk:  pre-install, post-install, post-upgrade, pre-deinstall, post-deinstall
 #   arch: post_install, post_upgrade, pre_remove, post_remove
+# Returns 0, except pre-install (apk): 1 when the tarball's service file can
+# be neither removed nor kept aside, which stops apk before it writes the
+# package's /etc/init.d/zerodesk over it.
 zd_hook() {
 	h=$1; shift
 	case "$h" in
 		deb-postinst)
 			[ "${1:-}" = configure ] || return 0
-			zd_migrate_tarball
+			zd_migrate_or_keep || return 0
 			if [ -n "${2:-}" ]; then zd_setup_report upgrade; else zd_setup_report install; fi ;;
 		deb-prerm)
 			case "${1:-}" in remove|deconfigure) zd_stop ;; esac ;;
 		deb-postrm)
 			case "${1:-}" in remove|purge|abort-install) zd_cleanup ;; esac ;;
 		rpm-post)
-			zd_migrate_tarball
+			zd_migrate_or_keep || return 0
 			if [ "${1:-1}" -ge 2 ]; then zd_setup_report upgrade; else zd_setup_report install; fi ;;
 		rpm-preun)
 			[ "${1:-0}" -eq 0 ] && zd_stop ;;
 		rpm-postun)
 			[ "${1:-0}" -eq 0 ] && zd_cleanup ;;
-		pre-install) zd_migrate_tarball ;;
-		post-install) zd_migrate_tarball; zd_setup_report install ;;
+		pre-install)
+			zd_migrate_tarball && return 0
+			zd_log "ERROR: zerodesk-linux is not installed: the tarball's service file could not be moved aside. Move or remove it by hand, then install again."
+			return 1 ;;
+		post-install) zd_migrate_or_keep || return 0; zd_setup_report install ;;
 		post-upgrade) zd_setup_report upgrade ;;
 		pre-remove) zd_stop ;;
 		post-remove) zd_cleanup ;;

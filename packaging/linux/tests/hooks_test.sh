@@ -981,6 +981,44 @@ else
 	echo "skip - check-token, -claim and its lock with the real agent (set ZD_TEST_AGENT to a built agent binary; not as root)"
 fi
 
+# --- r7-B7: the package scripts as built (gen-scripts.sh): a migration that
+# fails stops apk's pre-install and leaves every service alone
+pkgs=$tmp/pkg-scripts
+sh "$here/../gen-scripts.sh" "$pkgs"
+runpkg() { # runpkg <script> <args...>: that maintainer script, as the package manager runs it
+	s=$1; shift
+	( PATH=$R/sb:$stubs:$PATH ZD_ROOT=$R; export ZD_ROOT; sh "$pkgs/$s" "$@"; echo "rc=$?" ) > "$R/out" 2>&1
+}
+noln() { mkdir -p "$R/sb"; printf '#!/bin/sh\necho "ln: cannot link" >&2; exit 1\n' > "$R/sb/ln"; chmod +x "$R/sb/ln"; }
+untouched() { # no service manager call that changes anything, no account setting written
+	hasnt "$R/calls" "systemctl enable" && hasnt "$R/calls" "systemctl start" && hasnt "$R/calls" "systemctl disable" &&
+	hasnt "$R/calls" "daemon-reload" && hasnt "$R/calls" "systemd-run" && hasnt "$R/calls" "rc-update" &&
+	hasnt "$R/calls" "rc-service zerodesk start" && hasnt "$R/calls" "rc-service zerodesk stop" &&
+	[ ! -e "$R/etc/systemd/system/zerodesk.service.d/user.conf" ] && [ ! -e "$R/etc/conf.d/zerodesk" ] && [ "$(cat "$R/state")" = active ]
+}
+newroot; initd_tar; rm -rf "$R/run/systemd"; mkdir -p "$R/run/openrc"; : > "$R/run/openrc/softlevel"
+printf '\n# rc_need="localmount"\n' >> "$R/etc/init.d/zerodesk"; noln
+runpkg apk-pre-install
+check "apk pre-install: the changed tarball OpenRC script cannot be kept aside: fails (apk stops before writing /etc/init.d/zerodesk), the script and binary stay" \
+	eval '! rc_is 0 && grep -q "^rc=[1-9]" "$R/out" && has "$R/etc/init.d/zerodesk" localmount && [ -e "$R/usr/local/bin/zerodesk" ] && has "$R/out" "is not installed"'
+newroot; initd_tar; rm -rf "$R/run/systemd"
+runpkg apk-pre-install
+check "apk pre-install: the tarball's OpenRC script as written: moved out, 0" eval 'rc_is 0 && [ ! -e "$R/etc/init.d/zerodesk" ] && [ ! -e "$R/usr/local/bin/zerodesk" ]'
+for p in "deb-postinst configure" "rpm-post 1" "arch-post-install"; do
+	newroot; unit_tar nocopy; echo "LimitNOFILE=65536" >> "$R/$U"; noln
+	echo active > "$R/state"
+	runpkg $p
+	check "$p: the tarball's changed unit cannot be kept aside: exits 0, the services untouched (the tarball's keeps running), said so" \
+		eval 'rc_is 0 && untouched && has "$R/$U" LimitNOFILE && [ -L "$R/$W" ] && [ -e "$R/usr/local/bin/zerodesk" ] && has "$R/out" "service is NOT set up"'
+done
+newroot; initd_tar; rm -rf "$R/run/systemd"; mkdir -p "$R/run/openrc"; : > "$R/run/openrc/softlevel"
+printf '\n# rc_need="localmount"\n' >> "$R/etc/init.d/zerodesk"; noln; echo active > "$R/state"
+runpkg apk-post-install
+check "apk post-install: the migration fails again: exits 0, OpenRC untouched" eval 'rc_is 0 && untouched && has "$R/etc/init.d/zerodesk" localmount'
+newroot; unit_tar
+runpkg deb-postinst configure
+check "deb postinst: a migration that works: the package's service is set up and started" eval 'rc_is 0 && has "$R/calls" "systemctl enable" && [ ! -e "$R/$U" ]'
+
 # --- 13 (live): the generated restart script waits for a held dpkg lock
 if [ "$(id -u)" = 0 ] && [ -d /proc/self/fd ] && [ -d /var/lib/dpkg ]; then
 	R=$tmp/live; mkdir -p "$R/bin"; export R
