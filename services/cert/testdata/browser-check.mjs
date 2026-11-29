@@ -392,6 +392,71 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
   await ctx.close();
 }
 
+// 3e. A sign-in started while signed in to one account, and another tab
+//     signs out and in to another account before the device comes back:
+//     the device is never saved into that account, neither by a receipt
+//     after the 10 minutes nor by the state within them; the page only
+//     offers to go back to the device.
+{
+  const Q = await newPage();
+  const key2 = await createAccount(Q.page, [device('dddddddddddd', 'delta')]);
+  await Q.ctx.close();
+  const run = async (id, late) => {
+    const A = await newPage();
+    await createAccount(A.page, [device('aaaaaaaaaaaa', 'alpha')]);
+    await A.page.goto(base + '/add');
+    await A.page.click('[data-type="linux"]');
+    const claim = (await A.page.textContent('#install-cmd')).match(/--claim ([0-9A-Z-]{19})$/)[1];
+    const url = `https://192-168-1-7.${id}.zerodesk.cc:8686/`;
+    await A.ctx.route(new URL(url).origin + '/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>device</p>' }));
+    const d = deriveNode(claim);
+    await fetch(base + '/v1/codes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ lookup: d.lookup, blob: await sealBlob(d.encKey, url), ttl: 86400 }) });
+    let state = '';
+    try {
+      await A.page.waitForURL((u) => u.href.startsWith(url + 'q/code#p='), { timeout: 30000 });
+      state = signInParts(A.page.url()).state;
+    } catch { /* checked below */ }
+    if (late) {
+      await A.page.goto(base + '/');
+      await A.page.evaluate(() => {
+        const l = JSON.parse(sessionStorage.getItem('zd.expect') || '[]');
+        l.forEach((e) => { e.at -= 11 * 60 * 1000; });
+        sessionStorage.setItem('zd.expect', JSON.stringify(l));
+      });
+    }
+    // Another tab of the same browser: sign out, sign in to another account.
+    const B = await A.ctx.newPage();
+    await B.goto(base + '/account');
+    await B.click('#acc-signout');
+    await B.click('#dialog-ok');
+    await B.waitForSelector('#acc-out:not([hidden])', { timeout: 5000 });
+    const signedB = /Signed in/.test(await signInWithKey(B, key2));
+    const puts = [];
+    A.ctx.on('request', (r) => { if (r.method() === 'PUT' && r.url().includes('/v1/vaults/')) puts.push(r.postData() || ''); });
+    await A.page.goto(base + '/#add=' + b64url(JSON.stringify({ v: 1, id, name: 'claimed-pi', url, urls: [url], token: 'tok-' + id, public: false, state, receipt: receiptFor(d.proof, id, state) })));
+    await A.page.waitForSelector('#dialog[open]', { timeout: 15000 }).catch(() => {});
+    const offered = (await A.page.isVisible('#dialog[open]')) && (await A.page.textContent('#dialog-title')).includes('Back to the device');
+    const listed = (await A.page.textContent('#dev-list')).includes('claimed-pi');
+    const pend = await A.page.evaluate(() => localStorage.getItem('zd.pending') || '');
+    if (offered) await A.page.click('#dialog-ok');
+    let back = false;
+    try { await A.page.waitForURL((u) => u.href === url, { timeout: 10000 }); back = true; } catch { /* checked below */ }
+    await A.page.waitForTimeout(1500);
+    const E = await newPage();
+    await signInWithKey(E.page, key2);
+    await E.page.goto(base + '/');
+    await E.page.waitForSelector('#dev-list li', { timeout: 10000 }).catch(() => {});
+    const inB = (await E.page.textContent('#dev-list')).includes('claimed-pi');
+    const label = late ? 'late receipt' : 'state within 10 minutes';
+    check(STATE.test(state) && signedB, `account switched (${label}): set up, the other tab signed in to another account`);
+    check(!listed && !pend.includes(id) && puts.length === 0 && !inB, `account switched (${label}): the device is not saved into the other account (${puts.length} PUT, in its list: ${inB})`);
+    check(offered && back, `account switched (${label}): the page offers to go back to the device, and goes`);
+    for (const x of [A, E]) await x.ctx.close();
+  };
+  await run('swapdevicesz', true);
+  await run('swapdevicesy', false);
+}
+
 // 4. "#add=" from an unexpected origin asks first.
 {
   const { ctx, page } = await newPage();
@@ -1048,10 +1113,12 @@ const syncEnded = (page) => page.evaluate(() => new Promise((r) => window.addEve
     await X.page.goto(base + '/');
     await X.page.waitForSelector('#dev-list li a', { timeout: 10000 });
     await X.page.click('#dev-list li a');
-    await Promise.race([first, new Promise((r) => setTimeout(r, 5000))]);
-    return { X, seen };
+    // The first address must really be under check before anything is done.
+    const probed = await Promise.race([first.then(() => true), new Promise((r) => setTimeout(() => r(false), 5000))]);
+    return { X, seen: Object.assign(seen, { probed: probed && seen.includes(lan + 'api/hello') }) };
   };
   const notOpened = async (X, seen) => {
+    if (!seen.probed) return false; // the first check never happened: nothing was tested
     await X.page.waitForTimeout(4500);
     return new URL(X.page.url()).origin === new URL(base).origin && !seen.some((u) => u.startsWith(ts));
   };
