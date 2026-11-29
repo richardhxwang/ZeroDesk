@@ -63,10 +63,10 @@
 		return [...system, ...[...devices, ...web_only].sort((a, b) => a.name.localeCompare(b.name)), ...installing];
 	});
 
-	// as many rows as fit the screen (a 96 px row + 6 px gap); the widget
+	// as many rows as fit the screen (a 104 px row + 6 px gap); the widget
 	// takes about two rows on the first page
 	let pages_h = $state(640);
-	const per_page = $derived(Math.max(3, Math.floor((pages_h - 8) / 102)) * 4);
+	const per_page = $derived(Math.max(3, Math.floor((pages_h - 8) / 110)) * 4);
 	const pages = $derived.by<Page[]>(() => {
 		const first = Math.max(4, per_page - WIDGET_SLOTS);
 		const out: Page[] = [{ items: items.slice(0, first) }];
@@ -121,7 +121,7 @@
 		onclick={() => it.kind !== 'installing' && launch(it)}
 		oncontextmenu={(e) => e.preventDefault()}
 	>
-		<span class="icon">{@render icon(it, 62)}</span>
+		<span class="icon">{@render icon(it, 68)}</span>
 		<span class="label">{it.kind === 'installing' ? (it.pct ? t('phone.installing') : t('phone.waiting')) : it.name}</span>
 	</button>
 {/snippet}
@@ -162,7 +162,7 @@
 	<nav class="dock">
 		{#each DOCK as id (id)}
 			<button class="dock-item" aria-label={title_of(id)} onclick={() => (open_app(id), (phone.home = false))}>
-				<AppIcon {id} size={62} />
+				<AppIcon {id} size={66} />
 			</button>
 		{/each}
 	</nav>
@@ -174,7 +174,7 @@
 		inset: 0;
 		display: flex;
 		flex-direction: column;
-		padding-top: calc(env(safe-area-inset-top) + 18px);
+		padding-top: calc(var(--zd-safe-top) + 18px);
 		padding-bottom: calc(env(safe-area-inset-bottom) + 10px);
 	}
 
@@ -203,7 +203,7 @@
 	.grid {
 		display: grid;
 		grid-template-columns: repeat(4, minmax(0, 1fr));
-		grid-auto-rows: 96px;
+		grid-auto-rows: 104px;
 		row-gap: 6px;
 	}
 
@@ -222,8 +222,8 @@
 	}
 
 	.icon {
-		width: 62px;
-		height: 62px;
+		width: 68px;
+		height: 68px;
 		filter: drop-shadow(0 2px 6px hsla(0, 0%, 0%, 0.18));
 	}
 
@@ -232,9 +232,9 @@
 		position: relative;
 		display: grid;
 		place-items: center;
-		width: 62px;
-		height: 62px;
-		border-radius: 14px;
+		width: 68px;
+		height: 68px;
+		border-radius: 15px;
 		overflow: hidden;
 		background: var(--zd-hover);
 
@@ -264,7 +264,7 @@
 
 	.label {
 		max-width: 100%;
-		font-size: 11.5px;
+		font-size: 12px;
 		font-weight: 500;
 		color: #fff;
 		text-shadow: 0 1px 3px hsla(0, 0%, 0%, 0.45);

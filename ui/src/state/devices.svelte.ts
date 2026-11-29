@@ -1,7 +1,8 @@
 import { apps_config } from '🍎/configs/apps/apps-config';
 import type { AppConfig } from '🍎/helpers/create-app-config.ts';
 import { api, post } from '🍎/lib/api.ts';
-import type { CapabilityKey } from '🍎/state/capabilities.svelte.ts';
+import { caps, type CapabilityKey } from '🍎/state/capabilities.svelte.ts';
+import { session } from '🍎/state/session.svelte.ts';
 
 /** Another device shown on this desktop (agent/peers.go). Its windows load
  * that device's own ZeroDesk through /d/<id>/ on this one. */
@@ -75,14 +76,23 @@ export function peer_with(key: CapabilityKey): Peer | undefined {
 	return devices.peers.find((p) => peer_has(p, key));
 }
 
-/** The windows a connected device can show (the Devices menu, the phone's home screen), by what it reports. */
-export function peer_windows_for(p: Peer): (keyof typeof apps_config)[] {
+/** More than one device on this desktop: every window then says which one it belongs to. */
+export const several = () => devices.peers.length > 0;
+
+/** The device whose ZeroDesk served this page: one device among the others, listed first. */
+export function here(): { name: string; platform: 'cp0' | 'generic' } {
+	return { name: session.sys?.hostname ?? session.hostname ?? '', platform: caps.platform };
+}
+
+/** The windows a device can show (the Devices menu, the phone's home screen), by what it offers. */
+export function windows_for(has: (key: CapabilityKey) => boolean): (keyof typeof apps_config)[] {
 	return (Object.keys(apps_config) as (keyof typeof apps_config)[]).filter((id) => {
 		const c = apps_config[id] as AppConfig;
-		if (id === 'launchpad' || c.dock_when_running) return false;
-		return !c.requires || peer_has(p, c.requires);
+		return id !== 'launchpad' && (!c.requires || has(c.requires));
 	});
 }
+
+export const peer_windows_for = (p: Peer) => windows_for((key) => peer_has(p, key));
 
 /** This device's access token, to connect it from another ZeroDesk desktop. */
 export function access_token(): Promise<string> {

@@ -1,13 +1,15 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { open_peer_app } from '🍎/state/apps.svelte.ts';
+	import { EMBED } from '🍎/lib/base.ts';
+	import { open_app, open_peer_app } from '🍎/state/apps.svelte.ts';
 	import { show_context_menu } from '🍎/state/contextmenu.svelte.ts';
-	import { access_token, add_peer, devices, load_peers, remove_peer, rename_peer, type Peer } from '🍎/state/devices.svelte.ts';
+	import { access_token, add_peer, devices, here, load_peers, remove_peer, rename_peer, type Peer } from '🍎/state/devices.svelte.ts';
 	import { t, type MsgKey } from '🍎/state/i18n.svelte.ts';
 	import type { ApiError } from '🍎/lib/api.ts';
 
-	// Settings › Devices: the other devices this desktop shows, and this
-	// device's access token for connecting it from another desktop.
+	// Settings › Devices: every device on this desktop, alike — the one that
+	// served this page is simply listed first — and that device's access token,
+	// for connecting it from another desktop.
 
 	let address = $state('');
 	let token = $state('');
@@ -86,10 +88,30 @@
 		}
 	}
 
+	// navigator.clipboard exists only on secure pages; ZeroDesk on a local network is plain HTTP
+	async function copy_text(text: string) {
+		if (navigator.clipboard?.writeText) {
+			try {
+				return await navigator.clipboard.writeText(text);
+			} catch {
+				/* fall back below */
+			}
+		}
+		const area = document.createElement('textarea');
+		area.value = text;
+		area.setAttribute('readonly', '');
+		area.style.cssText = 'position:fixed;left:-9999px;top:0';
+		document.body.append(area);
+		area.select();
+		const ok = document.execCommand('copy');
+		area.remove();
+		if (!ok) throw new Error(t('devices.copy_failed'));
+	}
+
 	async function copy_own() {
 		try {
 			if (!own) own = await access_token();
-			await navigator.clipboard.writeText(own);
+			await copy_text(own);
 			copied = true;
 			setTimeout(() => (copied = false), 1600);
 		} catch (err) {
@@ -101,8 +123,16 @@
 </script>
 
 <div class="pane">
-	<h2>{t('devices.other')}</h2>
 	<div class="card">
+		<div class="row">
+			<button class="peer grow" onclick={() => open_app('finder')}>
+				<span class="name">{here().name}</span>
+				<small>
+					<span class="dot on"></span>
+					{t('devices.online')} · {here().platform === 'cp0' ? t('devices.platform_cp0') : t('devices.platform_generic')} · {location.host}
+				</small>
+			</button>
+		</div>
 		{#each devices.peers as p (p.id)}
 			<div class="row">
 				<button class="peer grow" disabled={!p.online} onclick={() => open_peer_app(p.id, 'finder')}>
@@ -114,8 +144,6 @@
 				</button>
 				<button class="more" aria-label={t('devices.rename')} onclick={(e) => menu(e, p)}><i class="f7-icons">ellipsis_circle</i></button>
 			</div>
-		{:else}
-			<div class="row"><span class="grow muted">{devices.loaded ? t('devices.none') : ''}</span></div>
 		{/each}
 	</div>
 
@@ -134,14 +162,18 @@
 		</div>
 	</form>
 
-	<h2>{t('devices.this_token')}</h2>
-	<div class="card">
-		<div class="row">
-			<code class="grow token">{own_shown ? own : '••••••••••••••••••••••••'}</code>
-			<button class="btn" onclick={toggle_own}>{own_shown ? t('devices.hide') : t('devices.show')}</button>
-			<button class="btn" onclick={copy_own}>{copied ? t('devices.copied') : t('devices.copy')}</button>
+	<!-- the token is handed only to a browser signed in to this device itself, not to a window shown on another desktop -->
+	{#if !EMBED}
+		<h2>{t('devices.this_token', { name: here().name })}</h2>
+		<div class="card">
+			<div class="row">
+				<!-- a read-only field, so the token can also be selected and copied by hand -->
+				<input class="field token" readonly value={own_shown ? own : '••••••••••••••••••••••••'} aria-label={t('devices.token')} onfocus={(e) => own_shown && e.currentTarget.select()} />
+				<button class="btn" onclick={toggle_own}>{own_shown ? t('devices.hide') : t('devices.show')}</button>
+				<button class="btn" onclick={copy_own}>{copied ? t('devices.copied') : t('devices.copy')}</button>
+			</div>
 		</div>
-	</div>
+	{/if}
 </div>
 
 <style>
@@ -206,8 +238,7 @@
 
 	.token {
 		font-size: 12px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		user-select: text;
+		-webkit-user-select: text;
 	}
 </style>

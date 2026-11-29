@@ -11,6 +11,7 @@
 	import { spring, tweened } from 'svelte/motion';
 	import { elevation } from '🍎/actions';
 	import AppIcon from '🍎/components/SVG/AppIcon.svelte';
+	import { here, peer_of, several } from '🍎/state/devices.svelte.ts';
 	import DeviceIcon from '🍎/components/SVG/DeviceIcon.svelte';
 	import { apps, close_app, config_of, device_windows, is_device_window, native_of, open_app, open_device_app, title_of, web_apps, web_for_device, type AppID, open_peer_app, peer_app, peer_windows } from '🍎/state/apps.svelte.ts';
 	import { show_context_menu } from '🍎/state/contextmenu.svelte.ts';
@@ -84,7 +85,6 @@
 	});
 
 	const title = $derived(title_of(app_id));
-	const on_peer = $derived(peer_app(app_id) !== undefined);
 	const device_app = $derived(is_device_window(app_id) ? app_id.slice(4) : undefined);
 	/** icon source: the device app itself, or the device app a native window rewrites */
 	const icon_app = $derived(device_app);
@@ -94,6 +94,12 @@
 		app_id === 'launchpad'
 			? launchpad.open
 			: !!apps.open[app_id] || (!!web_window && !!apps.open[`web:${web_window.id}`]) || (!!native_window && !!apps.open[native_window]),
+	);
+	// With several devices on the desktop each open window shows which device it
+	// belongs to — this page's device as much as the others — by its device icon.
+	const owner = $derived(peer_app(app_id) !== undefined ? peer_of(app_id.split(':')[1]) : undefined);
+	const badge = $derived(
+		several() && app_id !== 'launchpad' && (owner || is_open) ? ((owner?.platform ?? here().platform) === 'cp0' ? 'device' : 'about') : '',
 	);
 
 	// Launch bounce
@@ -184,11 +190,8 @@
 			{:else}
 				<AppIcon id={app_id} size={$width_px} />
 			{/if}
-			{#if on_peer}
-				<!-- this window belongs to another device: a small screen badge, like a Handoff icon -->
-				<span class="peer-badge" aria-hidden="true">
-					<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M5.5 13.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-				</span>
+			{#if badge}
+				<span class="device-badge" aria-hidden="true"><AppIcon id={badge} size={Math.round($width_px * 0.4)} /></span>
 			{/if}
 		</span>
 	</span>
@@ -204,26 +207,12 @@
 		will-change: width, height;
 	}
 
-	.peer-badge {
+	.device-badge {
 		position: absolute;
-		right: -2%;
-		bottom: -2%;
+		right: -6%;
+		bottom: -6%;
 		display: grid;
-		place-items: center;
-		width: 38%;
-		height: 38%;
-		border-radius: 50%;
-		background: var(--zd-glass);
-		backdrop-filter: blur(20px) saturate(1.8);
-		box-shadow:
-			inset 0 0 0 0.5px var(--zd-glass-border),
-			0 1px 3px hsla(0, 0%, 0%, 0.25);
-		color: var(--zd-text);
-
-		svg {
-			width: 62%;
-			height: 62%;
-		}
+		filter: drop-shadow(0 1px 2px hsla(0, 0%, 0%, 0.35));
 	}
 
 

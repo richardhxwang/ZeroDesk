@@ -84,7 +84,7 @@
 		z-index: 5;
 		display: flex;
 		flex-direction: column;
-		padding-top: env(safe-area-inset-top);
+		padding-top: var(--zd-safe-top);
 		background: var(--zd-window-bg);
 		color: var(--zd-text);
 		opacity: 0;
@@ -109,7 +109,7 @@
 	.home-btn {
 		position: absolute;
 		z-index: 20;
-		top: calc(env(safe-area-inset-top) + (var(--zd-titlebar) - 36px) / 2);
+		top: calc(var(--zd-safe-top) + (var(--zd-titlebar) - 36px) / 2);
 		left: 14px;
 		display: grid;
 		place-items: center;

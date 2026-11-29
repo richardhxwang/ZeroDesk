@@ -1,6 +1,18 @@
 @import './reset.css';
 @import './theme.css';
 
+/* The top inset to keep clear of the status bar and Dynamic Island. Opened
+   from the iOS home screen the page runs under the status bar, and the
+   reported inset has come back as 0 there: never less than the Dynamic Island
+   models' 59 px then (main.ts sets .ios-app). */
+:root {
+	--zd-safe-top: env(safe-area-inset-top, 0px);
+}
+
+:root.ios-app {
+	--zd-safe-top: max(env(safe-area-inset-top, 0px), 59px);
+}
+
 html,
 body {
 	height: 100%;

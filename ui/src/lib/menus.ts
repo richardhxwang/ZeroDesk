@@ -2,7 +2,7 @@ import { apps_config } from '🍎/configs/apps/apps-config';
 import type { AppConfig } from '🍎/helpers/create-app-config.ts';
 import { available } from '🍎/state/capabilities.svelte.ts';
 import { apps, close_app, minimize_app, open_app, open_peer_app, open_settings, title_of } from '🍎/state/apps.svelte.ts';
-import { devices, peer_windows_for } from '🍎/state/devices.svelte.ts';
+import { devices, here, peer_windows_for, windows_for } from '🍎/state/devices.svelte.ts';
 import { t } from '🍎/state/i18n.svelte.ts';
 import { LANGS, preferences, toggle_scheme } from '🍎/state/preferences.svelte.ts';
 import { power } from '🍎/state/power.svelte.ts';
@@ -74,6 +74,12 @@ export function build_menus(): MenuDef[] {
 			id: 'devices',
 			title: t('devices.menu'),
 			items: [
+				// every device alike: the one that served this page first, then the others
+				{
+					label: here().name,
+					break_after: true,
+					submenu: windows_for(available).map((id) => ({ label: t(apps_config[id].title), action: () => open_app(id) })),
+				},
 				...devices.peers.map((p, i) => ({
 					label: p.name,
 					disabled: !p.online,

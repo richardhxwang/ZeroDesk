@@ -2,7 +2,7 @@ import { apps_config } from '🍎/configs/apps/apps-config';
 import { api, post } from '🍎/lib/api.ts';
 import { available, caps } from '🍎/state/capabilities.svelte.ts';
 import { notify } from '🍎/state/notifications.svelte.ts';
-import { peer_of } from '🍎/state/devices.svelte.ts';
+import { here, peer_of, several } from '🍎/state/devices.svelte.ts';
 import { EMBED } from '🍎/lib/base.ts';
 import { create_app_config, type AppConfig } from '🍎/helpers/create-app-config.ts';
 import { t } from '🍎/state/i18n.svelte.ts';
@@ -112,6 +112,12 @@ export function title_of(id: AppID): string {
 		const own = w?.name || (inner.startsWith('dev:') || inner.startsWith('web:') ? '' : t(config_of(inner).title));
 		return peer ? `${own} — ${peer.name}` : own;
 	}
+	// with several devices on the desktop every window names its device, this one's too
+	const own = local_title(id);
+	return several() && own && id !== 'launchpad' ? `${own} — ${here().name}` : own;
+}
+
+function local_title(id: AppID): string {
 	if (is_web_window(id)) return web_windows[id]?.title || web_apps[id.slice(4)]?.name || '';
 	if (is_device_window(id)) {
 		const app = id.slice(4);
