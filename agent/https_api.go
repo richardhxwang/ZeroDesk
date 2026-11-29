@@ -41,8 +41,13 @@ func (s *server) handleHTTPSPut(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	// a browser on the secure address that this change takes away
+	// a browser on the secure address that this change takes away; where it
+	// can go is worked out before the change removes the names
 	onName := r.TLS != nil && httpsNames.allows(requestHost(r))
+	target := ""
+	if onName {
+		target = s.plainTarget(r)
+	}
 	err := s.https.apply(r.Context(), httpsSettings{Mode: body.Mode, Domain: body.Domain, Server: body.Server}, body.Token)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -50,7 +55,7 @@ func (s *server) handleHTTPSPut(w http.ResponseWriter, r *http.Request) {
 	}
 	st := s.https.status()
 	if rec, _ := sessionFrom(r); onName && rec.ID != "" && !httpsNames.allows(requestHost(r)) {
-		st.Move = s.moveToPlain(r, rec.ID)
+		st.Move = s.moveToPlain(rec.ID, target)
 	}
 	writeJSON(w, http.StatusOK, st)
 }
@@ -58,26 +63,67 @@ func (s *server) handleHTTPSPut(w http.ResponseWriter, r *http.Request) {
 // httpsMove is where a browser goes when its HTTPS address went away with a
 // change of mode: the device's plain address, signed in there with a
 // hand-off key. Public is true when that address is on the internet (the
-// browser should ask first: the connection is not encrypted there).
+// browser should ask first: the connection is not encrypted there). Stay
+// (and no URL) when there is no plain address this browser is known to
+// reach: it should not be sent anywhere.
 type httpsMove struct {
 	URL    string `json:"url"`
 	Public bool   `json:"public"`
+	Stay   bool   `json:"stay,omitempty"`
 }
 
-// moveToPlain hands the session over to http://<the address this
-// connection arrived at>:<its port>, which keeps working in every mode.
-func (s *server) moveToPlain(r *http.Request, session string) *httpsMove {
+// plainTarget is the plain address (host:port) a browser on one of this
+// device's HTTPS names reaches the device at without TLS: the address the
+// name stands for (the dashed label, or for the public name the address
+// it points at) and the port the browser used. The same port takes HTTP
+// and HTTPS (https_listener.go), so a router that forwards it for the
+// HTTPS name forwards it for HTTP too; the socket's own address would be
+// a private one behind NAT. "" when no such address is known or the Host
+// guard would refuse it.
+func (s *server) plainTarget(r *http.Request) string {
+	host, port, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host, port = r.Host, "443"
+	}
+	addr, apex := hostAddr(host)
+	if apex {
+		rep := s.https.report()
+		switch {
+		case rep.PublicAt != "":
+			addr, _ = netip.ParseAddr(rep.PublicAt)
+		case rep.Seen != "" && strings.EqualFold(rep.Public, strings.TrimSuffix(host, ".")):
+			addr, _ = netip.ParseAddr(rep.Seen)
+		}
+	}
+	if !addr.IsValid() || addr.IsUnspecified() {
+		return ""
+	}
+	addr = addr.Unmap()
+	if !s.ownSocketAddr(r, addr) && s.hosts != nil && !s.hosts.allowed(addr.String()) {
+		return ""
+	}
+	return net.JoinHostPort(addr.String(), port)
+}
+
+// ownSocketAddr: the connection arrived at a on this device.
+func (s *server) ownSocketAddr(r *http.Request, a netip.Addr) bool {
 	la, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	ta, ok := la.(*net.TCPAddr)
 	if !ok || ta.IP == nil {
-		return nil
+		return false
 	}
-	a, ok := netip.AddrFromSlice(ta.IP)
-	if !ok {
-		return nil
+	own, ok := netip.AddrFromSlice(ta.IP)
+	return ok && own.Unmap() == a
+}
+
+// moveToPlain hands the session over to http://<target>, which keeps
+// working in every mode, or says to stay without a target.
+func (s *server) moveToPlain(session, target string) *httpsMove {
+	if target == "" {
+		return &httpsMove{Stay: true}
 	}
-	a = a.Unmap()
-	target := net.JoinHostPort(a.String(), strconv.Itoa(ta.Port))
+	host, _, _ := net.SplitHostPort(target)
+	a, _ := netip.ParseAddr(host)
 	key := s.handoffs.mint(session, "http", target, time.Now())
 	return &httpsMove{URL: "http://" + target + qrLoginPrefix + key, Public: reportClass(a) >= 2}
 }
