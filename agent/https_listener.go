@@ -23,36 +23,73 @@ type sniffListener struct {
 	net.Listener
 	tls     *tls.Config // nil: plain HTTP only
 	conns   chan net.Conn
-	errs    chan error
 	done    chan struct{}
 	closeMu sync.Once
+
+	failed  chan struct{} // closed once Accept fails for good
+	failErr error         // the error it failed with, set before failed closes
 }
 
 func newSniffListener(ln net.Listener, cfg *tls.Config) *sniffListener {
-	l := &sniffListener{Listener: ln, tls: cfg, conns: make(chan net.Conn), errs: make(chan error, 1), done: make(chan struct{})}
+	l := &sniffListener{Listener: ln, tls: cfg, conns: make(chan net.Conn), done: make(chan struct{}), failed: make(chan struct{})}
 	go l.acceptLoop()
 	return l
 }
 
+// Back-off after an Accept error that may pass (too many open files, a
+// connection aborted before it was taken), as net/http does.
+const (
+	acceptBackoffMin = 5 * time.Millisecond
+	acceptBackoffMax = time.Second
+)
+
+// retryableAccept: errors after which the listening socket still works.
+func retryableAccept(err error) bool {
+	if errors.Is(err, net.ErrClosed) {
+		return false
+	}
+	var ne net.Error
+	// Temporary (deprecated, but what net/http's Serve retries on) covers EMFILE
+	return errors.As(err, &ne) && (ne.Timeout() || ne.Temporary())
+}
+
 func (l *sniffListener) acceptLoop() {
+	var backoff time.Duration
 	for {
 		c, err := l.Listener.Accept()
 		if err != nil {
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				time.Sleep(5 * time.Millisecond)
-				continue
-			}
 			select {
-			case l.errs <- err:
 			case <-l.done:
+				l.fail(net.ErrClosed)
+				return
+			default:
 			}
-			return
+			if !retryableAccept(err) {
+				l.fail(err)
+				return
+			}
+			// the loop keeps accepting: the server never sees the error,
+			// so it cannot stop waiting for a connection that never comes
+			backoff = min(max(backoff*2, acceptBackoffMin), acceptBackoffMax)
+			t := time.NewTimer(backoff)
+			select {
+			case <-t.C:
+			case <-l.done:
+				t.Stop()
+			}
+			continue
 		}
+		backoff = 0
 		// classified on its own goroutine: a client that sends nothing
 		// does not hold up the others
 		go l.classify(c)
 	}
+}
+
+// fail ends the listener: every Accept from now on returns err.
+func (l *sniffListener) fail(err error) {
+	l.failErr = err
+	close(l.failed)
 }
 
 func (l *sniffListener) classify(c net.Conn) {
@@ -78,8 +115,8 @@ func (l *sniffListener) Accept() (net.Conn, error) {
 	select {
 	case c := <-l.conns:
 		return c, nil
-	case err := <-l.errs:
-		return nil, err
+	case <-l.failed:
+		return nil, l.failErr
 	case <-l.done:
 		return nil, net.ErrClosed
 	}

@@ -262,7 +262,7 @@ func (s *server) authenticateStatus(w http.ResponseWriter, r *http.Request) (*ht
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		if rec, ok, refresh := s.sessions.lookup(c.Value); ok && s.sessionUsableHere(rec, r) {
 			if refresh {
-				setSessionCookie(w, c.Value)
+				setSessionCookie(w, r, c.Value)
 			}
 			return r.WithContext(withSession(r.Context(), rec)), 0
 		}
@@ -283,8 +283,12 @@ func (s *server) authenticateStatus(w http.ResponseWriter, r *http.Request) (*ht
 
 // sessionUsableHere: a Zagent session (handed off to zagent.local) works
 // only there and only while the session it came from is signed in; other
-// sessions do not work on zagent.local.
+// sessions do not work on zagent.local. No session works on the shared
+// name zerodesk.local.
 func (s *server) sessionUsableHere(rec sessionRec, r *http.Request) bool {
+	if onSharedName(r) {
+		return false // lanname.go: a cookie there belongs to no device in particular
+	}
 	onZagent := requestHost(r) == zagentHost
 	if rec.Method == "zagent" {
 		return onZagent && s.sessions.has(rec.ParentID)

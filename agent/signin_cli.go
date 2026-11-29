@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -33,7 +34,7 @@ func issueSigninCode(ctx context.Context, dir, source string, newSvc func(string
 	}
 	code := randomCodeChars(codeLength)
 	keys := deriveCode(code)
-	blob, err := sealBlob(keys.EncKey, v.URL, nil)
+	blob, err := sealAddresses(keys.EncKey, v.URLs)
 	if err != nil {
 		return liveCode{}, err
 	}
@@ -45,8 +46,9 @@ func issueSigninCode(ctx context.Context, dir, source string, newSvc func(string
 }
 
 // signinLink is a one-time link to the device itself: its HTTPS name when
-// ready, else http://<address>:<port>. public is true for a plain-HTTP link
-// to a public address (not encrypted over the internet).
+// ready, else http://<address>:<port> on a socket the running service
+// listens on. public is true for a plain-HTTP link that leaves the local
+// networks (not encrypted over the internet).
 func signinLink(dir string, now time.Time) (link string, public bool, err error) {
 	key, err := newLinkKey(dir, now)
 	if err != nil {
@@ -55,35 +57,46 @@ func signinLink(dir string, now time.Time) (link string, public bool, err error)
 	if v := loadHTTPSView(dir, now); v.Ready {
 		return v.URL + "q/" + key, false, nil
 	}
-	return plainLinkBase(reportAddrs(interfaceAddrs()), mainListenPort()) + "q/" + key, plainIsPublic(reportAddrs(interfaceAddrs())), nil
+	base, public := plainLinkBase(cliServing(), reportAddrs(interfaceAddrs()))
+	return base + "q/" + key, public, nil
 }
 
-// plainLinkBase: the first private IPv4, else the first public one, else
-// <hostname>.local.
-func plainLinkBase(addrs []netip.Addr, port int) string {
-	for _, want := range []int{0, 1, 2} {
+// cliServing is where the running service listens, as it published it;
+// the defaults when it published nothing (not running yet).
+func cliServing() serving {
+	if sv, ok := readServing(); ok {
+		return sv
+	}
+	return serving{Main: mainListenAddr()}
+}
+
+// plainLinkBase: the first address ZeroDesk takes connections on, private
+// IPv4 first, then Tailscale, public IPv4 and global IPv6; else this
+// machine itself (127.0.0.1) when it listens there only, else
+// <hostname>.local. public: the address is not on a local network.
+func plainLinkBase(sv serving, addrs []netip.Addr) (string, bool) {
+	for class := 0; class <= 3; class++ {
 		for _, a := range addrs {
-			if a.Is4() && reportClass(a) == want {
-				return "http://" + a.String() + portSuffixHTTPS(port) + "/"
+			if reportClass(a) != class {
+				continue
 			}
+			port, ok := sv.linkPort(a.String())
+			if !ok {
+				continue
+			}
+			host := a.String()
+			if a.Is6() {
+				host = "[" + host + "]"
+			}
+			return "http://" + host + portSuffix(port) + "/", class >= 2
 		}
+	}
+	if port, ok := sv.linkPort("127.0.0.1"); ok {
+		// only this machine: the link works through ssh -L
+		return "http://127.0.0.1" + portSuffix(port) + "/", true
 	}
 	host, _ := os.Hostname()
-	return "http://" + strings.ToLower(host) + ".local" + portSuffixHTTPS(port) + "/"
-}
-
-func plainIsPublic(addrs []netip.Addr) bool {
-	for _, a := range addrs {
-		if a.Is4() && (reportClass(a) == 0 || reportClass(a) == 1) {
-			return false
-		}
-	}
-	for _, a := range addrs {
-		if a.Is4() && reportClass(a) == 2 {
-			return true
-		}
-	}
-	return false
+	return "http://" + strings.TrimSuffix(strings.ToLower(host), ".local") + ".local" + portSuffix(sv.mainPort()) + "/", false
 }
 
 func cliLang() string {
@@ -102,43 +115,53 @@ func cliLang() string {
 }
 
 type cliText struct {
-	enterCode, claimWait, link, orLink, portClosed, notReady, plainPublic, saved string
+	enterCode, claimWait, link, orLink, portClosed, notReady, plainPublic string
+	applied, notConfirmed, removed, notRemoved                            string
 }
 
 func cliTextFor(lang string) cliText {
 	switch lang {
 	case "zh":
 		return cliText{
-			enterCode:   "在电脑浏览器中打开 zerodesk.cc，输入登录码 %s",
-			claimWait:   "生成安装命令的 zerodesk.cc 页面将自动完成登录。",
-			link:        "在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
-			orLink:      "或在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
-			portClosed:  "无法从互联网访问端口 %d。请在服务商的防火墙（安全组）中开放该端口。",
-			notReady:    "HTTPS 尚未就绪。",
-			plainPublic: "此链接经互联网传输时未加密；请在自己的网络中使用，或通过 ssh -L %d:127.0.0.1:%d <服务器> 后打开 http://localhost:%d。",
-			saved:       "已保存。本设备上的 ZeroDesk 将在 30 秒内切换安全地址方式。",
+			enterCode:    "在电脑浏览器中打开 %s，输入登录码 %s",
+			claimWait:    "生成安装命令的 %s 页面将自动完成登录。",
+			link:         "在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
+			orLink:       "或在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
+			portClosed:   "无法从互联网访问端口 %d。请在服务商的防火墙（安全组）中开放该端口。",
+			notReady:     "HTTPS 尚未就绪。",
+			plainPublic:  "此链接经互联网传输时未加密；请在自己的网络中使用，或通过 ssh -L %d:127.0.0.1:%d <服务器> 后打开 http://localhost:%d。",
+			applied:      "已切换安全地址方式。",
+			notConfirmed: "正在运行的 ZeroDesk 服务未确认此更改（服务可能未运行），本命令已自行完成切换。",
+			removed:      "已从 %s 删除本设备的名称和 DNS 记录。",
+			notRemoved:   "暂时无法从 %s 删除本设备的名称和 DNS 记录（%s）。设置已保存，ZeroDesk 运行时将继续重试。",
 		}
 	case "ja":
 		return cliText{
-			enterCode:   "パソコンのブラウザで zerodesk.cc を開き、サインインコード %s を入力してください",
-			claimWait:   "インストールコマンドを作成した zerodesk.cc のタブが自動でサインインを完了します。",
-			link:        "ワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
-			orLink:      "またはワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
-			portClosed:  "インターネットからポート %d に接続できません。プロバイダのファイアウォール（セキュリティグループ）で開放してください。",
-			notReady:    "HTTPS はまだ準備中です。",
-			plainPublic: "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、ssh -L %d:127.0.0.1:%d <サーバー> を実行して http://localhost:%d を開いてください。",
-			saved:       "保存しました。ZeroDesk は 30 秒以内に切り替わります。",
+			enterCode:    "パソコンのブラウザで %s を開き、サインインコード %s を入力してください",
+			claimWait:    "インストールコマンドを作成した %s のタブが自動でサインインを完了します。",
+			link:         "ワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
+			orLink:       "またはワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
+			portClosed:   "インターネットからポート %d に接続できません。プロバイダのファイアウォール（セキュリティグループ）で開放してください。",
+			notReady:     "HTTPS はまだ準備中です。",
+			plainPublic:  "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、ssh -L %d:127.0.0.1:%d <サーバー> を実行して http://localhost:%d を開いてください。",
+			applied:      "セキュアアドレスの方式を切り替えました。",
+			notConfirmed: "実行中の ZeroDesk サービスから確認がありませんでした（停止している可能性があります）。このコマンドで切り替えを行いました。",
+			removed:      "%s からこのデバイスの名前と DNS レコードを削除しました。",
+			notRemoved:   "%s からこのデバイスの名前と DNS レコードをまだ削除できません（%s）。設定は保存済みで、ZeroDesk の実行中に再試行します。",
 		}
 	}
 	return cliText{
-		enterCode:   "Open zerodesk.cc and enter %s",
-		claimWait:   "The zerodesk.cc tab that made the install command signs in by itself.",
-		link:        "Open this one-time sign-in link (10 minutes, works once): %s",
-		orLink:      "Or open this one-time sign-in link (10 minutes, works once): %s",
-		portClosed:  "Port %d can't be reached from the internet. Open it in your provider's firewall (security group).",
-		notReady:    "HTTPS is not ready yet.",
-		plainPublic: "This link is not encrypted over the internet; use it on your own network, or through ssh -L %d:127.0.0.1:%d <server> and http://localhost:%d.",
-		saved:       "Saved. ZeroDesk switches within 30 seconds.",
+		enterCode:    "Open %s and enter %s",
+		claimWait:    "The %s tab that made the install command signs in by itself.",
+		link:         "Open this one-time sign-in link (10 minutes, works once): %s",
+		orLink:       "Or open this one-time sign-in link (10 minutes, works once): %s",
+		portClosed:   "Port %d can't be reached from the internet. Open it in your provider's firewall (security group).",
+		notReady:     "HTTPS is not ready yet.",
+		plainPublic:  "This link is not encrypted over the internet; use it on your own network, or through ssh -L %d:127.0.0.1:%d <server> and http://localhost:%d.",
+		applied:      "The secure address mode is switched.",
+		notConfirmed: "The running ZeroDesk service did not confirm the change (it may not be running); this command switched it itself.",
+		removed:      "Removed this device's names and DNS records from %s.",
+		notRemoved:   "This device's names and DNS records at %s could not be removed yet (%s). The setting is saved; ZeroDesk keeps trying while it runs.",
 	}
 }
 
@@ -167,14 +190,17 @@ func runSigninCodeMachine(out io.Writer, wait time.Duration, machine bool) int {
 	var v httpsView
 	for {
 		v = loadHTTPSView(dir, time.Now())
-		if v.Ready || v.Mode == httpsModeOff || !time.Now().Before(deadline) {
+		// with a public name, also wait for the service's check of the
+		// port, which runs again once the certificate is served
+		settled := v.Ready && (v.Public == "" || v.Reachable != nil)
+		if settled || v.Mode == httpsModeOff || v.Mode == httpsModeInvalid || !time.Now().Before(deadline) {
 			break
 		}
 		time.Sleep(2 * time.Second)
 	}
 	port := v.Port
 	if port == 0 {
-		port = mainListenPort()
+		port = cliServing().port()
 	}
 	rc := 3
 	res := signinResult{reachable: "unknown", https: "not_ready"}
@@ -192,18 +218,20 @@ func runSigninCodeMachine(out io.Writer, wait time.Duration, machine bool) int {
 	}
 	if v.Ready && v.CodeService != "" {
 		if _, err := os.Stat(claimPath(dir)); err == nil {
-			fmt.Fprintln(out, t.claimWait)
+			fmt.Fprintf(out, t.claimWait+"\n", v.codeSite())
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		lc, err := issueSigninCode(ctx, dir, "cli", func(b string) certService { return newCertClient(b) })
 		cancel()
 		if err == nil {
-			fmt.Fprintf(out, t.enterCode+"\n", formatCode(lc.Code))
+			fmt.Fprintf(out, t.enterCode+"\n", v.codeSite(), formatCode(lc.Code))
 			res.code = formatCode(lc.Code)
 			rc = 0
 		} else {
 			fmt.Fprintf(os.Stderr, "zerodesk: sign-in code: %v\n", err)
 		}
+	} else if v.Mode == httpsModeInvalid {
+		fmt.Fprintln(os.Stderr, "zerodesk:", loadHTTPSSettings(dir).Problem)
 	} else if v.Mode != httpsModeOff && !v.Ready {
 		fmt.Fprintln(out, t.notReady)
 	}
@@ -239,7 +267,7 @@ func printSigninLink(out io.Writer, t cliText, port int, afterCode bool) (string
 
 // runSigninLink is `zerodesk -signin-link`.
 func runSigninLink(out io.Writer) int {
-	port := mainListenPort()
+	port := cliServing().port()
 	if v := loadHTTPSView(httpsDir(), time.Now()); v.Port != 0 {
 		port = v.Port
 	}
@@ -267,8 +295,55 @@ func runHTTPSCommand(out io.Writer, in io.Reader, mode, domain, token, server st
 		fmt.Fprintln(os.Stderr, "zerodesk:", err)
 		return 1
 	}
-	fmt.Fprintln(out, cliTextFor(cliLang()).saved)
+	return applyFromCLI(out, dir, next, cliApplyWait, newHTTPSManager)
+}
+
+// cliApplyWait is how long `zerodesk -https` waits for the running service.
+var cliApplyWait = 25 * time.Second
+
+// applyFromCLI asks the running service to apply the saved settings and
+// waits for its answer; without one it applies them itself (newManager).
+// It prints what was removed and what could not be, and returns 0 when
+// nothing is left to remove, 3 otherwise.
+func applyFromCLI(out io.Writer, dir string, next httpsSettings, wait time.Duration, newManager func(string) *httpsManager) int {
+	t := cliTextFor(cliLang())
+	ans, ok := askServiceToApply(dir, wait)
+	if !ok {
+		m := newManager(dir)
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		m.reconcile(ctx, next)
+		done, left := m.runCleanups(ctx, time.Now(), true)
+		cancel()
+		m.mu.Lock()
+		for _, r := range m.removed {
+			done = append(done, r.what)
+		}
+		m.mu.Unlock()
+		ans = applyAnswer{Removed: dedupe(done), Left: left}
+		fmt.Fprintln(out, t.notConfirmed)
+	} else {
+		fmt.Fprintln(out, t.applied)
+	}
+	for _, w := range ans.Removed {
+		fmt.Fprintf(out, t.removed+"\n", w)
+	}
+	for _, l := range ans.Left {
+		fmt.Fprintf(out, t.notRemoved+"\n", l.What, l.Error)
+	}
+	if len(ans.Left) > 0 {
+		return 3
+	}
 	return 0
+}
+
+func dedupe(list []string) []string {
+	out := []string{}
+	for _, s := range list {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // runClaim stores a claim code read from r (one line).

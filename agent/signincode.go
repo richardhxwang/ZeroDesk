@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,6 +112,36 @@ func deriveCode(code string) codeKeys {
 // sealBlob encrypts {"v":1,"url":url} with AES-256-GCM: base64url of
 // nonce || ciphertext. nonce nil makes a random one.
 func sealBlob(key []byte, url string, nonce []byte) (string, error) {
+	plain, _ := json.Marshal(struct {
+		V   int    `json:"v"`
+		URL string `json:"url"`
+	}{1, url})
+	return sealPlain(key, plain, nonce)
+}
+
+// sealAddresses is sealBlob for a device reachable at several addresses:
+// {"v":1,"url":urls[0],"urls":urls}, the first being the preferred one. A
+// device on a home network and on Tailscale is then also found from
+// elsewhere on the tailnet. Alternatives that do not fit in a blob are
+// left out, the last ones first.
+func sealAddresses(key []byte, urls []string) (string, error) {
+	if len(urls) == 0 {
+		return "", errors.New("no address")
+	}
+	for n := len(urls); n > 1; n-- {
+		plain, _ := json.Marshal(struct {
+			V    int      `json:"v"`
+			URL  string   `json:"url"`
+			URLs []string `json:"urls"`
+		}{1, urls[0], urls[:n]})
+		if out, err := sealPlain(key, plain, nil); err == nil {
+			return out, nil
+		}
+	}
+	return sealBlob(key, urls[0], nil)
+}
+
+func sealPlain(key, plain, nonce []byte) (string, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return "", err
@@ -125,10 +156,6 @@ func sealBlob(key []byte, url string, nonce []byte) (string, error) {
 			return "", err
 		}
 	}
-	plain, _ := json.Marshal(struct {
-		V   int    `json:"v"`
-		URL string `json:"url"`
-	}{1, url})
 	out := b64url.EncodeToString(gcm.Seal(append([]byte{}, nonce...), nonce, plain, nil))
 	if len(out) > maxBlobChars {
 		return "", errors.New("the address is too long for a sign-in code")
@@ -283,21 +310,29 @@ func takeLinkKey(dir, key string, now time.Time) bool {
 type claimRecord struct {
 	Code    string    `json:"code"`
 	Created time.Time `json:"created"`
+	// Used marks a claim that signed a browser in, for when the file could
+	// not be deleted: it must not work again after a restart.
+	Used bool `json:"used,omitempty"`
 }
 
 func claimPath(dir string) string { return filepath.Join(dir, claimFile) }
 
+// removeClaimFile deletes claim.json (a variable for tests).
+var removeClaimFile = os.Remove
+
 // claimState holds the claim's derived keys in memory; PBKDF2 runs once.
+// A used claim is remembered by its code, so a new claim written later
+// (`zerodesk -claim`) works while the service keeps running.
 type claimState struct {
-	mu   sync.Mutex
-	dir  string
-	code string
-	keys codeKeys
-	used bool
+	mu       sync.Mutex
+	dir      string
+	code     string
+	keys     codeKeys
+	usedCode string
 }
 
-// load reads claim.json; an expired claim is deleted. It returns false
-// when there is no claim to post.
+// load reads claim.json; an expired or used claim is deleted. It returns
+// false when there is no claim to post.
 func (c *claimState) load(now time.Time) (claimRecord, bool) {
 	b, err := os.ReadFile(claimPath(c.dir))
 	if err != nil {
@@ -308,8 +343,8 @@ func (c *claimState) load(now time.Time) (claimRecord, bool) {
 	if json.Unmarshal(b, &rec) == nil {
 		code, ok = normalizeCode(rec.Code)
 	}
-	if !ok || len(code) != claimLength || !now.Before(rec.Created.Add(claimLifetime)) || rec.Created.After(now.Add(time.Hour)) {
-		_ = os.Remove(claimPath(c.dir))
+	if !ok || rec.Used || len(code) != claimLength || !now.Before(rec.Created.Add(claimLifetime)) || rec.Created.After(now.Add(time.Hour)) {
+		_ = removeClaimFile(claimPath(c.dir))
 		return claimRecord{}, false
 	}
 	rec.Code = code
@@ -324,7 +359,7 @@ func (c *claimState) derived(now time.Time) (codeKeys, bool) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.used {
+	if c.usedCode == rec.Code {
 		return codeKeys{}, false
 	}
 	if c.code != rec.Code {
@@ -333,19 +368,32 @@ func (c *claimState) derived(now time.Time) (codeKeys, bool) {
 	return c.keys, true
 }
 
-// take accepts the claim's proof once and deletes the claim.
+// take accepts the claim's proof once. The claim is marked used on disk
+// before it is deleted, so it cannot work again even when the deletion
+// fails; when neither can be saved the sign-in is refused.
 func (c *claimState) take(proof string, now time.Time) bool {
+	rec, ok := c.load(now)
+	if !ok {
+		return false
+	}
 	keys, ok := c.derived(now)
 	if !ok || subtle.ConstantTimeCompare([]byte(keys.Proof), []byte(proof)) != 1 {
 		return false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.used {
+	if c.usedCode == rec.Code {
 		return false
 	}
-	c.used = true
-	_ = os.Remove(claimPath(c.dir))
+	rec.Used = true
+	b, _ := json.Marshal(rec)
+	marked := writeFileAtomic(claimPath(c.dir), b) == nil
+	err := removeClaimFile(claimPath(c.dir))
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !marked {
+		log.Printf("https: the claim could not be marked used or deleted: %v", err)
+		return false
+	}
+	c.usedCode = rec.Code
 	return true
 }
 

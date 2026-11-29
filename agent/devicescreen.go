@@ -44,7 +44,8 @@ type screenInfo struct {
 	Port    string   // the port links use, "" for 80 (serving.linkPort)
 	Lang    string
 	QR      string // sign-in link shown as a QR code; empty hides it
-	Code    string // sign-in code for zerodesk.cc (XXXX-XXXX); empty hides it
+	Code    string // sign-in code (XXXX-XXXX); empty hides it
+	Site    string // where the code is entered: zerodesk.cc or the user's own issuing server
 	Secure  string // the HTTPS name when ready, shown instead of Host
 	Pending string // "starting" or "stopping" while S is being acted on
 	WiFi    string // the Wi-Fi network the device is on, so people can compare it with their own
@@ -320,7 +321,11 @@ func renderQRScreen(img *image.RGBA, info screenInfo, t screenText, title, small
 	if info.Code != "" {
 		// the code is what the user types on the computer; the QR code is
 		// only a shortcut for a phone
-		drawText(img, small, "zerodesk.cc ·", 16, 60, dim)
+		site := info.Site
+		if site == "" {
+			site = "zerodesk.cc"
+		}
+		drawText(img, small, fitText(small, site, right-16-textWidth(small, " ·"))+" ·", 16, 60, dim)
 		cf := face(mustFont(info.Lang), 20)
 		for size := 20.0; size >= 13 && textWidth(cf, info.Code) > right-16; size-- {
 			cf = face(mustFont(info.Lang), size)
@@ -566,7 +571,9 @@ func runDeviceScreen(fbPath, kbdMatch string) int {
 					info.Host, info.Port, info.Secure = hv.Host, portOfInt(hv.Port), hv.URL
 				}
 			}
-			info.Code = screenCodes.current()
+			if hv := loadHTTPSView(httpsDir(), time.Now()); hv.codeSite() != "" {
+				info.Code, info.Site = screenCodes.current(), hv.codeSite()
+			}
 		}
 		img, err := renderScreen(geo.width, geo.height, info)
 		if err != nil {

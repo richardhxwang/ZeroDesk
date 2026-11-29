@@ -46,6 +46,10 @@ const (
 	httpsModeServer   = "server"
 	httpsModeDomain   = "domain"
 	httpsModeOff      = "off"
+	// httpsModeInvalid: settings.json exists but cannot be used. Nothing is
+	// contacted and nothing is removed until a mode is chosen again: a
+	// damaged file must not send a device that left the service back to it.
+	httpsModeInvalid = "invalid"
 
 	defaultCertServer = "https://cert.zerodesk.cc"
 	defaultDomain     = "zerodesk.cc"
@@ -64,6 +68,8 @@ type httpsSettings struct {
 	Mode   string `json:"mode"`
 	Domain string `json:"domain,omitempty"` // own domain
 	Server string `json:"server,omitempty"` // own issuing server
+
+	Problem string `json:"-"` // why the mode is httpsModeInvalid
 }
 
 // httpsIdentity is device.json: who this device is to the service (or, in
@@ -77,14 +83,19 @@ type httpsIdentity struct {
 
 // httpsReport is state.json: the last address report and its answer.
 type httpsReport struct {
-	ID         string            `json:"id"`
-	Domain     string            `json:"domain"`
-	Names      map[string]string `json:"names"`
-	Public     string            `json:"public"`
-	Reachable  *bool             `json:"reachable"`
-	Addresses  []string          `json:"addresses"`
-	Port       int               `json:"port"`
-	ReportedAt time.Time         `json:"reported_at"`
+	ID        string            `json:"id"`
+	Domain    string            `json:"domain"`
+	Names     map[string]string `json:"names"`
+	Public    string            `json:"public"`
+	Reachable *bool             `json:"reachable"`
+	Seen      string            `json:"seen,omitempty"` // the source address the service saw (connectors read it)
+	Addresses []string          `json:"addresses"`
+	Port      int               `json:"port"`
+	// PublicPort is the router's external port while it forwards ZeroDesk's
+	// port to this device (portmap.go), 0 otherwise: the public name is
+	// reached there, the others at Port.
+	PublicPort int       `json:"public_port,omitempty"`
+	ReportedAt time.Time `json:"reported_at"`
 }
 
 func readJSON(path string, v any) bool {
@@ -100,23 +111,37 @@ func saveJSON(path string, v any) error {
 	return writeJSONFile(path, v)
 }
 
+// loadHTTPSSettings reads settings.json. Only a device without the file
+// (a new install) gets the default mode; a file that cannot be read or
+// used gives httpsModeInvalid.
 func loadHTTPSSettings(dir string) httpsSettings {
-	var s httpsSettings
-	if !readJSON(filepath.Join(dir, "settings.json"), &s) {
-		s = httpsSettings{}
+	b, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return httpsSettings{Mode: httpsModeZeroDesk}
 	}
+	invalid := func(why string) httpsSettings {
+		return httpsSettings{Mode: httpsModeInvalid, Problem: "The secure address setting " + why + ". ZeroDesk contacts no service until a mode is chosen again."}
+	}
+	if err != nil {
+		return invalid("cannot be read (" + err.Error() + ")")
+	}
+	var s httpsSettings
+	if json.Unmarshal(b, &s) != nil {
+		return invalid("is damaged")
+	}
+	s.Problem = ""
 	switch s.Mode {
 	case httpsModeZeroDesk, httpsModeOff:
 	case httpsModeServer:
-		if s.Server == "" {
-			s.Mode = httpsModeZeroDesk
+		if _, err := validServerURL(s.Server); err != nil {
+			return invalid("has no usable issuing server")
 		}
 	case httpsModeDomain:
-		if s.Domain == "" {
-			s.Mode = httpsModeZeroDesk
+		if !validDomain(s.Domain) {
+			return invalid("has no usable domain")
 		}
 	default:
-		s.Mode = httpsModeZeroDesk
+		return invalid("names an unknown mode")
 	}
 	return s
 }
@@ -179,29 +204,73 @@ type httpsView struct {
 	Domain      string            `json:"domain"`
 	Host        string            `json:"host"` // preferred name
 	URL         string            `json:"url"`  // https://<host>:<port>/
-	Port        int               `json:"port"`
+	URLs        []string          `json:"urls"` // URL first, then the device's other HTTPS addresses
+	Port        int               `json:"port"` // the port of URL
 	Public      string            `json:"public"`
 	Reachable   *bool             `json:"reachable"`
 	Names       map[string]string `json:"names"`
 	NotAfter    time.Time         `json:"not_after"`
 	CodeService string            `json:"-"` // where codes are posted, "" for none
 	Entry       string            `json:"entry"`
+	CertProblem string            `json:"-"` // why cert.pem is not served (diskCert)
 }
 
-func loadLeaf(dir string) *x509.Certificate {
-	b, err := os.ReadFile(filepath.Join(dir, "cert.pem"))
+// diskCert is cert.pem with key.pem, checked the way the listener would
+// serve them. The status, the renewal and the listener all use it, so a
+// certificate that cannot be served is never reported as ready.
+type diskCert struct {
+	pair    *tls.Certificate // nil: nothing that can be served
+	problem string           // why cert.pem cannot be used, "" when there is none or it is fine
+}
+
+func (d diskCert) leaf() *x509.Certificate {
+	if d.pair == nil {
+		return nil
+	}
+	return d.pair.Leaf
+}
+
+// acceptTestCerts: a test bed that expects certificates from a CA's
+// staging environment, which browsers do not trust.
+func acceptTestCerts() bool { return os.Getenv("ZERODESK_ACME_DIRECTORY") == "staging" }
+
+// testCertificate reports a chain from a CA's test environment (Let's
+// Encrypt staging names its CAs "(STAGING) …").
+func testCertificate(certs [][]byte) bool {
+	for _, der := range certs {
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			continue
+		}
+		if strings.HasPrefix(c.Issuer.CommonName, "(STAGING)") || strings.HasPrefix(c.Subject.CommonName, "(STAGING)") {
+			return true
+		}
+	}
+	return false
+}
+
+func loadDiskCert(dir string) diskCert {
+	certPEM, err := os.ReadFile(filepath.Join(dir, "cert.pem"))
 	if err != nil {
-		return nil
+		return diskCert{}
 	}
-	block, _ := pem.Decode(b)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return nil
-	}
-	leaf, err := x509.ParseCertificate(block.Bytes)
+	keyPEM, err := os.ReadFile(filepath.Join(dir, "key.pem"))
 	if err != nil {
-		return nil
+		return diskCert{problem: "cert.pem has no key.pem"}
 	}
-	return leaf
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return diskCert{problem: "cert.pem does not match key.pem"}
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return diskCert{problem: "cert.pem is damaged"}
+	}
+	pair.Leaf = leaf
+	if testCertificate(pair.Certificate) && !acceptTestCerts() {
+		return diskCert{problem: "the certificate is from the issuing service's test environment, which browsers do not trust"}
+	}
+	return diskCert{pair: &pair}
 }
 
 // preferredHost: the apex when the device is public, else the name of the
@@ -221,7 +290,7 @@ func preferredHost(rep httpsReport) string {
 func loadHTTPSView(dir string, now time.Time) httpsView {
 	set := loadHTTPSSettings(dir)
 	v := httpsView{Mode: set.Mode}
-	if set.Mode == httpsModeOff {
+	if set.Mode == httpsModeOff || set.Mode == httpsModeInvalid {
 		return v
 	}
 	var id httpsIdentity
@@ -231,19 +300,54 @@ func loadHTTPSView(dir string, now time.Time) httpsView {
 	}
 	v.ID, v.Domain, v.Names, v.Public, v.Reachable, v.Port = id.ID, rep.Domain, rep.Names, rep.Public, rep.Reachable, rep.Port
 	v.Host = preferredHost(rep)
-	leaf := loadLeaf(dir)
+	if v.Host != "" && v.Host == rep.Public && rep.PublicPort != 0 {
+		v.Port = rep.PublicPort // the router's port for the public name
+	}
+	dc := loadDiskCert(dir)
+	leaf := dc.leaf()
+	v.CertProblem = dc.problem
 	if leaf != nil {
 		v.NotAfter = leaf.NotAfter
 	}
 	if v.Host != "" && leaf != nil && now.Before(leaf.NotAfter) && leaf.VerifyHostname(v.Host) == nil {
 		v.Ready = true
 		v.URL = "https://" + v.Host + portSuffixHTTPS(v.Port) + "/"
+		v.URLs = []string{v.URL}
+		for _, n := range append(slices.Clone(rep.Addresses), "") {
+			host, port := rep.Names[n], rep.Port
+			if n == "" { // the public name last, when it is not the preferred one
+				host = rep.Public
+				if rep.PublicPort != 0 {
+					port = rep.PublicPort
+				}
+			}
+			if host == "" || leaf.VerifyHostname(host) != nil {
+				continue
+			}
+			if u := "https://" + host + portSuffixHTTPS(port) + "/"; !slices.Contains(v.URLs, u) {
+				v.URLs = append(v.URLs, u)
+			}
+		}
 		v.Entry = set.entryPage()
 		if set.Mode != httpsModeDomain {
 			v.CodeService = set.apiBase()
 		}
 	}
 	return v
+}
+
+// codeSite is the site where a sign-in code is entered: the host of the
+// entry page of the code service this device uses (zerodesk.cc, or the
+// user's own issuing server), "" without one.
+func (v httpsView) codeSite() string {
+	if v.CodeService == "" {
+		return ""
+	}
+	u, err := url.Parse(v.Entry)
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }
 
 func portSuffixHTTPS(port int) string {
@@ -316,13 +420,20 @@ func checkChain(chainPEM, keyPEM []byte, names []string) (tls.Certificate, error
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	for _, n := range names {
-		if err := leaf.VerifyHostname(strings.Replace(n, "*.", "x.", 1)); err != nil {
-			return tls.Certificate{}, fmt.Errorf("the certificate does not cover %s", n)
-		}
+	if err := checkNames(leaf, names); err != nil {
+		return tls.Certificate{}, err
 	}
 	pair.Leaf = leaf
 	return pair, nil
+}
+
+func checkNames(leaf *x509.Certificate, names []string) error {
+	for _, n := range names {
+		if err := leaf.VerifyHostname(strings.Replace(n, "*.", "x.", 1)); err != nil {
+			return fmt.Errorf("the certificate does not cover %s", n)
+		}
+	}
+	return nil
 }
 
 // ---- the manager ----
@@ -332,6 +443,7 @@ type httpsManager struct {
 	now        func() time.Time
 	addrs      func() []netip.Addr
 	port       func() int
+	mapped     func() (netip.Addr, int) // the router's forwarded address and port (portmap.go)
 	newService func(base string) certService
 	newDomain  func(domain, token string) (domainService, error)
 	onChange   func()
@@ -341,22 +453,26 @@ type httpsManager struct {
 
 	stepMu sync.Mutex // one step (or mode switch) at a time
 
-	mu            sync.Mutex
-	set           httpsSettings
-	lastErr       string
-	failures      int
-	nextTry       time.Time // after a failure
-	nextCertTry   time.Time // after a 429 with retry_after
-	lastClaimPost time.Time
-	claim         *claimState
+	mu              sync.Mutex
+	set             httpsSettings
+	lastErr         string
+	failures        int
+	nextTry         time.Time // after a failure
+	nextCertTry     time.Time // after a 429 with retry_after
+	lastClaimPost   time.Time
+	lastClaimLookup string    // the claim posted last
+	lastApply       string    // the CLI request answered last (https_cleanup.go)
+	removed         []removal // removals since that answer
+	claim           *claimState
 }
 
 func newHTTPSManager(dir string) *httpsManager {
 	m := &httpsManager{
 		dir:        dir,
 		now:        time.Now,
-		addrs:      func() []netip.Addr { return reportAddrs(interfaceAddrs()) },
+		addrs:      func() []netip.Addr { return listenedAddrs(mainListenAddr(), reportAddrs(interfaceAddrs())) },
 		port:       mainListenPort,
+		mapped:     mappedAddrPort,
 		newService: func(base string) certService { return newCertClient(base) },
 		newDomain:  newCloudflareDomain,
 		kick:       make(chan struct{}, 1),
@@ -365,6 +481,66 @@ func newHTTPSManager(dir string) *httpsManager {
 	m.set = loadHTTPSSettings(dir)
 	m.loadCert()
 	return m
+}
+
+// mappedAddrPort is portMappedAddress as a netip.Addr.
+func mappedAddrPort() (netip.Addr, int) {
+	ip, port := portMappedAddress()
+	a, ok := netip.AddrFromSlice(ip)
+	if !ok || port <= 0 {
+		return netip.Addr{}, 0
+	}
+	return a.Unmap(), port
+}
+
+// reportedAddrs is what the device reports: its own addresses, plus the
+// router's internet address while the router forwards ZeroDesk's port here
+// (in the same order, at most 8). publicPort is the router's external port
+// then (0 otherwise); it is also the port the service checks.
+func (m *httpsManager) reportedAddrs() (list []netip.Addr, port, publicPort int) {
+	list, port = m.addrs(), m.port()
+	if m.mapped == nil {
+		return list, port, 0
+	}
+	wan, ext := m.mapped()
+	if !wan.IsValid() || ext <= 0 || reportClass(wan) != 2 {
+		return list, port, 0
+	}
+	var out []netip.Addr
+	placed := slices.Contains(list, wan)
+	for _, a := range list {
+		if !placed && reportClass(a) > 2 {
+			out, placed = append(out, wan), true
+		}
+		out = append(out, a)
+	}
+	if !placed {
+		out = append(out, wan)
+	}
+	if len(out) > maxReportedAddrs {
+		// the forwarded address is what makes the device reachable from
+		// the internet: it stays
+		keep := out[:0:0]
+		for _, a := range out {
+			if len(keep) < maxReportedAddrs-1 || a == wan {
+				keep = append(keep, a)
+			}
+		}
+		out = keep
+	}
+	return out, port, ext
+}
+
+// listenedAddrs keeps the addresses the listener at addr takes
+// connections on: names for the others would lead nowhere.
+func listenedAddrs(addr string, list []netip.Addr) []netip.Addr {
+	var out []netip.Addr
+	for _, a := range list {
+		if _, ok := listensOn(addr, a.String()); ok {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func mainListenPort() int {
@@ -394,18 +570,12 @@ func (m *httpsManager) loadCert() {
 		domain = rep.Domain
 	}
 	httpsNames.set(id.ID, domain)
-	certPEM, err1 := os.ReadFile(filepath.Join(m.dir, "cert.pem"))
-	keyPEM, err2 := os.ReadFile(filepath.Join(m.dir, "key.pem"))
-	if err1 != nil || err2 != nil || domain == "" {
+	dc := loadDiskCert(m.dir)
+	if dc.pair == nil || domain == "" || checkNames(dc.pair.Leaf, certNames(id.ID, domain)) != nil {
 		m.cert.Store(nil)
 		return
 	}
-	pair, err := checkChain(certPEM, keyPEM, certNames(id.ID, domain))
-	if err != nil {
-		m.cert.Store(nil)
-		return
-	}
-	m.cert.Store(&pair)
+	m.cert.Store(dc.pair)
 }
 
 // getCertificate serves the current certificate; renewals replace it
@@ -441,6 +611,7 @@ func (m *httpsManager) changed() {
 
 // run keeps the names and the certificate current until ctx ends.
 func (m *httpsManager) run(ctx context.Context) {
+	go m.watchApplyRequests(ctx)
 	for {
 		wait := m.step(ctx)
 		t := time.NewTimer(wait)
@@ -460,7 +631,13 @@ func (m *httpsManager) step(ctx context.Context) time.Duration {
 	m.stepMu.Lock()
 	defer m.stepMu.Unlock()
 	set := m.reloadSettings()
+	if set.Mode == httpsModeInvalid {
+		m.setErr(errors.New(set.Problem))
+		return addrPollEvery
+	}
 	m.reconcile(ctx, set)
+	m.runCleanups(ctx, m.now(), false)
+	m.answerApplyRequest(ctx, set)
 	now := m.now()
 	if set.Mode == httpsModeOff {
 		m.setErr(nil)
@@ -515,9 +692,9 @@ func addrStrings(list []netip.Addr) []string {
 	return out
 }
 
-// needReport: a new id, other addresses or port, or 6 h since the last one.
-func needReport(prev httpsReport, id string, addrs []string, port int, now time.Time) bool {
-	return prev.ID != id || !slices.Equal(prev.Addresses, addrs) || prev.Port != port || now.Sub(prev.ReportedAt) >= reportEvery || now.Before(prev.ReportedAt)
+// needReport: a new id, other addresses or ports, or 6 h since the last one.
+func needReport(prev httpsReport, id string, addrs []string, port, publicPort int, now time.Time) bool {
+	return prev.ID != id || !slices.Equal(prev.Addresses, addrs) || prev.Port != port || prev.PublicPort != publicPort || now.Sub(prev.ReportedAt) >= reportEvery || now.Before(prev.ReportedAt)
 }
 
 func (m *httpsManager) identity() (httpsIdentity, bool) {
@@ -550,55 +727,84 @@ func (m *httpsManager) stepService(ctx context.Context, set httpsSettings, now t
 		_ = os.Remove(filepath.Join(m.dir, "cert.pem")) // for the old id
 		log.Printf("https: registered with %s", base)
 	}
-	addrs := addrStrings(m.addrs())
-	port := m.port()
+	list, port, publicPort := m.reportedAddrs()
+	addrs := addrStrings(list)
 	rep := m.report()
-	if needReport(rep, id.ID, addrs, port, now) {
-		rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		ans, err := svc.PutAddresses(rctx, id.ID, id.Secret, addrs, port)
-		cancel()
-		if apiStatus(err) == 401 {
-			// the service no longer knows this device (removed after 180
-			// days, or its data was reset): register again next time
-			_ = os.Remove(filepath.Join(m.dir, "device.json"))
-			return errors.New("the issuing service no longer knows this device; registering again")
-		}
-		if err != nil {
-			return fmt.Errorf("addresses: %w", err)
-		}
-		names := make([]string, 0, len(ans.Names)+1)
-		for _, n := range ans.Names {
-			names = append(names, n)
-		}
-		names = append(names, ans.Public)
-		domain := domainFromNames(id.ID, names...)
-		if domain == "" && set.Mode == httpsModeZeroDesk && base == defaultCertServer {
-			domain = defaultDomain
-		}
-		if domain == "" {
-			domain = rep.Domain
-		}
-		rep = httpsReport{ID: id.ID, Domain: domain, Names: ans.Names, Public: ans.Public, Reachable: ans.Reachable, Addresses: addrs, Port: port, ReportedAt: now}
-		if err := saveJSON(filepath.Join(m.dir, "state.json"), rep); err != nil {
+	if needReport(rep, id.ID, addrs, port, publicPort, now) {
+		var err error
+		if rep, err = m.putAddresses(ctx, svc, set, id, addrs, port, publicPort, rep, now); err != nil {
 			return err
 		}
-		m.changed()
 	}
 	if rep.Domain == "" {
 		return nil // no names yet: nothing to certify
 	}
-	return m.ensureCert(now, id.ID, rep.Domain, func(csr string) ([]byte, error) {
+	before := m.cert.Load()
+	err := m.ensureCert(now, id.ID, rep.Domain, func(csr string) ([]byte, error) {
 		cctx, cancel := context.WithTimeout(ctx, 150*time.Second)
 		defer cancel()
 		chain, _, err := svc.Certificate(cctx, id.ID, id.Secret, csr)
 		return []byte(chain), err
 	})
+	if err == nil && before == nil && m.cert.Load() != nil && rep.Public != "" {
+		// the service's reachability check ran before there was a
+		// certificate to answer it: report again so it checks the port
+		// with TLS being served
+		_, err = m.putAddresses(ctx, svc, set, id, addrs, port, publicPort, rep, now)
+	}
+	return err
+}
+
+// putAddresses reports addrs and stores the answer in state.json. The
+// service checks the public name's port: the router's external port when
+// it forwards one (publicPort), else ZeroDesk's own.
+func (m *httpsManager) putAddresses(ctx context.Context, svc certService, set httpsSettings, id httpsIdentity, addrs []string, port, publicPort int, prev httpsReport, now time.Time) (httpsReport, error) {
+	checked := port
+	if publicPort != 0 {
+		checked = publicPort
+	}
+	rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	ans, err := svc.PutAddresses(rctx, id.ID, id.Secret, addrs, checked)
+	cancel()
+	if apiStatus(err) == 401 {
+		// the service no longer knows this device (removed after 180
+		// days, or its data was reset): register again next time
+		_ = os.Remove(filepath.Join(m.dir, "device.json"))
+		return prev, errors.New("the issuing service no longer knows this device; registering again")
+	}
+	if err != nil {
+		return prev, fmt.Errorf("addresses: %w", err)
+	}
+	names := make([]string, 0, len(ans.Names)+1)
+	for _, n := range ans.Names {
+		names = append(names, n)
+	}
+	names = append(names, ans.Public)
+	domain := domainFromNames(id.ID, names...)
+	if domain == "" && set.Mode == httpsModeZeroDesk && set.apiBase() == defaultCertServer {
+		domain = defaultDomain
+	}
+	if domain == "" {
+		domain = prev.Domain
+	}
+	reachable := ans.Reachable
+	if m.cert.Load() == nil {
+		// without a certificate the check cannot tell an open port from a
+		// closed one: unknown until it runs again with TLS served
+		reachable = nil
+	}
+	rep := httpsReport{ID: id.ID, Domain: domain, Names: ans.Names, Public: ans.Public, Reachable: reachable, Seen: ans.Seen, Addresses: addrs, Port: port, PublicPort: publicPort, ReportedAt: now}
+	if err := saveJSON(filepath.Join(m.dir, "state.json"), rep); err != nil {
+		return prev, err
+	}
+	m.changed()
+	return rep, nil
 }
 
 // ensureCert asks for a certificate when needCert says so, through issue.
 func (m *httpsManager) ensureCert(now time.Time, id, domain string, issue func(csrPEM string) ([]byte, error)) error {
 	want := certNames(id, domain)
-	if !needCert(loadLeaf(m.dir), want, now) {
+	if !needCert(loadDiskCert(m.dir).leaf(), want, now) {
 		if m.cert.Load() == nil {
 			m.changed()
 		}
@@ -640,14 +846,9 @@ func (m *httpsManager) ensureCert(now time.Time, id, domain string, issue func(c
 	return nil
 }
 
-// postClaim keeps the installer's claim code posted while it is unused.
+// postClaim keeps the installer's claim code posted while it is unused; a
+// new claim (`zerodesk -claim`) is posted at once.
 func (m *httpsManager) postClaim(ctx context.Context, now time.Time) {
-	m.mu.Lock()
-	due := now.Sub(m.lastClaimPost) >= claimPostEvery || now.Before(m.lastClaimPost)
-	m.mu.Unlock()
-	if !due {
-		return
-	}
 	v := loadHTTPSView(m.dir, now)
 	if !v.Ready || v.CodeService == "" {
 		return
@@ -656,7 +857,13 @@ func (m *httpsManager) postClaim(ctx context.Context, now time.Time) {
 	if !ok {
 		return
 	}
-	blob, err := sealBlob(keys.EncKey, v.URL, nil)
+	m.mu.Lock()
+	due := keys.Lookup != m.lastClaimLookup || now.Sub(m.lastClaimPost) >= claimPostEvery || now.Before(m.lastClaimPost)
+	m.mu.Unlock()
+	if !due {
+		return
+	}
+	blob, err := sealAddresses(keys.EncKey, v.URLs)
 	if err == nil {
 		pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		err = m.newService(v.CodeService).PostCode(pctx, keys.Lookup, blob)
@@ -667,7 +874,7 @@ func (m *httpsManager) postClaim(ctx context.Context, now time.Time) {
 		return
 	}
 	m.mu.Lock()
-	m.lastClaimPost = now
+	m.lastClaimPost, m.lastClaimLookup = now, keys.Lookup
 	m.mu.Unlock()
 }
 
@@ -704,6 +911,13 @@ func normalizeHTTPSSettings(next, cur httpsSettings, token string, hasToken bool
 // the installer; the running service picks the change up (reconcile).
 func saveHTTPSSettings(dir string, next httpsSettings, token string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	unlock := lockHTTPS(dir)
+	defer unlock()
+	// what the device leaves is recorded with the credentials it needs
+	// before a new token replaces the old zone's (https_cleanup.go)
+	if _, err := queueStaleLocked(dir, next, time.Now()); err != nil {
 		return err
 	}
 	if token = strings.TrimSpace(token); next.Mode == httpsModeDomain && token != "" {
@@ -749,52 +963,6 @@ func (m *httpsManager) reloadSettings() httpsSettings {
 	return disk
 }
 
-// reconcile removes what belongs to another mode: the device at a service
-// it no longer uses (one best-effort DELETE, so its DNS records go at once)
-// or its records under a domain it left, then the files for it. After
-// that, Off contacts nothing.
-func (m *httpsManager) reconcile(ctx context.Context, set httpsSettings) {
-	id, ok := m.identity()
-	if !ok {
-		if set.Mode != httpsModeDomain {
-			_ = os.Remove(filepath.Join(m.dir, "cloudflare-token"))
-		}
-		return
-	}
-	stale := false
-	if id.Server != "" && id.Server != set.apiBase() {
-		stale = true
-		dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if err := m.newService(id.Server).Delete(dctx, id.ID, id.Secret); err != nil {
-			log.Printf("https: removing this device from %s: %v", id.Server, err)
-		}
-		cancel()
-	}
-	if id.Domain != "" && (set.Mode != httpsModeDomain || id.Domain != set.Domain) {
-		stale = true
-		if tok := m.readToken(); tok != "" {
-			if ds, err := m.newDomain(id.Domain, tok); err == nil {
-				dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				if err := ds.SyncRecords(dctx, id.ID, id.Domain, nil); err != nil {
-					log.Printf("https: removing records under %s: %v", id.Domain, err)
-				}
-				cancel()
-			}
-		}
-	}
-	if stale {
-		for _, f := range []string{"device.json", "state.json", "cert.pem"} {
-			_ = os.Remove(filepath.Join(m.dir, f))
-		}
-	}
-	if set.Mode != httpsModeDomain {
-		_ = os.Remove(filepath.Join(m.dir, "cloudflare-token"))
-	}
-	if stale {
-		m.changed()
-	}
-}
-
 func (m *httpsManager) readToken() string {
 	b, err := os.ReadFile(filepath.Join(m.dir, "cloudflare-token"))
 	if err != nil {
@@ -813,20 +981,29 @@ type httpsStatus struct {
 	HasToken bool   `json:"has_token"`
 	State    string `json:"state"` // off, working, ready, error
 	Error    string `json:"error,omitempty"`
+	// Cleanup: names this device left that could not be removed yet
+	Cleanup []cleanupView `json:"cleanup"`
+	// Move: after a change, where this browser keeps working (PUT only)
+	Move *httpsMove `json:"move,omitempty"`
 }
 
 func (m *httpsManager) status() httpsStatus {
 	set := m.settings()
 	st := httpsStatus{httpsView: loadHTTPSView(m.dir, m.now()), Server: set.Server, OwnZone: set.Domain}
 	st.HasToken = set.Mode == httpsModeDomain && m.hasToken()
+	st.Cleanup = pendingCleanups(m.dir)
 	m.mu.Lock()
 	st.Error = m.lastErr
 	m.mu.Unlock()
 	switch {
 	case set.Mode == httpsModeOff:
 		st.State = "off"
+	case set.Mode == httpsModeInvalid:
+		st.State, st.Error = "error", set.Problem
 	case st.Ready:
 		st.State = "ready"
+	case st.Error == "" && st.CertProblem != "":
+		st.State, st.Error = "error", st.CertProblem
 	case st.Error != "":
 		st.State = "error"
 	default:

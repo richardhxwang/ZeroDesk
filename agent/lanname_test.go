@@ -301,10 +301,40 @@ func TestGuardSharedName(t *testing.T) {
 		t.Errorf("refusal does not name this device's address: %q", w.Body.String())
 	}
 	holdLANName(t, "192.0.2.10")
-	for _, host := range []string{"zerodesk.local", "zerodesk.local:8686", "ZeroDesk.local.", "zerodesk.local:80"} {
-		if w := get(host); w.Code != 200 {
-			t.Errorf("%s while held: %d", host, w.Code)
+	// a page opened at the shared name goes on to this device's own address
+	for host, want := range map[string]string{
+		"zerodesk.local":      "http://192.0.2.10/",
+		"zerodesk.local:8686": "http://192.0.2.10:8686/",
+		"ZeroDesk.local.":     "http://192.0.2.10/",
+		"zerodesk.local:80":   "http://192.0.2.10/",
+	} {
+		if w := get(host); w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != want {
+			t.Errorf("%s while held: %d %q", host, w.Code, w.Header().Get("Location"))
 		}
+	}
+	r0 := httptest.NewRequest("GET", "/q/abc?x=1", nil)
+	r0.Host = "zerodesk.local:8686"
+	w0 := httptest.NewRecorder()
+	h.ServeHTTP(w0, r0)
+	if w0.Header().Get("Location") != "http://192.0.2.10:8686/q/abc?x=1" {
+		t.Errorf("path not kept: %q", w0.Header().Get("Location"))
+	}
+	// the port is the one the connection came in on, also when Host leaves it out
+	r1 := httptest.NewRequest("GET", "/", nil)
+	r1.Host = "zerodesk.local"
+	r1 = r1.WithContext(context.WithValue(r1.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8686}))
+	w1 := httptest.NewRecorder()
+	h.ServeHTTP(w1, r1)
+	if w1.Header().Get("Location") != "http://192.0.2.10:8686/" {
+		t.Errorf("port from the socket: %q", w1.Header().Get("Location"))
+	}
+	// API calls (scripts with the access token) are served there
+	ra := httptest.NewRequest("GET", "/api/hello", nil)
+	ra.Host = "zerodesk.local:8686"
+	wa := httptest.NewRecorder()
+	h.ServeHTTP(wa, ra)
+	if wa.Code != 200 {
+		t.Errorf("API call on the shared name: %d", wa.Code)
 	}
 	if w := get("zerodesk.evil.example"); w.Code != http.StatusMisdirectedRequest {
 		t.Errorf("look-alike name accepted: %d", w.Code)
@@ -320,30 +350,39 @@ func TestGuardSharedName(t *testing.T) {
 	}
 }
 
-// A browser signed in to one device at zerodesk.local is not signed in to
-// the device the name moves to: sessions are kept per device, and the
-// other one does not know the cookie.
-func TestSharedNameSessionStaysOnItsDevice(t *testing.T) {
+// No device accepts a session cookie at zerodesk.local, not even the one
+// that set it: the name moves between devices, so the cookie would reach
+// whichever holds it next. Nobody is signed in there either.
+func TestSharedNameCarriesNoSession(t *testing.T) {
 	a, b := newTestServer(t), newTestServer(t)
 	tok, _, err := a.sessions.create(nil, "pair")
 	if err != nil {
 		t.Fatal(err)
 	}
 	holdLANName(t, "192.0.2.10") // both test servers share this process's state
-	call := func(s *server) int {
+	call := func(s *server, host string) int {
 		h := s.guard(s.auth(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 		r := httptest.NewRequest("GET", "/api/session", nil)
-		r.Host = "zerodesk.local:8686"
+		r.Host = host
 		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: tok})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w.Code
 	}
-	if c := call(a); c != 200 {
-		t.Fatalf("device that signed the browser in: %d", c)
+	if c := call(a, "127.0.0.1:8686"); c != 200 {
+		t.Fatalf("device that signed the browser in, at its address: %d", c)
 	}
-	if c := call(b); c != http.StatusUnauthorized {
-		t.Fatalf("device the name moved to accepted another device's session: %d", c)
+	for _, s := range []*server{a, b} {
+		if c := call(s, "zerodesk.local:8686"); c != http.StatusUnauthorized {
+			t.Fatalf("session accepted on the shared name: %d", c)
+		}
+	}
+	// no session is started on the shared name
+	r := httptest.NewRequest("POST", "/api/login", nil)
+	r.Host = "zerodesk.local:8686"
+	w := httptest.NewRecorder()
+	if _, err := a.issueSession(w, r, "token", "", nil); !errors.Is(err, errSharedName) || w.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("signed in on the shared name: %v %q", err, w.Header().Get("Set-Cookie"))
 	}
 }
 

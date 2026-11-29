@@ -125,7 +125,8 @@ func (ps *peerStore) all() []peer {
 }
 
 // normalizePeerURL accepts "host", "host:port" or an http(s) URL and returns
-// scheme://host[:port] with the default ZeroDesk port when none is given.
+// scheme://host[:port] with the default ZeroDesk port when none is given,
+// except for an https:// URL, which keeps the scheme's own port (443).
 // "user@host[:port]" and ssh://[user@]host[:port] are SSH links
 // (sshtunnel.go), returned as ssh://[user@]host:port[?zerodesk=<port>].
 func normalizePeerURL(raw string) (string, error) {
@@ -143,7 +144,8 @@ func normalizePeerURL(raw string) (string, error) {
 		}
 		return t.String(), nil
 	}
-	if !strings.Contains(raw, "://") {
+	explicit := strings.Contains(raw, "://")
+	if !explicit {
 		raw = "http://" + raw
 	}
 	u, err := url.Parse(raw)
@@ -154,7 +156,10 @@ func normalizePeerURL(raw string) (string, error) {
 		return "", fmt.Errorf("give only the device's address, like 192.168.1.20 or pi.local:8686")
 	}
 	host := u.Host
-	if u.Port() == "" {
+	// a bare device name or an http:// address means ZeroDesk's port; an
+	// https:// URL without one (a Cloudflare Tunnel, a reverse proxy) means
+	// 443, and an explicit port is always kept
+	if u.Port() == "" && !(explicit && u.Scheme == "https") {
 		host += ":8686"
 	}
 	return u.Scheme + "://" + host, nil

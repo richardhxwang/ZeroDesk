@@ -8,27 +8,39 @@
 	// their own issuing server; HTTP keeps working in every mode.
 
 	const st = $derived(https.status);
-	let mode = $state<HTTPSMode>('zerodesk');
+	let mode = $state<HTTPSMode | 'invalid'>('zerodesk');
 	let domain = $state('');
 	let token = $state('');
 	let server = $state('');
 	let saving = $state(false);
 	let error = $state('');
+	// the address this browser can go on at after a change took its HTTPS
+	// address away, when that address is not encrypted over the internet
+	let move_public = $state('');
+	let taken = false;
 	let timer: ReturnType<typeof setInterval> | undefined;
 
 	function take(s: typeof st) {
 		if (!s) return;
+		taken = true;
 		mode = s.mode;
 		domain = s.own_domain ?? '';
 		server = s.server ?? '';
 		token = '';
 	}
 
+	async function reload() {
+		const s = await load_https();
+		if (!taken) take(s); // the first read that worked fills the form
+	}
+
 	onMount(async () => {
-		take(await load_https());
-		// while a certificate is on its way, follow it
+		await reload();
+		// while a certificate is on its way, a removal is still to be done,
+		// or the setting could not be read, follow it
 		timer = setInterval(() => {
-			if (document.visibilityState === 'visible' && https.status?.state === 'working') void load_https();
+			if (document.visibilityState !== 'visible') return;
+			if (https.failed || !https.status || https.status.state === 'working' || (https.status.cleanup?.length ?? 0) > 0) void reload();
 		}, 5000);
 	});
 	onDestroy(() => clearInterval(timer));
@@ -43,7 +55,14 @@
 		saving = true;
 		error = '';
 		try {
-			take(await save_https({ mode, domain: domain.trim(), server: server.trim(), token: token.trim() }));
+			const res = await save_https({ mode: mode as HTTPSMode, domain: domain.trim(), server: server.trim(), token: token.trim() });
+			take(res);
+			// this page's HTTPS address went away with the change: go on at
+			// the device's plain address, signed in there
+			if (res.move?.url) {
+				if (res.move.public) move_public = res.move.url;
+				else location.replace(res.move.url);
+			}
 		} catch (e) {
 			error = (e as Error).message;
 		} finally {
@@ -91,7 +110,24 @@
 		{/if}
 		{#if st.state === 'error' && st.error}
 			<div class="row"><span class="grow muted small">{st.error}</span></div>
+		{:else if st.ready && st.error}
+			<div class="row"><span class="grow warn">{t('https.renew_failed', { error: st.error })}</span></div>
 		{/if}
+	{/if}
+	{#each st?.cleanup ?? [] as c (c.what)}
+		<div class="row"><span class="grow warn">{t('https.cleanup_left', { what: c.what, error: c.error ?? '' })}</span></div>
+	{/each}
+	{#if !st && https.failed}
+		<div class="row">
+			<span class="grow warn">{t('https.load_failed')}</span>
+			<button class="btn" onclick={reload}>{t('https.retry')}</button>
+		</div>
+	{/if}
+	{#if move_public}
+		<div class="row">
+			<span class="grow warn">{t('https.move_public', { url: move_public.replace(/\/q\/.*$/, '') })}</span>
+			<button class="btn" onclick={() => location.replace(move_public)}>{t('https.move_open')}</button>
+		</div>
 	{/if}
 	{#if mode === 'domain'}
 		<label class="row">

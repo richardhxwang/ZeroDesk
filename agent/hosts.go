@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +23,9 @@ import (
 // origin. ZeroDesk therefore answers only to its own names: localhost and
 // loopback addresses, the device's current IP addresses, its hostname and
 // <hostname>.local, zagent.local, zerodesk.local while this device holds it
-// (lanname.go), its own secure-address names (<id>.<domain> and
+// (lanname.go), the router's internet address while it forwards the port
+// here (portmap.go), its Tailscale name as tailscaled reports it, its own
+// secure-address names (<id>.<domain> and
 // <label>.<id>.<domain>, https_names.go), and names the owner adds in Settings (for a reverse proxy or
 // a custom domain).
 //
@@ -109,10 +113,18 @@ func (hp *hostPolicy) allowed(host string) bool {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == zagentHost || lanName.holdsName(host) || httpsNames.allows(host) {
 		return true
 	}
+	if strings.HasSuffix(host, ".ts.net") && tailnetName.is(host) {
+		return true
+	}
 	hp.mu.Lock()
 	defer hp.mu.Unlock()
 	if ip := net.ParseIP(host); ip != nil {
 		if ip.IsLoopback() || hp.localIPsLocked()[ip.String()] {
+			return true
+		}
+		// the router's internet address while it forwards ZeroDesk's port
+		// here (portmap.go): http://<that address>:<port> reaches this device
+		if wan, _ := mappedAddress(); wan != nil && wan.Equal(ip) {
 			return true
 		}
 		host = ip.String() // also matched against addresses added in Settings
@@ -126,6 +138,48 @@ func (hp *hostPolicy) allowed(host string) bool {
 		}
 	}
 	return false
+}
+
+// mappedAddress is portMappedAddress (a variable for tests).
+var mappedAddress = portMappedAddress
+
+// ---- the device's Tailscale name ----
+//
+// Settings › Connectors › Tailscale shows the device's MagicDNS name
+// (<machine>.<tailnet>.ts.net); the guard accepts exactly the name
+// tailscaled reports for this device. It is asked at most every
+// tailnetNameEvery, when a request for a .ts.net name arrives.
+
+const (
+	tailnetNameEvery = 30 * time.Second
+	tailnetNameWait  = 3 * time.Second
+)
+
+var tailnetName = &tailnetNamer{lookup: func(ctx context.Context) (string, error) {
+	st, err := tsStatus(ctx)
+	return st.DNSName, err
+}}
+
+type tailnetNamer struct {
+	mu     sync.Mutex
+	name   string
+	at     time.Time
+	lookup func(ctx context.Context) (string, error)
+}
+
+func (t *tailnetNamer) is(host string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.at.IsZero() || time.Since(t.at) >= tailnetNameEvery {
+		ctx, cancel := context.WithTimeout(context.Background(), tailnetNameWait)
+		name, err := t.lookup(ctx)
+		cancel()
+		if err != nil {
+			name = ""
+		}
+		t.name, t.at = strings.TrimSuffix(strings.ToLower(name), "."), time.Now()
+	}
+	return t.name != "" && host == t.name
 }
 
 func (hp *hostPolicy) list() []string {
@@ -245,6 +299,9 @@ func (s *server) guard(next http.Handler) http.Handler {
 			http.Error(w, "ZeroDesk does not answer to this name. Add it in Settings › General › Names.", http.StatusMisdirectedRequest)
 			return
 		}
+		if lanName.holdsName(hostOnly(r.Host)) && redirectFromSharedName(w, r) {
+			return
+		}
 		// /x/ on ZeroDesk's own names is web-app content: its sandboxed
 		// frames send Origin "null", and every request there is checked
 		// against its capability. On zagent.local the same path goes to
@@ -258,6 +315,39 @@ func (s *server) guard(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// redirectFromSharedName sends a page opened at zerodesk.local on to this
+// device's own address, before anyone signs in (lanname.go). API calls and
+// WebSockets are left alone: scripts using the access token keep working,
+// and a session cookie is not accepted there anyway.
+func redirectFromSharedName(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead || upgradesToWebSocket(r) {
+		return false
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/ws/") {
+		return false
+	}
+	addr, ok := lanName.heldAddr()
+	if !ok {
+		return false
+	}
+	// the cookie a browser got here before this version goes away
+	if _, err := r.Cookie(sessionCookie); err == nil {
+		clearCookie(w, sessionCookie)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	host := addr.String()
+	if addr.Is6() {
+		host = "[" + host + "]"
+	}
+	// the port the connection came in on (the Host header may leave it out)
+	port := portOf(r.Host)
+	if la, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok && la.Port != 0 {
+		port = portOf(net.JoinHostPort("x", strconv.Itoa(la.Port)))
+	}
+	http.Redirect(w, r, "http://"+host+port+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+	return true
 }
 
 // ---- Settings › General › Names ----

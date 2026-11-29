@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,12 +40,45 @@ func (s *server) handleHTTPSPut(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
+	// a browser on the secure address that this change takes away
+	onName := r.TLS != nil && httpsNames.allows(requestHost(r))
 	err := s.https.apply(r.Context(), httpsSettings{Mode: body.Mode, Domain: body.Domain, Server: body.Server}, body.Token)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.https.status())
+	st := s.https.status()
+	if rec, _ := sessionFrom(r); onName && rec.ID != "" && !httpsNames.allows(requestHost(r)) {
+		st.Move = s.moveToPlain(r, rec.ID)
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// httpsMove is where a browser goes when its HTTPS address went away with a
+// change of mode: the device's plain address, signed in there with a
+// hand-off key. Public is true when that address is on the internet (the
+// browser should ask first: the connection is not encrypted there).
+type httpsMove struct {
+	URL    string `json:"url"`
+	Public bool   `json:"public"`
+}
+
+// moveToPlain hands the session over to http://<the address this
+// connection arrived at>:<its port>, which keeps working in every mode.
+func (s *server) moveToPlain(r *http.Request, session string) *httpsMove {
+	la, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	ta, ok := la.(*net.TCPAddr)
+	if !ok || ta.IP == nil {
+		return nil
+	}
+	a, ok := netip.AddrFromSlice(ta.IP)
+	if !ok {
+		return nil
+	}
+	a = a.Unmap()
+	target := net.JoinHostPort(a.String(), strconv.Itoa(ta.Port))
+	key := s.handoffs.mint(session, "http", target, time.Now())
+	return &httpsMove{URL: "http://" + target + qrLoginPrefix + key, Public: reportClass(a) >= 2}
 }
 
 // ---- HTTP → HTTPS: one-time hand-off keys ----
@@ -58,6 +92,8 @@ const handoffLifetime = 60 * time.Second
 
 type handoffKey struct {
 	parent  string
+	scheme  string // "https": HTTP → HTTPS; "http": back to the plain address
+	target  string // hostPortKey of the address it was made for
 	expires time.Time
 }
 
@@ -66,7 +102,9 @@ type handoffStore struct {
 	keys map[string]handoffKey
 }
 
-func (h *handoffStore) mint(parent string, now time.Time) string {
+// mint makes a key for the session parent, to be used only at
+// scheme://target (host:port).
+func (h *handoffStore) mint(parent, scheme, target string, now time.Time) string {
 	b := make([]byte, 20)
 	_, _ = rand.Read(b)
 	k := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
@@ -80,12 +118,12 @@ func (h *handoffStore) mint(parent string, now time.Time) string {
 			delete(h.keys, key)
 		}
 	}
-	h.keys[k] = handoffKey{parent: parent, expires: now.Add(handoffLifetime)}
+	h.keys[k] = handoffKey{parent: parent, scheme: scheme, target: hostPortKey(scheme, target), expires: now.Add(handoffLifetime)}
 	return k
 }
 
-// take returns the session that minted key and forgets the key.
-func (h *handoffStore) take(key string, now time.Time) (string, bool) {
+// take returns what key was made for and forgets the key.
+func (h *handoffStore) take(key string, now time.Time) (handoffKey, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var found string
@@ -96,11 +134,11 @@ func (h *handoffStore) take(key string, now time.Time) (string, bool) {
 		}
 	}
 	if found == "" {
-		return "", false
+		return handoffKey{}, false
 	}
-	parent := h.keys[found].parent
+	hk := h.keys[found]
 	delete(h.keys, found)
-	return parent, ok
+	return hk, ok
 }
 
 func (s *server) handleHandoff(w http.ResponseWriter, r *http.Request) {
@@ -118,18 +156,36 @@ func (s *server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the secure address is not ready"})
 		return
 	}
-	key := s.handoffs.mint(rec.ID, time.Now())
+	u, err := url.Parse(v.URL)
+	if err != nil || u.Host == "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "the secure address is not ready"})
+		return
+	}
+	key := s.handoffs.mint(rec.ID, "https", u.Host, time.Now())
 	writeJSON(w, http.StatusOK, map[string]string{"url": v.URL + strings.TrimPrefix(qrLoginPrefix, "/") + key, "check": v.URL + "api/hello"})
 }
 
-// signInWithHandoff is the /q/<key> path for a hand-off key.
+// signInWithHandoff is the /q/<key> path for a hand-off key. The key works
+// once, only on the address and with the scheme it was made for (TLS for
+// https), and only while the session that asked for it is still signed in
+// (checked together with the creation of the new session).
 func (s *server) signInWithHandoff(w http.ResponseWriter, r *http.Request, key string) bool {
-	parent, ok := s.handoffs.take(key, time.Now())
-	if !ok || s.sessions == nil || !s.sessions.has(parent) {
+	hk, ok := s.handoffs.take(key, time.Now())
+	if !ok || s.sessions == nil {
 		return false
 	}
-	if err := s.startSession(w, r, "handoff"); err != nil {
-		log.Printf("https: hand-off sign-in: %v", err)
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if hk.target == "" || scheme != hk.scheme || hostPortKey(scheme, r.Host) != hk.target {
+		log.Printf("https: hand-off key used on %q, not on the secure address it was made for", r.Host)
+		return false
+	}
+	if _, err := s.issueSessionAfter(w, r, "handoff", hk.parent); err != nil {
+		if !errors.Is(err, errNoParent) {
+			log.Printf("https: hand-off sign-in: %v", err)
+		}
 		return false
 	}
 	return true
@@ -180,12 +236,15 @@ func (s *server) handleCodeSignin(w http.ResponseWriter, r *http.Request) {
 
 // vaultEntry is one device as zerodesk.cc keeps it in "Your devices".
 type vaultEntry struct {
-	V      int    `json:"v,omitempty"`
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	URL    string `json:"url"`
-	Token  string `json:"token"`
-	Public bool   `json:"public"`
+	V    int    `json:"v,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	// URLs: url first, then the device's other HTTPS addresses (a home
+	// network and Tailscale, say), so the device can be opened from either
+	URLs   []string `json:"urls,omitempty"`
+	Token  string   `json:"token"`
+	Public bool     `json:"public"`
 }
 
 func encodeFragment(v any) string {
@@ -216,7 +275,7 @@ func (s *server) handleAddToDevices(w http.ResponseWriter, r *http.Request) {
 	tok := s.token
 	s.tokenMu.RUnlock()
 	host, _ := os.Hostname()
-	writeJSON(w, http.StatusOK, map[string]string{"url": addToDevicesURL(v.Entry, vaultEntry{ID: v.ID, Name: host, URL: v.URL, Token: tok, Public: v.Public != "" && v.Host == v.Public})})
+	writeJSON(w, http.StatusOK, map[string]string{"url": addToDevicesURL(v.Entry, vaultEntry{ID: v.ID, Name: host, URL: v.URL, URLs: v.URLs, Token: tok, Public: v.Public != "" && v.Host == v.Public})})
 }
 
 // connectFragment is what zerodesk.cc puts after q/connect#c=.
