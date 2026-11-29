@@ -49,6 +49,7 @@ type Server struct {
 	Log          *slog.Logger
 	Now          func() time.Time
 	InstallURL   string // target of GET /install; "" answers 404
+	Site         string // the page's origin, e.g. https://zerodesk.cc; default https://<Namer.Domain>
 	IssuerID     string // the CA directory; a stored chain is re-delivered only from the same one
 	// Probe reports whether a TLS server answers at addr (3 s). It
 	// sends nothing beyond a TLS ClientHello and logs nothing.
@@ -60,6 +61,8 @@ type Server struct {
 	codeGetLimit  *limiter
 	codes         *codeStore
 	page          staticPage
+	agentDoc      []byte // /install/agent.md as this deployment serves it
+	llmsDoc       []byte // /llms.txt
 
 	// Vaults, passkeys and the relay (zerodesk.cc identity).
 	WebAuthn           *webauthn.WebAuthn // nil disables passkeys
@@ -108,6 +111,10 @@ func (s *Server) init() {
 	s.relayPutLimit = newLimiter(relayPutPerHour, time.Hour)
 	s.relayGetLimit = newLimiter(relayGetPerHour, time.Hour)
 	s.page = loadPage(s.Namer.Domain)
+	if s.Site == "" {
+		s.Site = "https://" + s.Namer.Domain
+	}
+	s.agentDoc, s.llmsDoc = agentDocFor(s.Namer.Domain, s.Site)
 	s.acmeSem = make(chan struct{}, maxConcurrentACME)
 	s.inFlight = map[string]bool{}
 	s.dummyHash = sha256.Sum256([]byte("zerodesk-cert: no such device"))
@@ -192,9 +199,9 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) string {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		} else if path == "/llms.txt" {
-			serveText(w, "text/plain; charset=utf-8", llmsTxt)
+			serveText(w, "text/plain; charset=utf-8", s.llmsDoc)
 		} else {
-			serveText(w, "text/markdown; charset=utf-8", agentMD)
+			serveText(w, "text/markdown; charset=utf-8", s.agentDoc)
 		}
 		return path
 	}

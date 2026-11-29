@@ -16,7 +16,7 @@ Follow these steps exactly. Ask the user before doing anything this page does no
 ## What you need from the user
 
 - **The device's SSH address**, as above.
-- **A claim:** a one-time code that zerodesk.cc generated in the user's browser on the "Add a device" page (https://zerodesk.cc/add). It is 16 characters, shown as four groups of four. Use only the claim the user gives you. It works once and expires 24 hours after it was made. If the user has none, ask them to open https://zerodesk.cc/add, choose "Linux / VPS", and copy the prompt or command from there.
+- **A claim:** a one-time code that the "Add a device" page (https://zerodesk.cc/add) generated in the user's browser. It is 16 characters, shown as four groups of four. Use only the claim the user gives you. It works once and expires 24 hours after it was made. If the user has none, ask them to open https://zerodesk.cc/add, choose "Linux / VPS", and copy the prompt or command from there.
 - **Optional secrets**, only if the user gives them: a Tailscale auth key, a Cloudflare Tunnel token, or a Cloudflare DNS token.
 
 ## Install
@@ -29,7 +29,9 @@ ssh -t root@<device IP> 'curl -fsSL https://zerodesk.cc/install | sudo sh -s -- 
 
 Type it directly; do not save it in a script or file. When logged in as root, `sudo` can be left out.
 
-`https://zerodesk.cc/install` redirects to the installer in ZeroDesk's latest GitHub release. If zerodesk.cc cannot be reached, use that URL directly:
+The claim and any key or token in this command stay in the shell history wherever an interactive shell ran it: on the device, when the user pastes it into an SSH session or web console; on the user's computer, when it is typed into a terminal there. (A command you run through a non-interactive shell is not saved in a history.) The installer moves the values into files only the ZeroDesk account can read, but it cannot remove that line. Tell the user so, and how to clear it in bash: `history | tail` shows the line's number, `history -d <number>` deletes it, and `history -w` saves the change. In zsh, delete the line from `~/.zsh_history`.
+
+`https://zerodesk.cc/install` redirects to the installer in ZeroDesk's latest GitHub release. If https://zerodesk.cc cannot be reached, use that URL directly:
 
 ```sh
 ssh -t root@<device IP> 'curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/latest/download/install.sh | sudo sh -s -- --claim <claim> --yes'
@@ -102,9 +104,9 @@ The values in angle brackets above are placeholders. Read the real values from t
 | 4 | `package_installed` | ZeroDesk is already installed from a distribution package (`zerodesk-linux`) | Do not force it; tell the user to upgrade with the package manager |
 | 5 | `service_failed` | Installed, but the service did not start | Run `journalctl -u zerodesk -n 50` on the device and report it |
 | 6 | `cert_timeout` | Running, but HTTPS was not ready in time; an HTTP link is printed | Report the link; HTTPS usually follows within minutes |
-| 7 | `signin_failed` | Running, but no sign-in link could be made | Run `zerodesk -signin-link` on the device once; if it fails too, report its message |
+| 7 | `signin_failed` | Running, but no sign-in link could be made | Run `sudo zerodesk -signin-link` on the device once (on a CardputerZero: `sudo zerodesk-cp0 -signin-link`); if it fails too, report its message |
 | 8 | `options_failed` | The values given (`--https`, `--claim`, keys or tokens) could not be stored for the account; ZeroDesk was not started | Report the message above the lines; do not retry with the values printed anywhere |
-| 9 | `tunnel_failed` | Running and signed in, but `cloudflared` (needed for `--cloudflare-tunnel-token`) could not be installed | Report it; the user can install it later in Settings › Connectors › Cloudflare Tunnel |
+| 9 | `tunnel_failed` | The service runs and a sign-in link was made, but `cloudflared` (needed for `--cloudflare-tunnel-token`) could not be installed | Report it, with the sign-in link; the user can install it later in Settings › Connectors › Cloudflare Tunnel |
 
 `ZERODESK_STATUS=ok` comes only with exit status 0.
 
@@ -113,7 +115,7 @@ The values in angle brackets above are placeholders. Read the real values from t
 Tell the user, in a few lines:
 
 1. Whether the install worked (`ZERODESK_STATUS`).
-2. The sign-in link (`ZERODESK_SIGNIN_URL`), and that it works once within 10 minutes. If they used a claim, the zerodesk.cc tab they left open signs them in by itself.
+2. The sign-in link (`ZERODESK_SIGNIN_URL`), and that it works once within 10 minutes. If they used a claim, the browser tab they left open on https://zerodesk.cc/add signs them in by itself.
 3. Reachability. If `ZERODESK_REACHABLE=no` on a cloud server, the provider's firewall (security group) blocks the port. Tell the user to allow **inbound TCP 8686** in their provider's console. You cannot do this from inside the server.
 4. Any `ZERODESK_ERROR` code and the message above it.
 
@@ -122,15 +124,15 @@ Tell the user, in a few lines:
 If the user needs to sign in again (the link expired, or they are on another computer), run on the device:
 
 ```sh
-ssh root@<device IP> 'zerodesk -signin-link'    # a one-time link, 10 minutes, works once
-ssh root@<device IP> 'zerodesk -signin-code'    # a code for https://zerodesk.cc, and a one-time link
+ssh -t root@<device IP> 'sudo zerodesk -signin-link'    # a one-time link, 10 minutes, works once
+ssh -t root@<device IP> 'sudo zerodesk -signin-code'    # a code for https://zerodesk.cc, and a one-time link
 ```
 
-Run as root (or with `sudo`), these act for the account ZeroDesk runs as. Give the user the link or code; do not open it yourself.
+On a CardputerZero the command is `zerodesk-cp0` instead of `zerodesk`; logged in as root, `sudo` can be left out. Run as root (or with `sudo`), these act for the account ZeroDesk runs as; run without `sudo` by another account, they do not. Give the user the link or code; do not open it yourself.
 
 ## Safety rules
 
-- Never print, log, echo back or store the claim, auth keys or tokens anywhere except in the single install command. Do not put them in files, scripts, commit messages or your summary.
+- Never print, log, echo back or store the claim, auth keys or tokens anywhere except in the single install command. Do not put them in files, scripts, commit messages or your summary. The install command itself stays in the shell history (see "Install").
 - Do not disable a firewall. The installer opens only TCP 8686 in ufw or firewalld when they are active; do not open anything else.
 - Do not reboot the host, and do not stop or remove other services, without asking the user first.
 - Do not change SSH settings, users or passwords.
