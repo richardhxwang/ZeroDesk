@@ -1019,6 +1019,58 @@ newroot; unit_tar
 runpkg deb-postinst configure
 check "deb postinst: a migration that works: the package's service is set up and started" eval 'rc_is 0 && has "$R/calls" "systemctl enable" && [ ! -e "$R/$U" ]'
 
+# --- r7-B6: a run is committed only once what install.sh stored is out of
+# what is kept; a failed removal (a full disk) never arms the claim again
+mkdir -p "$tmp/bin-full"
+realmktemp=$(command -v mktemp)
+printf '#!/bin/sh\n[ -e "$R/full" ] && case "$*" in *fbstate/*) echo "mktemp: No space left on device" >&2; exit 1 ;; esac\nexec %s "$@"\n' "$realmktemp" > "$tmp/bin-full/mktemp"; chmod +x "$tmp/bin-full/mktemp"
+fbfull() { # fbrun with mktemp in the state folder failing while $R/full exists
+	( PATH=$tmp/bin-full:$tmp/bin-fb:$stubs:$PATH ZD_BOOT_TXT=$R/boot/zerodesk.txt ZD_FIRSTBOOT_LOG=$R/fb.log ZD_FIRSTBOOT_STATE=$R/fbstate \
+	  ZD_FIRSTBOOT_TRIES=1 ZD_FIRSTBOOT_BIN=$R/agent ZD_RELEASE_URL=$1 sh "$fb"; echo "rc=$?" ) > "$R/out" 2>&1
+}
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\ntailscale_authkey=%s\nhttps=off\n' "$SECRET_CLAIM" "$SECRET_TS" > "$R/boot/zerodesk.txt"
+# (install.sh fills the disk once it has written its result)
+fbrel 8 "claim tailscale_authkey"
+sed -i.bak -e '$d' "$R/fbrel/install.sh"; printf 'touch "%s/full"\nexit 8\n' "$R" >> "$R/fbrel/install.sh"
+fbfull "file://$R/fbrel"
+check "first boot: install.sh stored the claim, then the disk is full: what is kept cannot be changed, so inflight stays (the claim is still in options)" \
+	eval 'rc_is 8 && [ -e "$R/fbstate/inflight" ] && has "$R/fbstate/options" "claim=" && has "$R/fb.log" "cannot all be taken out"'
+fbrel 0 "tailscale_authkey https"; fbfull "file://$R/fbrel"
+check "first boot run again, disk still full: the claim cannot be taken out, so nothing runs (install.sh not run again)" \
+	eval 'rc_is 1 && [ "$(grep -c . "$R/fb-runs")" = 1 ] && [ -e "$R/fbstate/inflight" ] && has "$R/fb.log" "nothing is run until it can"'
+rm -f "$R/full"; : > "$R/fb-opts"; fbfull "file://$R/fbrel"
+check "first boot run again with space: the claim is taken out first, install.sh gets the rest, never the claim" \
+	eval 'rc_is 0 && [ "$(grep -c . "$R/fb-runs")" = 2 ] && hasnt "$R/fb-opts" "claim=" && has "$R/fb-opts" "tailscale_authkey=" && [ ! -e "$R/fbstate" ]'
+
+# --- r7 (new): a stored tunnel token gets cloudflared, also when install.sh
+# stopped before installing it, until it is installed
+newroot
+mkdir -p "$R/boot"; printf 'cloudflare_tunnel_token=%s\nhttps=domain\ndomain=example.com\ncloudflare_dns_token=%s\n' "$SECRET_CF" "$SECRET_DNS" > "$R/boot/zerodesk.txt"
+fbrel 8 "cloudflare_tunnel_token"; fbrun "file://$R/fbrel"
+check "first boot: the tunnel token is stored, the mode is not (8): the token is out of options, noted as stored" \
+	eval 'rc_is 8 && hasnt "$R/fbstate/options" "cloudflare_tunnel_token=" && has "$R/fbstate/options" "https=domain" && [ -e "$R/fbstate/tunnel" ]'
+fbagent 1; : > "$R/calls"; fbrel 0 "https domain cloudflare_dns_token"; fbrun "file://$R/fbrel"
+check "first boot run again: install.sh (without the token) succeeds, then cloudflared is installed by the agent; it fails: 9, only cloudflared left" \
+	eval 'rc_is 9 && hasnt "$R/fb-opts" "cloudflare_tunnel_token=" && has "$R/calls" "agent -install-cloudflared" && [ "$(cat "$R/fbstate/stage")" = cloudflared ] && [ -e "$R/fbstate/tunnel" ] && [ ! -e "$R/fbstate/options" ]'
+fbagent 0; : > "$R/calls"; fbrun "file://$R/github-unreachable"
+check "first boot run again with GitHub unreachable: only cloudflared is left, so it is installed without the GitHub check; done" \
+	eval 'rc_is 0 && has "$R/calls" "agent -install-cloudflared" && [ "$(grep -c . "$R/fb-runs")" = 2 ] && [ ! -e "$R/fbstate" ]'
+newroot
+mkdir -p "$R/boot"; printf 'cloudflare_tunnel_token=%s\nhttps=off\n' "$SECRET_CF" > "$R/boot/zerodesk.txt"
+fbrel 8 "cloudflare_tunnel_token"; fbrun "file://$R/fbrel"
+fbagent 0; : > "$R/calls"; fbrel 0 "https"; fbrun "file://$R/fbrel"
+check "first boot run again, cloudflared installs at once: done, nothing kept" \
+	eval 'rc_is 0 && has "$R/calls" "agent -install-cloudflared" && [ ! -e "$R/fbstate" ]'
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+fbagent 0; fbrel 0 "claim"; fbrun "file://$R/fbrel"
+check "first boot without a tunnel token: cloudflared is not asked for" eval 'rc_is 0 && hasnt "$R/calls" "install-cloudflared" && [ ! -e "$R/fbstate" ]'
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+fbrun "file://$R/no-network"
+check "first boot without network: the log gives the tries and the time it waited" eval 'rc_is 1 && has "$R/fb.log" "no network after 1 tries (1 min)"'
+
 # --- 13 (live): the generated restart script waits for a held dpkg lock
 if [ "$(id -u)" = 0 ] && [ -d /proc/self/fd ] && [ -d /var/lib/dpkg ]; then
 	R=$tmp/live; mkdir -p "$R/bin"; export R
