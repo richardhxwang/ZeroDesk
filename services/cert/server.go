@@ -107,7 +107,7 @@ func (s *Server) init() {
 	s.relayPostLimit = newLimiter(relayPostPerHour, time.Hour)
 	s.relayPutLimit = newLimiter(relayPutPerHour, time.Hour)
 	s.relayGetLimit = newLimiter(relayGetPerHour, time.Hour)
-	s.page = loadPage()
+	s.page = loadPage(s.Namer.Domain)
 	s.acmeSem = make(chan struct{}, maxConcurrentACME)
 	s.inFlight = map[string]bool{}
 	s.dummyHash = sha256.Sum256([]byte("zerodesk-cert: no such device"))
