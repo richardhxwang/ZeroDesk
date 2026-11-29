@@ -341,14 +341,15 @@ type httpsManager struct {
 
 	stepMu sync.Mutex // one step (or mode switch) at a time
 
-	mu            sync.Mutex
-	set           httpsSettings
-	lastErr       string
-	failures      int
-	nextTry       time.Time // after a failure
-	nextCertTry   time.Time // after a 429 with retry_after
-	lastClaimPost time.Time
-	claim         *claimState
+	mu              sync.Mutex
+	set             httpsSettings
+	lastErr         string
+	failures        int
+	nextTry         time.Time // after a failure
+	nextCertTry     time.Time // after a 429 with retry_after
+	lastClaimPost   time.Time
+	lastClaimLookup string // the claim posted last
+	claim           *claimState
 }
 
 func newHTTPSManager(dir string) *httpsManager {
@@ -640,20 +641,21 @@ func (m *httpsManager) ensureCert(now time.Time, id, domain string, issue func(c
 	return nil
 }
 
-// postClaim keeps the installer's claim code posted while it is unused.
+// postClaim keeps the installer's claim code posted while it is unused; a
+// new claim (`zerodesk -claim`) is posted at once.
 func (m *httpsManager) postClaim(ctx context.Context, now time.Time) {
-	m.mu.Lock()
-	due := now.Sub(m.lastClaimPost) >= claimPostEvery || now.Before(m.lastClaimPost)
-	m.mu.Unlock()
-	if !due {
-		return
-	}
 	v := loadHTTPSView(m.dir, now)
 	if !v.Ready || v.CodeService == "" {
 		return
 	}
 	keys, ok := m.claim.derived(now)
 	if !ok {
+		return
+	}
+	m.mu.Lock()
+	due := keys.Lookup != m.lastClaimLookup || now.Sub(m.lastClaimPost) >= claimPostEvery || now.Before(m.lastClaimPost)
+	m.mu.Unlock()
+	if !due {
 		return
 	}
 	blob, err := sealBlob(keys.EncKey, v.URL, nil)
@@ -667,7 +669,7 @@ func (m *httpsManager) postClaim(ctx context.Context, now time.Time) {
 		return
 	}
 	m.mu.Lock()
-	m.lastClaimPost = now
+	m.lastClaimPost, m.lastClaimLookup = now, keys.Lookup
 	m.mu.Unlock()
 }
 
