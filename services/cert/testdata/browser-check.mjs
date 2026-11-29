@@ -1113,10 +1113,12 @@ const syncEnded = (page) => page.evaluate(() => new Promise((r) => window.addEve
     await X.page.goto(base + '/');
     await X.page.waitForSelector('#dev-list li a', { timeout: 10000 });
     await X.page.click('#dev-list li a');
-    await Promise.race([first, new Promise((r) => setTimeout(r, 5000))]);
-    return { X, seen };
+    // The first address must really be under check before anything is done.
+    const probed = await Promise.race([first.then(() => true), new Promise((r) => setTimeout(() => r(false), 5000))]);
+    return { X, seen: Object.assign(seen, { probed: probed && seen.includes(lan + 'api/hello') }) };
   };
   const notOpened = async (X, seen) => {
+    if (!seen.probed) return false; // the first check never happened: nothing was tested
     await X.page.waitForTimeout(4500);
     return new URL(X.page.url()).origin === new URL(base).origin && !seen.some((u) => u.startsWith(ts));
   };
