@@ -370,36 +370,99 @@ func TestHandoffKeyWorksOnceForItsSession(t *testing.T) {
 	s := newTestServer(t)
 	_, rec, _ := s.sessions.create(nil, "token")
 	now := time.Now()
-	k := s.handoffs.mint(rec.ID, now)
+	const target = "192-168-1-23.abcdefghijkl.zerodesk.cc:8686"
+	k := s.handoffs.mint(rec.ID, target, now)
 	if _, ok := s.handoffs.take("nope", now); ok {
 		t.Fatal("unknown key accepted")
 	}
-	if p, ok := s.handoffs.take(k, now); !ok || p != rec.ID {
+	if hk, ok := s.handoffs.take(k, now); !ok || hk.parent != rec.ID {
 		t.Fatal("key refused")
 	}
 	if _, ok := s.handoffs.take(k, now); ok {
 		t.Fatal("key used twice")
 	}
-	old := s.handoffs.mint(rec.ID, now)
+	old := s.handoffs.mint(rec.ID, target, now)
 	if _, ok := s.handoffs.take(old, now.Add(handoffLifetime)); ok {
 		t.Fatal("expired key accepted")
 	}
 
-	// through /q/<key>: signs in once, and not after the parent signed out
-	k = s.handoffs.mint(rec.ID, time.Now())
+	// through /q/<key> on the secure address: signs in once, and not after
+	// the parent signed out
+	req := func(host string, secure bool) *http.Request {
+		r := httptest.NewRequest("GET", "https://"+host+"/q/x", nil)
+		r.Host = host
+		if secure {
+			r.TLS = &tls.ConnectionState{}
+		} else {
+			r.TLS = nil
+		}
+		return r
+	}
+	k = s.handoffs.mint(rec.ID, target, time.Now())
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest("GET", "/q/"+k, nil)
-	r.SetPathValue("key", k)
-	if !s.signInWithHandoff(w, r, k) || !strings.Contains(w.Header().Get("Set-Cookie"), sessionCookie) {
+	if !s.signInWithHandoff(w, req(target, true), k) || !strings.Contains(w.Header().Get("Set-Cookie"), sessionCookie) {
 		t.Fatal("hand-off did not sign in")
 	}
-	if s.signInWithHandoff(httptest.NewRecorder(), r, k) {
+	if s.signInWithHandoff(httptest.NewRecorder(), req(target, true), k) {
 		t.Fatal("hand-off key worked twice")
 	}
-	k = s.handoffs.mint(rec.ID, time.Now())
+	k = s.handoffs.mint(rec.ID, target, time.Now())
 	s.sessions.revoke(rec.ID)
-	if s.signInWithHandoff(httptest.NewRecorder(), r, k) {
+	if s.signInWithHandoff(httptest.NewRecorder(), req(target, true), k) {
 		t.Fatal("hand-off worked after its session signed out")
+	}
+}
+
+// The key is for the HTTPS address it was made for: not over plain HTTP,
+// not on another name of this device.
+func TestHandoffKeyOnlyOnItsSecureAddress(t *testing.T) {
+	s := newTestServer(t)
+	_, rec, _ := s.sessions.create(nil, "token")
+	const target = "192-168-1-23.abcdefghijkl.zerodesk.cc:8686"
+	try := func(host string, secure bool) bool {
+		k := s.handoffs.mint(rec.ID, target, time.Now())
+		r := httptest.NewRequest("GET", "/q/"+k, nil)
+		r.Host = host
+		if secure {
+			r.TLS = &tls.ConnectionState{}
+		}
+		w := httptest.NewRecorder()
+		ok := s.signInWithHandoff(w, r, k)
+		if !ok && strings.Contains(w.Header().Get("Set-Cookie"), sessionCookie) {
+			t.Fatalf("refused but set a cookie on %s", host)
+		}
+		return ok
+	}
+	if try(target, false) {
+		t.Fatal("hand-off accepted over plain HTTP")
+	}
+	if try("192.168.1.23:8686", true) {
+		t.Fatal("hand-off accepted on another name")
+	}
+	if try("192-168-1-23.abcdefghijkl.zerodesk.cc:9999", true) {
+		t.Fatal("hand-off accepted on another port")
+	}
+	if !try("192-168-1-23.ABCDEFGHIJKL.zerodesk.cc:8686", true) {
+		t.Fatal("hand-off refused on its own address (any case)")
+	}
+	n := len(s.sessions.list())
+	// the new session does not end with the HTTP one
+	s.sessions.revoke(rec.ID)
+	if len(s.sessions.list()) != n-1 {
+		t.Fatal("the HTTPS session was signed out with the HTTP one")
+	}
+}
+
+// createAfter checks the prior session in the same step as the creation.
+func TestCreateAfterNeedsThePriorSession(t *testing.T) {
+	s := newTestServer(t)
+	_, rec, _ := s.sessions.create(nil, "token")
+	s.sessions.revoke(rec.ID)
+	if _, _, err := s.sessions.createAfter(nil, "handoff", rec.ID); !errors.Is(err, errNoParent) {
+		t.Fatalf("created after a signed-out session: %v", err)
+	}
+	if _, _, err := s.sessions.createAfter(nil, "handoff", ""); err == nil {
+		t.Fatal("created without a prior session")
 	}
 }
 

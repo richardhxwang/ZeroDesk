@@ -219,6 +219,22 @@ var (
 // createWith starts a session. parent, if set, must still be signed in and
 // the new session ends with it.
 func (st *sessionStore) createWith(r *http.Request, method, parent string) (string, sessionRec, error) {
+	return st.createChecked(r, method, parent, parent)
+}
+
+// createAfter starts a session only while prior is signed in, checked in
+// the same step as the creation (a sign-out cannot fall in between), but
+// does not tie the two: the new session lives on its own (HTTP → HTTPS).
+func (st *sessionStore) createAfter(r *http.Request, method, prior string) (string, sessionRec, error) {
+	if prior == "" {
+		return "", sessionRec{}, errNoParent
+	}
+	return st.createChecked(r, method, "", prior)
+}
+
+// createChecked starts a session recorded with parent, if alive (when not
+// "") is signed in.
+func (st *sessionStore) createChecked(r *http.Request, method, parent, alive string) (string, sessionRec, error) {
 	tok := randomHex(32)
 	now := st.now()
 	rec := &sessionRec{
@@ -244,14 +260,14 @@ func (st *sessionStore) createWith(r *http.Request, method, parent string) (stri
 	}
 	st.mu.Lock()
 	next, evicted := st.withoutLocked(func(rec *sessionRec) bool { return !now.Before(rec.ExpiresAt) })
-	if parent != "" {
-		alive := false
+	if alive != "" {
+		found := false
 		for _, p := range next {
-			if p.ID == parent {
-				alive = true
+			if p.ID == alive {
+				found = true
 			}
 		}
-		if !alive {
+		if !found {
 			st.mu.Unlock()
 			return "", sessionRec{}, errNoParent
 		}
@@ -427,10 +443,31 @@ func (s *server) issueSession(w http.ResponseWriter, r *http.Request, method, pa
 	if err != nil {
 		return sessionRec{}, err
 	}
+	signedIn(w, r, tok)
+	return rec, nil
+}
+
+// issueSessionAfter signs the browser behind r in while the session prior
+// is still signed in (sessionStore.createAfter).
+func (s *server) issueSessionAfter(w http.ResponseWriter, r *http.Request, method, prior string) (sessionRec, error) {
+	if s.sessions == nil {
+		return sessionRec{}, nil
+	}
+	s.credMu.Lock()
+	defer s.credMu.Unlock()
+	tok, rec, err := s.sessions.createAfter(r, method, prior)
+	if err != nil {
+		return sessionRec{}, err
+	}
+	signedIn(w, r, tok)
+	return rec, nil
+}
+
+// signedIn sets the new session's cookie and clears the old ones.
+func signedIn(w http.ResponseWriter, r *http.Request, tok string) {
 	setSessionCookie(w, tok)
 	clearCookie(w, legacyCookie)
 	clearCookie(w, noticeCookie)
-	return rec, nil
 }
 
 // startSession signs the browser behind r in (pairing, QR, Zagent hand-off
