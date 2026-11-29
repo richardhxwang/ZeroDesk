@@ -384,6 +384,7 @@ export const zh: Record<MsgKey, string> = {
 	'finder.kind': '种类',
 	'finder.folder': '文件夹',
 	'finder.new_folder': '新建文件夹',
+	'finder.open_retry': '无法打开应用。请检查网络连接后重新打开。',
 	'finder.upload': '上传',
 	'finder.download': '下载',
 	'finder.delete': '删除',

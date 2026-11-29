@@ -377,6 +377,7 @@ export const ja: Record<MsgKey, string> = {
 	'finder.kind': '種類',
 	'finder.folder': 'フォルダ',
 	'finder.new_folder': '新規フォルダ',
+	'finder.open_retry': 'アプリを開けませんでした。接続を確認して、もう一度開いてください。',
 	'finder.upload': 'アップロード',
 	'finder.download': 'ダウンロード',
 	'finder.delete': '削除',

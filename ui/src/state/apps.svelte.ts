@@ -77,16 +77,22 @@ export const web_windows = $state<Record<string, { title?: string }>>({});
 export const is_web_window = (id: AppID) => id.startsWith('web:');
 
 let web_loading: Promise<boolean> | null = null;
+/** The device answered, but not with a list: an agent from before web apps has no such route
+ * and its page fallback answers with HTML. Not set by a failed or unanswered request. */
+let web_unsupported = false;
 /** Reads the device's web apps; resolves to whether the list is known (a failure is retried on the next call). */
 export function load_web_apps(force = false): Promise<boolean> {
 	if (web_loading && !force) return web_loading;
 	web_loading = api<WebAppInfo[]>('/api/webapps')
 		.then((list) => {
+			if (!Array.isArray(list)) throw new SyntaxError('not a list');
 			for (const k of Object.keys(web_apps)) if (!list.some((a) => a.id === k)) delete web_apps[k];
 			for (const a of list) web_apps[a.id] = a;
+			web_unsupported = false;
 			return true;
 		})
-		.catch(() => {
+		.catch((e) => {
+			web_unsupported = e instanceof SyntaxError;
 			web_loading = null;
 			return false;
 		});
@@ -188,9 +194,11 @@ export function open_device_app(app: { id: string; name: string }) {
 	if (native) return open_app(native);
 	// an app with a web UI opens that: the list must be known before choosing
 	load_web_apps()
-		.then((known) => known || load_web_apps())
+		.then((known) => known || web_unsupported || load_web_apps())
 		.then((known) => {
-			// still unknown after a second try: the virtual screen, as an older device without web apps
+			// the virtual screen only when the list is known, or the device has none (older than
+			// web apps); a request that failed opens nothing, and opening the app again retries
+			if (!known && !web_unsupported) return notify('finder', app.name, t('finder.open_retry'));
 			const web = known ? web_for_device(app.id) : undefined;
 			if (web) return open_web_app(web.id);
 			const wid = `dev:${app.id}`;

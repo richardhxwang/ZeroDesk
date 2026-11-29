@@ -382,6 +382,7 @@ export const en = {
 	'finder.kind': 'Kind',
 	'finder.folder': 'Folder',
 	'finder.new_folder': 'New Folder',
+	'finder.open_retry': 'Couldn’t open the app. Check the connection and open it again.',
 	'finder.upload': 'Upload',
 	'finder.download': 'Download',
 	'finder.delete': 'Delete',
