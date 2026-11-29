@@ -53,6 +53,17 @@ type sessionRec struct {
 	CreatedAt      time.Time `json:"created_at"`
 	LastSeen       time.Time `json:"last_seen"`
 	ExpiresAt      time.Time `json:"expires_at"`
+
+	// Ancestors: ParentID, its parent and so on, nearest first: the
+	// sessions this one is signed out with. It is kept as a list so that a
+	// session in the middle can expire and be removed without cutting the
+	// ones after it off from the ones before it (A→B→C with B gone: signing
+	// A out still signs C out). Ids of sessions that are gone are dropped.
+	Ancestors []string `json:"ancestors,omitempty"`
+	// HandedFrom (handoff only): the same browser at its other origins,
+	// the sessions it was handed over from, nearest first, up to and
+	// including the first that is not itself a hand-off. Kept the same way.
+	HandedFrom []string `json:"handed_from,omitempty"`
 }
 
 type deviceIdentity struct {
@@ -120,6 +131,7 @@ func newSessionStore(dir string) (*sessionStore, error) {
 					st.byHash[rec.Hash] = rec
 				}
 			}
+			st.fillLineageLocked()
 		}
 	}
 	return st, nil
@@ -194,6 +206,8 @@ const handoffMethod = "handoff"
 // withoutLocked returns the session set minus the sessions drop selects and
 // every session that ends with a removed one, and the removed ids. revoked
 // says whether drop signs sessions out (true) or only removes expired ones.
+// The sessions left keep their lineage (Ancestors, HandedFrom) minus the
+// removed ids, in copies: st.byHash is not changed.
 func (st *sessionStore) withoutLocked(drop func(rec *sessionRec) bool, revoked bool, keep func(rec *sessionRec) bool) (map[string]*sessionRec, []string) {
 	next := make(map[string]*sessionRec, len(st.byHash))
 	gone := map[string]bool{} // removed id → signed out (true) or expired
@@ -207,16 +221,35 @@ func (st *sessionStore) withoutLocked(drop func(rec *sessionRec) bool, revoked b
 	for changed := true; changed; { // hand-offs of hand-offs
 		changed = false
 		for h, rec := range next {
-			signedOut, removed := gone[rec.ParentID]
-			if rec.ParentID == "" || !removed || keep != nil && keep(rec) {
+			if keep != nil && keep(rec) {
 				continue
 			}
-			if rec.Method == handoffMethod && !signedOut {
-				continue // the parent only lapsed
+			signedOut := gone[rec.ParentID]
+			for _, a := range rec.Ancestors { // also one removed earlier, in between
+				if gone[a] {
+					signedOut = true
+					break
+				}
+			}
+			if !signedOut {
+				_, lapsed := gone[rec.ParentID]
+				if rec.ParentID == "" || !lapsed || rec.Method == handoffMethod {
+					continue // a hand-off does not lapse with its parent
+				}
 			}
 			gone[rec.ID] = signedOut
 			delete(next, h)
 			changed = true
+		}
+	}
+	if len(gone) > 0 {
+		for h, rec := range next {
+			anc, from := withoutIDs(rec.Ancestors, gone), withoutIDs(rec.HandedFrom, gone)
+			if len(anc) != len(rec.Ancestors) || len(from) != len(rec.HandedFrom) {
+				cp := *rec
+				cp.Ancestors, cp.HandedFrom = anc, from
+				next[h] = &cp
+			}
 		}
 	}
 	ids := make([]string, 0, len(gone))
@@ -224,6 +257,66 @@ func (st *sessionStore) withoutLocked(drop func(rec *sessionRec) bool, revoked b
 		ids = append(ids, id)
 	}
 	return next, ids
+}
+
+// withoutIDs returns ids minus those in gone (ids itself if none is).
+func withoutIDs(ids []string, gone map[string]bool) []string {
+	n := 0
+	for _, id := range ids {
+		if _, ok := gone[id]; !ok {
+			n++
+		}
+	}
+	if n == len(ids) {
+		return ids
+	}
+	if n == 0 {
+		return nil
+	}
+	out := make([]string, 0, n)
+	for _, id := range ids {
+		if _, ok := gone[id]; !ok {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// lineage returns Ancestors and HandedFrom for a new session recorded with
+// parent p (nil: none) and method.
+func lineage(p *sessionRec, method string) (anc, from []string) {
+	if p == nil {
+		return nil, nil
+	}
+	anc = append([]string{p.ID}, p.Ancestors...)
+	if method == handoffMethod {
+		from = []string{p.ID}
+		if p.Method == handoffMethod {
+			from = append(from, p.HandedFrom...)
+		}
+	}
+	return anc, from
+}
+
+// fillLineageLocked gives sessions saved before Ancestors and HandedFrom
+// existed (only ParentID) their lineage, from the sessions loaded with them.
+func (st *sessionStore) fillLineageLocked() {
+	var walk func(rec *sessionRec, seen map[string]bool)
+	walk = func(rec *sessionRec, seen map[string]bool) {
+		if rec.ParentID == "" || rec.Ancestors != nil || seen[rec.ID] {
+			return
+		}
+		seen[rec.ID] = true
+		p := st.byIDLocked(rec.ParentID)
+		if p == nil {
+			return
+		}
+		walk(p, seen)
+		rec.Ancestors, rec.HandedFrom = lineage(p, rec.Method)
+	}
+	for _, rec := range st.byHash {
+		walk(rec, map[string]bool{})
+	}
 }
 
 // expiredAt selects the sessions that have expired at now.
@@ -298,6 +391,13 @@ func (st *sessionStore) createChecked(r *http.Request, method, parent, alive str
 		if !found {
 			st.mu.Unlock()
 			return "", sessionRec{}, errNoParent
+		}
+	}
+	if parent != "" {
+		for _, p := range next {
+			if p.ID == parent {
+				rec.Ancestors, rec.HandedFrom = lineage(p, method)
+			}
 		}
 	}
 	if len(next) >= maxSessions {
@@ -415,10 +515,13 @@ func (st *sessionStore) revokeToken(tok string) error {
 		if chain == nil { // drop runs under st.mu: the set is read once, in the same step
 			chain = map[string]bool{}
 			for _, r := range st.byHash {
-				for cur := r; r.Hash == h && cur != nil && !chain[cur.ID]; cur = st.byIDLocked(cur.ParentID) {
-					chain[cur.ID] = true
-					if cur.Method != handoffMethod {
-						break
+				if r.Hash != h {
+					continue
+				}
+				chain[r.ID] = true
+				if r.Method == handoffMethod {
+					for _, id := range r.HandedFrom {
+						chain[id] = true
 					}
 				}
 			}
@@ -436,12 +539,10 @@ func (st *sessionStore) revokeAllBut(keep string) (int, error) {
 	inTree := func(rec *sessionRec) bool {
 		if tree == nil { // runs under st.mu
 			tree = map[string]bool{keep: true}
-			for changed := true; changed; {
-				changed = false
-				for _, r := range st.byHash {
-					if !tree[r.ID] && r.ParentID != "" && tree[r.ParentID] {
+			for _, r := range st.byHash {
+				for _, a := range r.Ancestors {
+					if a == keep {
 						tree[r.ID] = true
-						changed = true
 					}
 				}
 			}

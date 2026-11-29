@@ -512,12 +512,18 @@ func TestHandoffSessionEndsWithItsOrigin(t *testing.T) {
 	if !alive(secTok) {
 		t.Fatal("the hand-off lapsed with the unused session it came from")
 	}
-	// a Zagent session still ends with its parent however that ends
+	// a Zagent session still ends with its parent however that ends: made
+	// later, it is still valid when its parent expires, and the sweep
+	// removes it with the parent
 	_, zp, _ := s.sessions.create(nil, "pair")
-	zTok, _, _ := s.sessions.createWith(nil, "zagent", zp.ID)
-	now = now.Add(sessionTTL + time.Minute)
+	now = now.Add(sessionTTL / 2)
+	zTok, zc, _ := s.sessions.createWith(nil, "zagent", zp.ID)
+	now = now.Add(sessionTTL/2 + time.Minute) // zp expired, zc not
+	if s.sessions.has(zp.ID) || !s.sessions.has(zc.ID) {
+		t.Fatal("the Zagent session should still be valid when its parent expires")
+	}
 	s.sessions.sweepExpired()
-	if alive(zTok) {
+	if alive(zTok) || s.sessions.has(zc.ID) {
 		t.Fatal("Zagent session outlived its expired parent")
 	}
 
