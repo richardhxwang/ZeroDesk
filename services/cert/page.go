@@ -1,10 +1,13 @@
 package main
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"net"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -13,7 +16,26 @@ import (
 // the CSP allows nothing else, and no inline script or style.
 //
 //go:embed web/index.html
-var indexHTML []byte
+var indexTemplate []byte
+
+// indexHTML is the page with a content hash on every /assets/ URL.
+// Cloudflare keeps .js for hours whatever Cache-Control says, so a new
+// release has to change the URL, not only the file.
+var indexHTML = versionAssets(indexTemplate)
+
+var assetRef = regexp.MustCompile(`(href|src)="/assets/([^"?]+)"`)
+
+func versionAssets(page []byte) []byte {
+	return assetRef.ReplaceAllFunc(page, func(m []byte) []byte {
+		sub := assetRef.FindSubmatch(m)
+		body, err := webFiles.ReadFile("web/assets/" + string(sub[2]))
+		if err != nil {
+			return m
+		}
+		sum := sha256.Sum256(body)
+		return []byte(string(sub[1]) + `="/assets/` + string(sub[2]) + "?v=" + hex.EncodeToString(sum[:5]) + `"`)
+	})
+}
 
 // web/assets holds app.js and app.css, plus two bundled MIT libraries
 // (driver.js for the guide, qrcode-generator for the optional link QR).
@@ -31,6 +53,13 @@ var agentMD []byte
 //go:embed web/llms.txt
 var llmsTxt []byte
 
+// cloud-init vendor-data for a Raspberry Pi card: next to zerodesk.txt on the
+// boot partition, it runs zerodesk-firstboot.sh on first boot. A copy of
+// packaging/raspberrypi/vendor-data (a test keeps them equal).
+//
+//go:embed web/vendor-data
+var vendorData []byte
+
 // pageRoutes are the app paths that all serve the same page.
 var pageRoutes = map[string]bool{"/": true, "/add": true, "/code": true, "/account": true, "/link": true}
 
@@ -42,6 +71,7 @@ var assetTypes = map[string]string{
 	".css":   "text/css; charset=utf-8",
 	".woff2": "font/woff2",
 	".txt":   "text/plain; charset=utf-8",
+	".png":   "image/png",
 }
 
 type staticPage struct{}

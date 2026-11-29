@@ -6,6 +6,8 @@
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>ZeroDesk</title>
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <link rel="preload" href="/fonts/sora-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/driver.css">
 <link rel="stylesheet" href="/assets/app.css">
@@ -97,10 +99,10 @@
           <div class="stack" data-for="pi" hidden>
             <ol class="howto">
               <li data-t="pi_1">Write Raspberry Pi OS Lite to the card with Raspberry Pi Imager.</li>
-              <li data-t="pi_2">Copy zerodesk.txt to the card's boot partition.</li>
+              <li data-t="pi_2">Copy zerodesk.txt and vendor-data to the card's boot partition (bootfs).</li>
               <li data-t="pi_3">Put the card in the Pi and switch it on.</li>
             </ol>
-            <div class="actions"><button class="btn btn-dark" type="button" id="pi-download" data-t="pi_download">Download zerodesk.txt</button></div>
+            <div class="actions"><button class="btn btn-dark" type="button" id="pi-download" data-t="pi_download">Download zerodesk.txt</button><a class="btn" href="/install/vendor-data" download="vendor-data" data-t="pi_vendor">Download vendor-data</a></div>
           </div>
           <div class="stack" data-for="cp0" hidden>
             <ol class="howto">
@@ -136,7 +138,7 @@
   <section class="screen" data-screen="code" aria-labelledby="code-h" hidden>
     <div class="wrap">
       <div class="copy">
-        <h1 id="code-h" data-t="code_title">Enter the code</h1>
+        <h1 id="code-h" data-t="code_title">Enter the sign-in code</h1>
         <p class="lead" data-t="code_lead">It's on your device's screen or in its install message.</p>
         <form class="code-form" id="code-form" autocomplete="off" novalidate>
           <input class="code-input" id="code" name="code" maxlength="9" placeholder="XXXX-XXXX" autocapitalize="characters" autocorrect="off" spellcheck="false" inputmode="text" aria-labelledby="code-h">

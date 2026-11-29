@@ -56,7 +56,13 @@ function deriveNode(code) {
 async function waitStatus(page, id) {
   // Waits for a new, final message (not a "…" progress line) after the
   // action that preceded this call; clears the line first via a marker.
-  await page.waitForFunction((i) => { const el = document.getElementById(i); const tx = el ? el.textContent.trim() : ''; return el && !el.classList.contains('hidden') && tx.length > 2 && !tx.endsWith('…') && el.dataset.seen !== tx; }, id, { timeout: 20000 });
+  // Polls with page.evaluate: waitForFunction evaluates its predicate as a
+  // string inside the page, which the page's CSP (no unsafe-eval) blocks.
+  const ready = (i) => { const el = document.getElementById(i); const tx = el ? el.textContent.trim() : ''; return !!el && !el.classList.contains('hidden') && tx.length > 2 && !tx.endsWith('…') && el.dataset.seen !== tx; };
+  for (const end = Date.now() + 20000; !(await page.evaluate(ready, id)); ) {
+    if (Date.now() > end) throw new Error('timed out waiting for #' + id);
+    await page.waitForTimeout(100);
+  }
   const tx = (await page.textContent('#' + id)).trim();
   await page.evaluate(([i, x]) => { document.getElementById(i).dataset.seen = x; }, [id, tx]);
   return tx;
@@ -97,7 +103,7 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
     pass('typed code: navigated to the device with #p=<proof>');
   } catch { fail('typed code: no navigation; at ' + page.url()); }
   await ctx.close();
-  for (const [locale, want] of [['en-US', "That code didn't work"], ['zh-CN', '这个代码无效'], ['ja-JP', 'このコードは使えませんでした']]) {
+  for (const [locale, want] of [['en-US', "That sign-in code didn't work"], ['zh-CN', '这个登录码无效'], ['ja-JP', 'このサインインコードは使えませんでした']]) {
     const { ctx: c2, page: p2 } = await newPage({ locale });
     await p2.goto(base + '/code');
     await p2.fill('#code', codeVectors.blob.input);

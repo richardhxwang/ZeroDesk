@@ -4,4 +4,4 @@
 
 - [Install ZeroDesk (instructions for AI agents)](https://zerodesk.cc/install/agent.md): install command, flags, verification, result lines and safety rules.
 - [Install script](https://zerodesk.cc/install): redirects to install.sh in the latest GitHub release.
-- [Documentation](https://zerodesk.dev/)
+- [Documentation](https://github.com/richardhxwang/ZeroDesk#readme)

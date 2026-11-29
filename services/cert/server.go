@@ -167,6 +167,23 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) string {
 		}
 		return "page"
 	}
+	if path == "/favicon.ico" { // browsers ask for it on their own
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		} else {
+			serveWebFile(w, "/assets/favicon.png")
+		}
+		return path
+	}
+	if path == "/install/vendor-data" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		} else {
+			w.Header().Set("Content-Disposition", `attachment; filename="vendor-data"`)
+			serveText(w, "text/plain; charset=utf-8", vendorData)
+		}
+		return path
+	}
 	if path == "/install/agent.md" || path == "/llms.txt" {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")

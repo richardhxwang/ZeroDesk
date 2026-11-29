@@ -102,9 +102,10 @@ done
 # Raspberry Pi first-boot script it is fetched by
 cp "$pkg/install.sh" dist/install.sh
 cp "$root/packaging/raspberrypi/zerodesk-firstboot.sh" dist/zerodesk-firstboot.sh
+cp "$root/packaging/raspberrypi/vendor-data" dist/vendor-data # zerodesk.cc also serves it
 
 (cd dist && {
-	{ ls | grep -E "^zerodesk-linux[-_]${VERSION//./\\.}-r?${REV}[._-]"; ls zerodesk-linux-amd64.tar.gz zerodesk-linux-arm64.tar.gz install.sh zerodesk-firstboot.sh 2>/dev/null; } | while read -r f; do
+	{ ls | grep -E "^zerodesk-linux[-_]${VERSION//./\\.}-r?${REV}[._-]"; ls zerodesk-linux-amd64.tar.gz zerodesk-linux-arm64.tar.gz install.sh zerodesk-firstboot.sh vendor-data 2>/dev/null; } | while read -r f; do
 		if command -v sha256sum >/dev/null 2>&1; then sha256sum "$f"; else shasum -a 256 "$f"; fi
 	done
 } > SHA256SUMS-linux)

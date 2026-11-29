@@ -72,20 +72,36 @@ curl -fsS http://127.0.0.1:8686/api/hello
 
 ## Result lines
 
-At the end the installer prints machine-readable lines, one per line, each starting with `ZERODESK_`:
+The installer always ends with these five lines, in this order, on standard output:
 
 ```text
 ZERODESK_STATUS=ok
 ZERODESK_SIGNIN_URL=https://<name>:8686/q/<key>
+ZERODESK_CODE=<XXXX-XXXX>
 ZERODESK_REACHABLE=yes
+ZERODESK_ERROR=
 ```
 
 - `ZERODESK_STATUS` is `ok` or `error`.
-- `ZERODESK_SIGNIN_URL` is a one-time sign-in link to the device. It is valid for 10 minutes and works once.
+- `ZERODESK_SIGNIN_URL` is a one-time sign-in link to the device, valid for 10 minutes, usable once. It may be empty on failure.
+- `ZERODESK_CODE` is a sign-in code for https://zerodesk.cc, or empty (for example with `--https=off`).
 - `ZERODESK_REACHABLE` is `yes`, `no` or `unknown`: whether port 8686 answers from the internet. It is `unknown` for hosts without a public address (home networks).
-- On failure: `ZERODESK_STATUS=error` and `ZERODESK_ERROR=<code>`, with a human-readable message above it.
+- `ZERODESK_ERROR` is empty on success, otherwise one of the codes below. A human-readable message is printed above the lines.
 
 The values in angle brackets above are placeholders. Read the real values from the installer's output.
+
+### Exit status
+
+| Status | `ZERODESK_ERROR` | Meaning | What to do |
+|---|---|---|---|
+| 0 | (empty) | Running; sign-in printed | Report back |
+| 1 | `not_root` | Not run as root | Run it with `sudo` |
+| 2 | `bad_flags` / `bad_user` | A flag is wrong, or the account named with `--user` cannot be used | Fix the command; do not guess values |
+| 3 | `no_user` | The device has no regular user account for ZeroDesk to run as | Ask the user which account to use, or to create one |
+| 4 | `download_failed` | Download or install failed | Report the message above the lines |
+| 4 | `package_installed` | ZeroDesk is already installed from a distribution package (`zerodesk-linux`) | Do not force it; tell the user to upgrade with the package manager |
+| 5 | `service_failed` | Installed, but the service did not start | Run `journalctl -u zerodesk -n 50` on the device and report it |
+| 6 | `cert_timeout` | Running, but HTTPS was not ready in time; an HTTP link is printed | Report the link; HTTPS usually follows within minutes |
 
 ## Report back to the user
 
@@ -95,6 +111,17 @@ Tell the user, in a few lines:
 2. The sign-in link (`ZERODESK_SIGNIN_URL`), and that it works once within 10 minutes. If they used a claim, the zerodesk.cc tab they left open signs them in by itself.
 3. Reachability. If `ZERODESK_REACHABLE=no` on a cloud server, the provider's firewall (security group) blocks the port. Tell the user to allow **inbound TCP 8686** in their provider's console. You cannot do this from inside the server.
 4. Any `ZERODESK_ERROR` code and the message above it.
+
+## Later: a new sign-in link or code
+
+If the user needs to sign in again (the link expired, or they are on another computer), run on the device:
+
+```sh
+ssh root@<device IP> 'zerodesk -signin-link'    # a one-time link, 10 minutes, works once
+ssh root@<device IP> 'zerodesk -signin-code'    # a code for https://zerodesk.cc, and a one-time link
+```
+
+Run as root (or with `sudo`), these act for the account ZeroDesk runs as. Give the user the link or code; do not open it yourself.
 
 ## Safety rules
 
