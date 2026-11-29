@@ -25,8 +25,11 @@ Anything else with systemd or OpenRC: unpack the `.tar.gz` and run
 Installing a package over a tarball install replaces it: the tarball's unit
 or OpenRC script, `/usr/local/bin/zerodesk` and `/usr/local/lib/zerodesk` go,
 its account setting and any other drop-ins stay. A unit or OpenRC script that
-is not as `install.sh` wrote it is not deleted but moved aside to
-`<file>.zerodesk-tarball`; carry such changes over as a drop-in. The tarball's
+is not byte for byte as `install.sh` wrote it is not deleted but moved aside
+to `<file>.zerodesk-tarball` (`.2`, `.3`, … when that name is taken; its
+permissions kept, an OpenRC script no longer executable); carry such changes
+over as a drop-in. When it cannot be moved aside, the tarball install is left
+as it is and keeps running. The tarball's
 `uninstall.sh`, run with the package installed, only removes what is left of
 the tarball install.
 
@@ -92,16 +95,33 @@ printed. The sign-in page also takes the access token, which is in
 Write Raspberry Pi OS Lite with Raspberry Pi Imager (its OS customisation sets
 the user and Wi-Fi), then copy `zerodesk.txt` from zerodesk.cc's "Add a
 device" onto the card's boot partition, together with `vendor-data` from
-`packaging/raspberrypi/`. On first boot cloud-init runs
-`zerodesk-firstboot.sh`, which moves the values of `zerodesk.txt` into
+`packaging/raspberrypi/`. `vendor-data` carries `zerodesk-firstboot.sh`
+itself: on first boot cloud-init writes it to
+`/var/lib/zerodesk-firstboot/zerodesk-firstboot.sh` and runs it, with nothing
+downloaded before. It moves the values of `zerodesk.txt` into
 `/var/lib/zerodesk-firstboot` (only root can read it), deletes `zerodesk.txt`,
-waits for the network and runs the installer with them (`claim=`,
-`tailscale_authkey=`, `cloudflare_tunnel_token=`, `https=`, `domain=`,
-`cloudflare_dns_token=`, `cert_server=`, `user=`). Its log is
-`/var/log/zerodesk-firstboot.log`, without the sign-in link or code. When the
-install fails (no network yet, for example) the values stay, and
-`sudo sh /var/lib/zerodesk-firstboot/zerodesk-firstboot.sh` tries again; they
-are deleted once it succeeded.
+waits up to 10 minutes for the network and runs the installer with them
+(`claim=`, `tailscale_authkey=`, `cloudflare_tunnel_token=`, `https=`,
+`domain=`, `cloudflare_dns_token=`, `cert_server=`, `user=`). Its log is
+`/var/log/zerodesk-firstboot.log`: the installer's own messages and its
+status, never a value, the sign-in link or the code.
+
+When the install does not finish (no network on the first boot, for example),
+connect the Pi to the network and run
+
+    sudo sh /var/lib/zerodesk-firstboot/zerodesk-firstboot.sh
+
+It does only what is left: a value the installer already stored for the
+account is not passed again (so a claim the zerodesk.cc tab has used is never
+armed a second time), and when everything but `cloudflared` for the Cloudflare
+Tunnel is installed, it only installs `cloudflared`. If a run stopped
+part-way (a power cut), the claim is not passed again either; sign in with
+`sudo zerodesk -signin-link`. The folder is deleted once nothing is left to
+do. A new `zerodesk.txt` on the boot partition starts over.
+
+`vendor-data` is made from the script by
+`packaging/raspberrypi/make-vendor-data.sh`; zerodesk.cc serves the same
+file.
 
 ## Which account it runs as
 
