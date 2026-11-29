@@ -22,6 +22,16 @@
    "valid": true
   },
   {
+   "name": "URL alphabet with - and _, padded",
+   "value": "eyJhIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYiLCJ0IjoiNmZmNDJhZTItNzY1ZC00YWRmLTgxMTItMzFjNTVjMTU1MWVmIiwicyI6ImMyVmpjbVYwPj8-Pz4_Pj8zIn0=",
+   "valid": true
+  },
+  {
+   "name": "URL alphabet with - and _, without padding",
+   "value": "eyJhIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYiLCJ0IjoiNmZmNDJhZTItNzY1ZC00YWRmLTgxMTItMzFjNTVjMTU1MWVmIiwicyI6ImMyVmpjbVYwPj8-Pz4_Pj8zIn0",
+   "valid": true
+  },
+  {
    "name": "padding missing a character",
    "value": "eyJhIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYiLCJ0IjoiNmZmNDJhZTItNzY1ZC00YWRmLTgxMTItMzFjNTVjMTU1MWVmIiwicyI6IngifQ=",
    "valid": false
