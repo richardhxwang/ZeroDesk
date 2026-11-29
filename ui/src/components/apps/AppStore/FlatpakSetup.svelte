@@ -2,7 +2,7 @@
 	import { api_error } from '🍎/lib/api.ts';
 	import { devpath } from '🍎/lib/base.ts';
 	import { as_admin, Cancelled } from '🍎/state/admin.svelte.ts';
-	import { store_state } from '🍎/state/appstore.svelte.ts';
+	import { show_alert } from '🍎/state/appstore.svelte.ts';
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import { fh, load_status } from './flathub.svelte.ts';
 
@@ -30,7 +30,7 @@
 			const exit = /\[exit\] (.*)\s*$/.exec(log.trim())?.[1];
 			if (exit !== '0') throw new Error(exit || t('store.failed'));
 		} catch (e) {
-			if (!(e instanceof Cancelled)) store_state.alert = { title: t('store.flatpak_failed'), message: (e as Error).message };
+			if (!(e instanceof Cancelled)) show_alert({ title: t('store.flatpak_failed'), message: (e as Error).message });
 		} finally {
 			running = false;
 			load_status().catch(() => {});

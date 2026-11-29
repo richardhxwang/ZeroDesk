@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { t } from '🍎/state/i18n.svelte.ts';
-	import { store_state } from '🍎/state/appstore.svelte.ts';
+	import { dismiss_alert } from '🍎/state/appstore.svelte.ts';
 
 	// a failed install: a macOS-style alert over the window, not a line that pushes the page down
 	let { alert }: { alert: { title: string; message: string } } = $props();
@@ -10,7 +10,7 @@
 	<div class="alert" role="alertdialog" aria-label={alert.title}>
 		<b>{alert.title}</b>
 		<p>{alert.message}</p>
-		<button class="alert-btn" onclick={() => (store_state.alert = null)}>{t('installer.ok')}</button>
+		<button class="alert-btn" onclick={dismiss_alert}>{t('installer.ok')}</button>
 	</div>
 </div>
 
