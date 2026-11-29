@@ -14,8 +14,10 @@ const probeTimeout = 3 * time.Second
 
 // probeTLS dials addr once and reports whether something there speaks
 // TLS. A completed handshake, or a TLS alert from the peer, both count:
-// either proves the port is open to the internet. Refused, filtered or
-// silent ports do not.
+// either proves a TLS server answers there. Refused, filtered or silent
+// ports do not, and neither does a server that answers in plain text
+// (an HTTP server replies to the ClientHello with "HTTP/1.1 400 …", which
+// is not a TLS record): a browser could not open the device there.
 func probeTLS(ctx context.Context, addr netip.AddrPort, serverName string) bool {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -37,9 +39,10 @@ func probeTLS(ctx context.Context, addr netip.AddrPort, serverName string) bool 
 		tc.Close()
 		return true
 	}
-	var alert tls.AlertError
-	var header tls.RecordHeaderError
-	return errors.As(err, &alert) || errors.As(err, &header)
+	// A TLS alert from the peer reaches the client as a "remote error"
+	// (crypto/tls/conn.go); a device without its certificate yet sends one.
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "remote error"
 }
 
 var addrPattern = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7}\b`)
