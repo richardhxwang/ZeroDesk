@@ -607,6 +607,8 @@ type fakeService struct {
 	lastPort  int
 	certErr   error
 	reachable *bool
+	public    bool                 // answer with the apex name, as for a device holding a public address
+	probe     func(puts int) *bool // the reachability answer to the n-th report, when set
 }
 
 func (f *fakeService) Register(context.Context) (string, string, error) {
@@ -626,7 +628,14 @@ func (f *fakeService) PutAddresses(_ context.Context, id, _ string, addrs []stri
 	for _, a := range addrs {
 		names[a] = addrLabel(netip.MustParseAddr(a)) + "." + id + ".zerodesk.test"
 	}
-	return addressReply{Names: names, Reachable: f.reachable}, nil
+	ans := addressReply{Names: names, Reachable: f.reachable}
+	if f.public {
+		ans.Public = id + ".zerodesk.test"
+	}
+	if f.probe != nil {
+		ans.Reachable = f.probe(f.puts)
+	}
+	return ans, nil
 }
 
 func (f *fakeService) Certificate(_ context.Context, _, _, csr string) (string, time.Time, error) {

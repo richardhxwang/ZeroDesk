@@ -179,7 +179,10 @@ func runSigninCodeMachine(out io.Writer, wait time.Duration, machine bool) int {
 	var v httpsView
 	for {
 		v = loadHTTPSView(dir, time.Now())
-		if v.Ready || v.Mode == httpsModeOff || v.Mode == httpsModeInvalid || !time.Now().Before(deadline) {
+		// with a public name, also wait for the service's check of the
+		// port, which runs again once the certificate is served
+		settled := v.Ready && (v.Public == "" || v.Reachable != nil)
+		if settled || v.Mode == httpsModeOff || v.Mode == httpsModeInvalid || !time.Now().Before(deadline) {
 			break
 		}
 		time.Sleep(2 * time.Second)

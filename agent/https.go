@@ -88,6 +88,7 @@ type httpsReport struct {
 	Names      map[string]string `json:"names"`
 	Public     string            `json:"public"`
 	Reachable  *bool             `json:"reachable"`
+	Seen       string            `json:"seen,omitempty"` // the source address the service saw (connectors read it)
 	Addresses  []string          `json:"addresses"`
 	Port       int               `json:"port"`
 	ReportedAt time.Time         `json:"reported_at"`
@@ -651,45 +652,68 @@ func (m *httpsManager) stepService(ctx context.Context, set httpsSettings, now t
 	port := m.port()
 	rep := m.report()
 	if needReport(rep, id.ID, addrs, port, now) {
-		rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		ans, err := svc.PutAddresses(rctx, id.ID, id.Secret, addrs, port)
-		cancel()
-		if apiStatus(err) == 401 {
-			// the service no longer knows this device (removed after 180
-			// days, or its data was reset): register again next time
-			_ = os.Remove(filepath.Join(m.dir, "device.json"))
-			return errors.New("the issuing service no longer knows this device; registering again")
-		}
-		if err != nil {
-			return fmt.Errorf("addresses: %w", err)
-		}
-		names := make([]string, 0, len(ans.Names)+1)
-		for _, n := range ans.Names {
-			names = append(names, n)
-		}
-		names = append(names, ans.Public)
-		domain := domainFromNames(id.ID, names...)
-		if domain == "" && set.Mode == httpsModeZeroDesk && base == defaultCertServer {
-			domain = defaultDomain
-		}
-		if domain == "" {
-			domain = rep.Domain
-		}
-		rep = httpsReport{ID: id.ID, Domain: domain, Names: ans.Names, Public: ans.Public, Reachable: ans.Reachable, Addresses: addrs, Port: port, ReportedAt: now}
-		if err := saveJSON(filepath.Join(m.dir, "state.json"), rep); err != nil {
+		var err error
+		if rep, err = m.putAddresses(ctx, svc, set, id, addrs, port, rep, now); err != nil {
 			return err
 		}
-		m.changed()
 	}
 	if rep.Domain == "" {
 		return nil // no names yet: nothing to certify
 	}
-	return m.ensureCert(now, id.ID, rep.Domain, func(csr string) ([]byte, error) {
+	before := m.cert.Load()
+	err := m.ensureCert(now, id.ID, rep.Domain, func(csr string) ([]byte, error) {
 		cctx, cancel := context.WithTimeout(ctx, 150*time.Second)
 		defer cancel()
 		chain, _, err := svc.Certificate(cctx, id.ID, id.Secret, csr)
 		return []byte(chain), err
 	})
+	if err == nil && before == nil && m.cert.Load() != nil && rep.Public != "" {
+		// the service's reachability check ran before there was a
+		// certificate to answer it: report again so it checks the port
+		// with TLS being served
+		_, err = m.putAddresses(ctx, svc, set, id, addrs, port, rep, now)
+	}
+	return err
+}
+
+// putAddresses reports addrs and stores the answer in state.json.
+func (m *httpsManager) putAddresses(ctx context.Context, svc certService, set httpsSettings, id httpsIdentity, addrs []string, port int, prev httpsReport, now time.Time) (httpsReport, error) {
+	rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	ans, err := svc.PutAddresses(rctx, id.ID, id.Secret, addrs, port)
+	cancel()
+	if apiStatus(err) == 401 {
+		// the service no longer knows this device (removed after 180
+		// days, or its data was reset): register again next time
+		_ = os.Remove(filepath.Join(m.dir, "device.json"))
+		return prev, errors.New("the issuing service no longer knows this device; registering again")
+	}
+	if err != nil {
+		return prev, fmt.Errorf("addresses: %w", err)
+	}
+	names := make([]string, 0, len(ans.Names)+1)
+	for _, n := range ans.Names {
+		names = append(names, n)
+	}
+	names = append(names, ans.Public)
+	domain := domainFromNames(id.ID, names...)
+	if domain == "" && set.Mode == httpsModeZeroDesk && set.apiBase() == defaultCertServer {
+		domain = defaultDomain
+	}
+	if domain == "" {
+		domain = prev.Domain
+	}
+	reachable := ans.Reachable
+	if m.cert.Load() == nil {
+		// without a certificate the check cannot tell an open port from a
+		// closed one: unknown until it runs again with TLS served
+		reachable = nil
+	}
+	rep := httpsReport{ID: id.ID, Domain: domain, Names: ans.Names, Public: ans.Public, Reachable: reachable, Seen: ans.Seen, Addresses: addrs, Port: port, ReportedAt: now}
+	if err := saveJSON(filepath.Join(m.dir, "state.json"), rep); err != nil {
+		return prev, err
+	}
+	m.changed()
+	return rep, nil
 }
 
 // ensureCert asks for a certificate when needCert says so, through issue.
