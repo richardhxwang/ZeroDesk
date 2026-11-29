@@ -78,7 +78,16 @@ export async function load_https(): Promise<HTTPSStatus | null> {
 	}
 }
 
-export async function save_https(body: { mode: HTTPSMode; domain?: string; server?: string; token?: string }): Promise<HTTPSStatus> {
+/** A change of the setting. leave: go ahead although the change takes this page's
+ *  address away and the device knows no other address this browser reaches (it refused
+ *  first with code no_way_back, agent/https_api.go). */
+export type HTTPSChange = { mode: HTTPSMode; domain?: string; server?: string; token?: string; leave?: boolean };
+
+/** The device refused a change that would leave this page without a way back, until the
+ *  user agrees (the same change again with leave). */
+export const is_no_way_back = (e: unknown) => e instanceof ApiError && e.status === 409 && e.code === 'no_way_back';
+
+export async function save_https(body: HTTPSChange): Promise<HTTPSStatus> {
 	const n = ++seq;
 	changed_at = n;
 	changing++;

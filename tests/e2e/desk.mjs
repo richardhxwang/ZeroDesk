@@ -433,6 +433,53 @@ const tests = {
 		}
 	},
 
+	// Secure Address: the device refuses a change that takes this page's address away when it
+	// knows no other address this browser reaches (409 no_way_back). The page asks; Cancel
+	// changes nothing, Change Anyway sends the same change again with leave: true.
+	async t16_no_way_back_asks() {
+		const { ctx, p } = await page();
+		await ctx.addInitScript(() => sessionStorage.setItem('zd_https_tried', '1')); // this page does not move
+		const puts = [];
+		await ctx.route(`${BASE}/api/https`, (r) => {
+			if (r.request().method() !== 'PUT') return r.fulfill({ json: https_status() });
+			const body = JSON.parse(r.request().postData() || '{}');
+			puts.push(body);
+			if (!body.leave) return r.fulfill({ status: 409, json: { error: 'This change takes away the address this browser uses.', code: 'no_way_back' } });
+			return r.fulfill({ json: { ...https_status({ mode: 'off', state: 'off', ready: false, url: '' }), move: { url: '', public: false, stay: true } } });
+		});
+		await p.goto(BASE, { waitUntil: 'networkidle' });
+		await close_windows(p);
+		await p.locator('[aria-label="Settings"]').first().click();
+		await sleep(1000);
+		const win = p.locator('section.window.active');
+		await win.getByText('General', { exact: true }).first().click();
+		const sel = win.locator('select[aria-label="Certificate"]');
+		expect(await until(async () => (await sel.inputValue()) === 'zerodesk', 8000), 'the setting is read');
+		const ask = win.getByText('This page may stop working', { exact: false });
+		const go = win.getByRole('button', { name: 'Change Anyway' });
+
+		await sel.scrollIntoViewIfNeeded();
+		await sel.selectOption('off');
+		expect(await until(async () => (await ask.count()) === 1 && (await go.count()) === 1, 8000), `refused with no_way_back: the page asks (${puts.length} saves)`);
+		expect((await win.getByText('This change takes away the address', { exact: false }).count()) === 0, 'the refusal is not shown as an error');
+		await shot(p, 'secure-address-leave-ask');
+		await win.getByRole('button', { name: 'Cancel' }).click();
+		await sleep(1000);
+		expect(puts.length === 1 && !puts[0].leave, `Cancel: nothing more is sent (${JSON.stringify(puts)})`);
+		expect((await ask.count()) === 0 && (await sel.inputValue()) === 'zerodesk', `Cancel: the question goes, the mode in force is shown (${await sel.inputValue()})`);
+		expect((await win.getByText('Open the device at its local address', { exact: false }).count()) === 0, 'Cancel: nothing was changed');
+
+		await sel.selectOption('off');
+		expect(await until(async () => (await go.count()) === 1, 8000), 'asked again');
+		await go.click();
+		expect(await until(async () => puts.length === 3, 8000), `Change Anyway sends the change again (${puts.length} saves)`);
+		const { leave, ...again } = puts[2] ?? {};
+		expect(leave === true && JSON.stringify(again) === JSON.stringify(puts[1]), `the same change with leave: true (${JSON.stringify(puts.slice(1))})`);
+		expect(await until(async () => (await win.getByText('Open the device at its local address', { exact: false }).count()) === 1, 8000), 'then told to open the local address (move.stay)');
+		expect((await sel.inputValue()) === 'off' && (await ask.count()) === 0, `saved as Off, the question is gone (${await sel.inputValue()})`);
+		await ctx.close();
+	},
+
 	// Finder: a device app opens its virtual screen only once the device is known to have no
 	// web-app list; a failed request opens nothing and says so, and opening again retries.
 	async t16_finder_fallback() {
