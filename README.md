@@ -237,10 +237,10 @@ Do these steps on your computer. The claim keys, sign-in codes, device IDs and I
 1. On <https://zerodesk.cc/add>, choose **Raspberry Pi** and click **Download zerodesk.txt** and **Download vendor-data**. Keep the page open.
 2. Install and open [Raspberry Pi Imager](https://www.raspberrypi.com/software/) on your computer. Choose your Raspberry Pi model, **Raspberry Pi OS Lite (64-bit)** and your card. In **OS customisation**, enter your Wi-Fi name and password and set a user name and password, then write the card.
 3. Put the card back into your computer, open the partition called `bootfs`, copy both `zerodesk.txt` and `vendor-data` into it, and eject the card.
-4. Put the card into the Raspberry Pi and switch it on. On its first start it connects to the network, installs ZeroDesk, reads and deletes `zerodesk.txt`, and reports back. This usually takes 3 to 5 minutes.
+4. Put the card into the Raspberry Pi and switch it on. On its first start it moves the values of `zerodesk.txt` into a folder only root can read and deletes the file, connects to the network, installs ZeroDesk and reports back. This usually takes 3 to 5 minutes.
 5. The waiting page on your computer opens the Raspberry Pi's desktop, at an address like `https://192-168-1-23.k3x9m2q7p4ab.zerodesk.cc:8686`.
 
-Still waiting after 10 minutes: check the Wi-Fi name and password, and that the Raspberry Pi and your computer are on the same network. Connect a display, or log in with `ssh <user>@<pi-address>`, and look at `/var/log/zerodesk-firstboot.log`.
+Still waiting after 10 minutes: check the Wi-Fi name and password, and that the Raspberry Pi and your computer are on the same network. Connect a display, or log in with `ssh <user>@<pi-address>`, and look at `/var/log/zerodesk-firstboot.log`. Once the Pi has network, run `sudo sh /var/lib/zerodesk-firstboot/zerodesk-firstboot.sh` on it. It does only what is left of the install and never stores a claim key a second time; if the waiting page then does not open the desktop by itself, run `sudo zerodesk -signin-link` on the Pi and open the link it prints.
 
 #### CardputerZero
 
@@ -374,7 +374,7 @@ ZeroDesk starts right away and every time the device starts. It needs about 6 MB
 
 ### Changing the mode later
 
-- **Signed in:** in **Settings › General › Secure Address**, choose ZeroDesk, Own Domain, Own Issuing Server or Off under **Certificate**.
+- **Signed in:** in **Settings › General › Secure Address**, choose ZeroDesk, Own Domain, Own Issuing Server or Off under **Certificate**. If this page is open at an HTTPS address that the new mode no longer serves, it moves to the device's plain address and stays signed in. When that address is on the internet, the card asks first, with an **Open** button, because the connection there is not encrypted; when this browser has no plain address to go to, the page stays where it is and says to open the device at its local address on the same network.
 - **Can't sign in:** run one of these in the device's terminal; it takes effect within 30 seconds:
 
   ```bash
@@ -384,7 +384,7 @@ ZeroDesk starts right away and every time the device starts. It needs about 6 MB
   sudo zerodesk -https server -cert-server https://cert.example.com
   ```
 
-  Switching from Off back to ZeroDesk gives the device a new name, so earlier addresses and links stop working; the certificate is usually ready within a minute.
+  Each command says what it removed from the old service or domain; status 3 means a removal is not confirmed yet (see [Uninstall](#uninstall)). Switching from Off back to ZeroDesk gives the device a new name, so earlier addresses and links stop working; the certificate is usually ready within a minute.
 
 - **A new sign-in link or code:** `sudo zerodesk -signin-link` prints a one-time sign-in link; `sudo zerodesk -signin-code` prints a sign-in code for zerodesk.cc and a one-time link.
 
