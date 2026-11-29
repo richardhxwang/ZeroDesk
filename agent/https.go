@@ -68,6 +68,11 @@ type httpsSettings struct {
 	Mode   string `json:"mode"`
 	Domain string `json:"domain,omitempty"` // own domain
 	Server string `json:"server,omitempty"` // own issuing server
+	// Version goes up with every save by Settings or `zerodesk -https`
+	// (0 for a file written otherwise): the CLI's request to apply a change
+	// and the running service's answer name the version they are about
+	// (https_cleanup.go).
+	Version int64 `json:"version,omitempty"`
 
 	Problem string `json:"-"` // why the mode is httpsModeInvalid
 }
@@ -79,6 +84,11 @@ type httpsIdentity struct {
 	Secret string `json:"secret,omitempty"`
 	Server string `json:"server,omitempty"` // the API it registered with
 	Domain string `json:"domain,omitempty"` // own domain mode
+	// Token (own domain mode) is the Cloudflare token that last worked for
+	// Domain. The removal of the device's records when it leaves the
+	// domain uses it, whatever replaced the token file since (the
+	// installer writes the file directly).
+	Token string `json:"token,omitempty"`
 }
 
 // httpsReport is state.json: the last address report and its answer.
@@ -681,9 +691,15 @@ func (m *httpsManager) step(ctx context.Context) time.Duration {
 		m.setErr(errors.New(set.Problem))
 		return addrPollEvery
 	}
-	m.reconcile(ctx, set)
-	m.runCleanups(ctx, m.now(), false)
-	m.answerApplyRequest(ctx, set)
+	set, err := m.reconcile(ctx, set)
+	if err != nil {
+		// the old identity stays until its removal is recorded: nothing of
+		// the new mode is set up over it
+		m.setErr(err)
+		return addrPollEvery
+	}
+	_, _, _ = m.runCleanups(ctx, m.now(), false)
+	m.answerApplyRequest(ctx)
 	now := m.now()
 	if set.Mode == httpsModeOff {
 		m.setErr(nil)
@@ -695,7 +711,6 @@ func (m *httpsManager) step(ctx context.Context) time.Duration {
 	if now.Before(nextTry) {
 		return min(nextTry.Sub(now), addrPollEvery)
 	}
-	var err error
 	if set.Mode == httpsModeDomain {
 		err = m.stepDomain(ctx, set, now)
 	} else {
@@ -981,22 +996,31 @@ func normalizeHTTPSSettings(next, cur httpsSettings, token string, hasToken bool
 // mode). Used by Settings, `zerodesk -https` and, through the same files,
 // the installer; the running service picks the change up (reconcile).
 func saveHTTPSSettings(dir string, next httpsSettings, token string) error {
+	_, err := storeHTTPSSettings(dir, next, token)
+	return err
+}
+
+// storeHTTPSSettings is saveHTTPSSettings; it returns the settings as
+// saved, with their new version.
+func storeHTTPSSettings(dir string, next httpsSettings, token string) (httpsSettings, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return httpsSettings{}, err
 	}
 	unlock := lockHTTPS(dir)
 	defer unlock()
 	// what the device leaves is recorded with the credentials it needs
 	// before a new token replaces the old zone's (https_cleanup.go)
 	if _, err := queueStaleLocked(dir, next, time.Now()); err != nil {
-		return err
+		return httpsSettings{}, err
 	}
 	if token = strings.TrimSpace(token); next.Mode == httpsModeDomain && token != "" {
 		if err := writeFileAtomic(filepath.Join(dir, "cloudflare-token"), []byte(token+"\n")); err != nil {
-			return err
+			return httpsSettings{}, err
 		}
 	}
-	return saveJSON(filepath.Join(dir, "settings.json"), next)
+	next.Problem = ""
+	next.Version = max(loadHTTPSSettings(dir).Version, 0) + 1
+	return next, saveJSON(filepath.Join(dir, "settings.json"), next)
 }
 
 // apply switches the mode (Settings › General).
@@ -1007,11 +1031,14 @@ func (m *httpsManager) apply(ctx context.Context, next httpsSettings, token stri
 	if err != nil {
 		return err
 	}
-	if err := saveHTTPSSettings(m.dir, next, token); err != nil {
+	next, err = storeHTTPSSettings(m.dir, next, token)
+	if err != nil {
 		return err
 	}
 	m.useSettings(next)
-	m.reconcile(ctx, next)
+	if _, err := m.reconcile(ctx, next); err != nil {
+		m.setErr(err)
+	}
 	m.wake()
 	return nil
 }

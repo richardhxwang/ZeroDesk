@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -129,6 +130,7 @@ func (m *httpsManager) stepDomain(ctx context.Context, set httpsSettings, now ti
 		if err != nil {
 			return fmt.Errorf("DNS records: %w", err)
 		}
+		m.rememberToken(id, token)
 		rep = httpsReport{ID: id.ID, Domain: set.Domain, Names: names, Public: public, Addresses: addrs, Port: port, PublicPort: publicPort, Mapped: mapped, PublicAt: publicAt, ReportedAt: now}
 		if err := saveJSON(filepath.Join(m.dir, "state.json"), rep); err != nil {
 			return err
@@ -142,8 +144,34 @@ func (m *httpsManager) stepDomain(ctx context.Context, set httpsSettings, now ti
 		}
 		cctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		defer cancel()
-		return d.Issue(cctx, csr)
+		chain, err := d.Issue(cctx, csr)
+		if err == nil {
+			m.rememberToken(id, token)
+		}
+		return chain, err
 	})
+}
+
+// rememberToken keeps token in device.json once it worked for the
+// identity's zone (https_cleanup.go removes the records with it), unless
+// the identity was replaced or removed meanwhile.
+func (m *httpsManager) rememberToken(id httpsIdentity, token string) {
+	if id.Token == token || token == "" {
+		return
+	}
+	unlock := lockHTTPS(m.dir)
+	defer unlock()
+	cur, ok, err := readIdentity(m.dir)
+	if err != nil || !ok || cur.ID != id.ID || cur.Domain != id.Domain {
+		return
+	}
+	if cur.Token == token {
+		return
+	}
+	cur.Token = token
+	if err := saveJSON(filepath.Join(m.dir, "device.json"), cur); err != nil {
+		log.Printf("https: cannot keep the Cloudflare token with the identity: %v", err)
+	}
 }
 
 // ---- Cloudflare ----
