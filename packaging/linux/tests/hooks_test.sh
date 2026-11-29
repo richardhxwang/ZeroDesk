@@ -853,6 +853,23 @@ check "vendor-data, that command once the network is up: installs with the kept 
 	eval '[ "$again" = "$R$vd_path" ] && rc_is 0 && has "$R/fb-opts" "claim=$SECRET_CLAIM" && [ ! -e "$FBSTATE" ]'
 FBSTATE=""
 
+# --- r7: install.sh: an empty value is never the same as leaving a flag out
+for c in '--options-file|' '--options-file=|=' '--https=|=' '--result-file=|=' '--claim=|='; do
+	newroot
+	f=${c%%|*}
+	if [ "${c#*|}" = = ]; then set -- "$f"; else set -- "$f" ""; fi
+	( cd "$R" && ZD_ASSUME_ROOT=1 sh "$inst" --result-file "$R/res" "$@" </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+	set --
+	check "install.sh: $f with an empty value: exit 2 bad_flags (never the defaults), the result file says so" \
+		eval 'grep -q "^rc=2$" "$R/rc" && lines_are error "" "" unknown bad_flags && has "$R/out" "empty value" && has "$R/res" "^ZERODESK_ERROR=bad_flags$"'
+done
+newroot
+mkdir -p "$R/rel5"; : > "$R/rel5/zerodesk"; printf 'touch "%s/sourced"\n' "$R" > "$R/rel5/hooks.sh"; cp "$inst" "$R/rel5/install.sh"
+empty=""
+( cd "$R" && ZD_ASSUME_ROOT=1 sh "$R/rel5/install.sh" --options-file="$empty" </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "install.sh: --options-file=\"\$path\" with \$path empty: stops before anything runs (hooks.sh not loaded)" \
+	eval 'grep -q "^rc=2$" "$R/rc" && lines_are error "" "" unknown bad_flags && [ ! -e "$R/sourced" ]'
+
 # --- 13 (live): the generated restart script waits for a held dpkg lock
 if [ "$(id -u)" = 0 ] && [ -d /proc/self/fd ] && [ -d /var/lib/dpkg ]; then
 	R=$tmp/live; mkdir -p "$R/bin"; export R
