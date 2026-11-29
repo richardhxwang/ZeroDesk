@@ -54,11 +54,12 @@ sudo zypper -n install curl         # openSUSE
 | `--claim <claim>` | The one-time claim from the user's "Add a device" page. The browser tab that made it signs the user in when the install finishes. |
 | `--yes` | Do not ask questions; use the defaults. |
 | `--https=zerodesk` | Default. The device gets an HTTPS name under zerodesk.cc. |
-| `--https=off` | HTTP only. The device never contacts any ZeroDesk service. |
+| `--https=off` | HTTP only. On a fresh install the device never contacts any ZeroDesk service. A device leaving an earlier HTTPS mode contacts that mode's service once more, to remove its old names. |
 | `--https=domain --domain <zone> --cloudflare-dns-token <token>` | HTTPS names under the user's own Cloudflare zone. The token must be limited to that zone (Zone › DNS › Edit). |
 | `--https=server --cert-server <https url>` | Use the user's own issuing server instead of zerodesk.cc. |
 | `--tailscale-authkey <key>` | Join the user's tailnet during the install, so the device can be reached from anywhere. |
 | `--cloudflare-tunnel-token <token>` | Run the user's Cloudflare Tunnel, to publish ZeroDesk under their own hostname. |
+| `--user <account>` | The account ZeroDesk runs as. Default: the account that ran `sudo`, else one with a login session, else the regular account with the lowest UID. |
 
 ## Verify
 
