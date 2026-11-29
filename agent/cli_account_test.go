@@ -52,3 +52,62 @@ func TestBecomeServiceAccountNotRoot(t *testing.T) {
 		t.Fatal("HOME changed for a non-root caller")
 	}
 }
+
+// A CardputerZero whose account is not 'pi': packaging/postinst.sh writes
+// zerodesk-cp0.service.d/device-user.conf, which wins over the unit's
+// User=pi, read from the files or from systemd.
+func TestServiceAccountCP0DropIn(t *testing.T) {
+	dir := t.TempDir()
+	unit := filepath.Join(dir, "zerodesk-cp0.service")
+	dropin := filepath.Join(dir, "device-user.conf")
+	os.WriteFile(unit, []byte("[Service]\nUser=pi\nGroup=pi\n"), 0o644)
+	os.WriteFile(dropin, []byte("# Written by the zerodesk-cp0 package: this device's account is 'kim', not 'pi'.\n[Service]\nUser=kim\nGroup=kim\n"), 0o644)
+	if n, _ := serviceAccountFrom([]string{filepath.Join(dir, "user.conf"), dropin, unit}); n != "kim" {
+		t.Fatalf("files: got %q, want kim", n)
+	}
+	// the real list has the drop-in before the unit
+	di, ui := -1, -1
+	for i, f := range serviceConfigFiles {
+		switch f {
+		case "/etc/systemd/system/zerodesk-cp0.service.d/device-user.conf":
+			di = i
+		case "/usr/lib/systemd/system/zerodesk-cp0.service":
+			ui = i
+		}
+	}
+	if di < 0 || ui < 0 || di > ui {
+		t.Fatalf("serviceConfigFiles: device-user.conf at %d, the cp0 unit at %d", di, ui)
+	}
+}
+
+func TestServiceAccountFromSystemd(t *testing.T) {
+	old := systemctlShow
+	t.Cleanup(func() { systemctlShow = old })
+	answers := map[string]string{}
+	systemctlShow = func(unit string) (string, error) {
+		a, ok := answers[unit]
+		if !ok {
+			return "", os.ErrNotExist
+		}
+		return a, nil
+	}
+	answers["zerodesk.service"] = "LoadState=not-found\nUser=\nEnvironment=\n"
+	answers["zerodesk-cp0.service"] = "LoadState=loaded\nUser=kim\nEnvironment=GOMEMLIMIT=32MiB GOGC=50\n"
+	if n, h, ok := serviceAccountFromSystemd(serviceUnits); !ok || n != "kim" || h != "" {
+		t.Fatalf("cp0 drop-in: got %q %q %v", n, h, ok)
+	}
+	answers["zerodesk.service"] = "LoadState=loaded\nUser=alice\nEnvironment=\"HOME=/srv/alice home\" FOO=1\n"
+	if n, h, ok := serviceAccountFromSystemd(serviceUnits); !ok || n != "alice" || h != "/srv/alice home" {
+		t.Fatalf("generic: got %q %q %v", n, h, ok)
+	}
+	// loaded, but no account yet (no user.conf): systemd cannot tell
+	answers["zerodesk.service"] = "LoadState=loaded\nUser=\nEnvironment=\n"
+	delete(answers, "zerodesk-cp0.service")
+	if _, _, ok := serviceAccountFromSystemd(serviceUnits); ok {
+		t.Fatal("no User= taken as an answer")
+	}
+	answers["zerodesk.service"] = "LoadState=loaded\nUser=root\n"
+	if _, _, ok := serviceAccountFromSystemd(serviceUnits); ok {
+		t.Fatal("root taken as the account")
+	}
+}
