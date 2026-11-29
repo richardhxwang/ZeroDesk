@@ -240,7 +240,7 @@ zerodesk.cc 没有账号，不收集个人信息。对每台设备，它保存�
 4. 把存储卡插进树莓派，接通电源。第一次开机时，树莓派会把 `zerodesk.txt` 里的值移到只有 root 能读取的文件夹并删除这个文件，然后联网、安装 ZeroDesk，再主动报到。通常需要 3 到 5 分钟。
 5. 电脑上等待中的页面会自动打开树莓派的桌面，地址形如 `https://192-168-1-23.k3x9m2q7p4ab.zerodesk.cc:8686`。
 
-树莓派启动后会寻找网络约 20 分钟。此后页面仍在等待时：确认 Wi-Fi 名称和密码填写无误，树莓派和电脑在同一个网络里。可以接上显示器，或用 `ssh <用户名>@<树莓派地址>` 登录，查看 `/var/log/zerodesk-firstboot.log`。树莓派联网后，在它上面执行 `sudo sh /var/lib/zerodesk-firstboot/zerodesk-firstboot.sh`。它只完成安装中剩下的部分，已经保存过的认领钥匙不会再保存第二次；之后等待中的页面如果没有自动打开桌面，请在树莓派上执行 `sudo zerodesk -signin-link`，打开它打印的链接。
+树莓派启动后会寻找网络约 20 分钟。此后页面仍在等待时：确认 Wi-Fi 名称和密码填写无误，树莓派和电脑在同一个网络里。可以接上显示器，或用 `ssh <用户名>@<树莓派地址>` 登录，查看 `/var/log/zerodesk-firstboot.log`。树莓派联网后，在它上面执行 `sudo sh /var/lib/zerodesk-firstboot/zerodesk-firstboot.sh`。它只完成安装中剩下的部分（给了 Cloudflare Tunnel 令牌时，包括在装好之前继续安装 `cloudflared`，这一步不需要访问 GitHub），已经保存过的认领钥匙不会再保存第二次；之后等待中的页面如果没有自动打开桌面，请在树莓派上执行 `sudo zerodesk -signin-link`，打开它打印的链接。
 
 #### CardputerZero
 
