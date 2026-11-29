@@ -16,7 +16,7 @@ Follow these steps exactly. Ask the user before doing anything this page does no
 ## What you need from the user
 
 - **The device's SSH address**, as above.
-- **A claim:** a one-time code that the "Add a device" page (https://zerodesk.cc/add) generated in the user's browser. It is 16 characters, shown as four groups of four. Use only the claim the user gives you. It works once and expires 24 hours after it was made. If the user has none, ask them to open https://zerodesk.cc/add, choose "Linux / VPS", and copy the prompt or command from there.
+- **A claim:** a one-time code that the "Add a device" page (https://zerodesk.cc/add) generated in the user's browser. It is 16 characters, shown as four groups of four. Use only the claim the user gives you. It signs in one browser: the tab that made it. The device accepts it for 24 hours from when the installer stores it there, and that tab waits for the device for up to 24 hours from when it made the claim, so run the install command once, soon after you get the claim. If the user has none, ask them to open https://zerodesk.cc/add, choose "Linux / VPS", and copy the prompt or command from there.
 - **Optional secrets**, only if the user gives them: a Tailscale auth key, a Cloudflare Tunnel token, or a Cloudflare DNS token.
 
 ## Install
@@ -51,15 +51,15 @@ sudo zypper -n install curl         # openSUSE
 
 | Flag | Meaning |
 |---|---|
-| `--claim <claim>` | The one-time claim from the user's "Add a device" page. The browser tab that made it signs the user in when the install finishes. |
+| `--claim <claim>` | The one-time claim from the user's "Add a device" page. The browser tab that made it signs the user in when the install finishes. Only with `--https=zerodesk` (the default) or `--https=server`: with `--https=off` or `--https=domain` the device stores the claim but never posts it, so the tab keeps waiting; leave `--claim` out then and report `ZERODESK_SIGNIN_URL`. |
 | `--yes` | Do not ask questions; use the defaults. |
 | `--https=zerodesk` | Default. The device gets an HTTPS name under zerodesk.cc. |
-| `--https=off` | HTTP only. On a fresh install the device never contacts any ZeroDesk service. A device leaving an earlier HTTPS mode contacts that mode's service once more, to remove its old names. |
+| `--https=off` | HTTP only. On a fresh install the device never contacts any ZeroDesk service. A device leaving an earlier HTTPS mode keeps contacting that mode's service (or Cloudflare, for an own domain) until its old names are removed: after 1 minute, then at most an hour apart, for up to 7 days. |
 | `--https=domain --domain <zone> --cloudflare-dns-token <token>` | HTTPS names under the user's own Cloudflare zone. The token must be limited to that zone (Zone › DNS › Edit). |
 | `--https=server --cert-server <https url>` | Use the user's own issuing server instead of zerodesk.cc. |
 | `--tailscale-authkey <key>` | Join the user's tailnet during the install, so the device can be reached from anywhere. |
 | `--cloudflare-tunnel-token <token>` | Run the user's Cloudflare Tunnel, to publish ZeroDesk under their own hostname. |
-| `--user <account>` | The account ZeroDesk runs as. Default: the account that ran `sudo`, else one with a login session, else the regular account with the lowest UID. |
+| `--user <account>` | The account ZeroDesk runs as. Default: on a device where ZeroDesk is already installed, the account it runs as; on a new install, the account that ran `sudo`, else one with a login session, else the regular account with the lowest UID. |
 
 ## Verify
 
@@ -99,14 +99,14 @@ The values in angle brackets above are placeholders. Read the real values from t
 |---|---|---|---|
 | 0 | (empty) | Running; sign-in printed | Report back |
 | 1 | `not_root` | Not run as root | Run it with `sudo` |
-| 2 | `bad_flags` / `bad_user` | A flag is wrong, or the account named with `--user` cannot be used | Fix the command; do not guess values |
+| 2 | `bad_flags` / `bad_user` | A flag is wrong (a flag given an empty value, such as `--https=`, counts as wrong), or the account named with `--user` cannot be used | Fix the command; do not guess values |
 | 3 | `no_user` | The device has no regular user account for ZeroDesk to run as | Ask the user which account to use, or to create one |
 | 4 | `download_failed` | Download or install failed | Report the message above the lines |
 | 4 | `package_installed` | ZeroDesk is already installed from a distribution package (`zerodesk-linux`) | Do not force it; tell the user to upgrade with the package manager |
 | 5 | `service_failed` | Installed, but the service did not start | Run `journalctl -u zerodesk -n 50` on the device and report it |
 | 6 | `cert_timeout` | Running, but HTTPS was not ready in time; an HTTP link is printed | Report the link; HTTPS usually follows within minutes |
 | 7 | `signin_failed` | Running, but no sign-in link could be made | Run `sudo zerodesk -signin-link` on the device once (on a CardputerZero: `sudo zerodesk-cp0 -signin-link`); if it fails too, report its message |
-| 8 | `options_failed` | The values given (`--https`, `--claim`, keys or tokens) could not be stored for the account; ZeroDesk was not started | Report the message above the lines; do not retry with the values printed anywhere |
+| 8 | `options_failed` | The values given (`--https`, `--claim`, keys or tokens) could not be stored for the account: a key or token this device refuses, a claim the agent could not store, or a secure address mode that is not in force (another change replaced it, or applying it failed); ZeroDesk was not started | Report the message above the lines; do not retry with the values printed anywhere |
 | 9 | `tunnel_failed` | The service runs and a sign-in link was made, but `cloudflared` (needed for `--cloudflare-tunnel-token`) could not be installed | Report it, with the sign-in link; the user can install it later in Settings › Connectors › Cloudflare Tunnel |
 
 `ZERODESK_STATUS=ok` comes only with exit status 0.
