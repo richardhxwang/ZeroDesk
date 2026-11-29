@@ -480,6 +480,7 @@ export const en = {
 	'settings.font_preview_later': 'Preview after download',
 	'settings.remove': 'Remove',
 	'settings.shell': 'Shell',
+	'settings.shell_login': 'Login Shell',
 	'settings.shell_prompt': 'Prompt',
 	'settings.shell_tools': 'Tools',
 	'settings.prompt_default': 'Default',

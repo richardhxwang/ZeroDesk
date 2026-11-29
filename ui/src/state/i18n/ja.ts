@@ -472,6 +472,7 @@ export const ja: Record<MsgKey, string> = {
 	'settings.font_preview_later': 'ダウンロード後にプレビュー',
 	'settings.remove': '削除',
 	'settings.shell': 'シェル',
+	'settings.shell_login': 'ログインシェル',
 	'settings.shell_prompt': 'プロンプト',
 	'settings.shell_tools': 'ツール',
 	'settings.prompt_default': 'デフォルト',

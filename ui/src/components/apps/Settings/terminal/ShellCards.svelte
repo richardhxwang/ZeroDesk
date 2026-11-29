@@ -25,6 +25,8 @@
 	// without zsh and no package manager to install it (agent/shell.go), what needs zsh is not offered
 	const zsh_ok = $derived(shell.zsh || shell.zsh_installable || shell.state.shell === 'zsh');
 	const usable = (id: string) => zsh_ok || !addon(id)?.zsh;
+	// "bash" in the state is the Terminal's shell without zsh: the login shell (ash on Alpine)
+	const login = $derived(shell.login === 'zsh' ? t('settings.shell_login') : shell.login);
 	const shown_prompts = $derived(PROMPTS.filter((p) => !PROMPT_ADDON[p.id] || (listed && addon(PROMPT_ADDON[p.id]) && usable(PROMPT_ADDON[p.id]))));
 	const shown_tools = $derived(TOOLS.filter((tool) => listed && addon(tool.id) && usable(tool.id)));
 
@@ -58,10 +60,10 @@
 		<Segmented
 			options={zsh_ok
 				? [
-						{ value: 'bash' as const, label: 'bash' },
+						{ value: 'bash' as const, label: login },
 						{ value: 'zsh' as const, label: 'zsh' },
 					]
-				: [{ value: 'bash' as const, label: 'bash' }]}
+				: [{ value: 'bash' as const, label: login }]}
 			value={shell.state.shell}
 			onchange={pick_shell}
 		/>

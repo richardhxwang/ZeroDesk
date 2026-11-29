@@ -482,6 +482,7 @@ export const zh: Record<MsgKey, string> = {
 	'settings.font_preview_later': '下载后可预览',
 	'settings.remove': '移除',
 	'settings.shell': 'Shell',
+	'settings.shell_login': '登录 Shell',
 	'settings.shell_prompt': '提示符',
 	'settings.shell_tools': '工具',
 	'settings.prompt_default': '默认',
