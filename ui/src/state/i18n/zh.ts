@@ -619,6 +619,7 @@ export const zh: Record<MsgKey, string> = {
 	'https.mode_domain': "自有域名",
 	'https.mode_server': "自建签发服务器",
 	'https.mode_off': "关闭",
+	'https.mode_unknown': "未知",
 	'https.address': "地址",
 	'https.state_off': "仅 HTTP",
 	'https.state_working': "准备中",

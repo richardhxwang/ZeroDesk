@@ -608,6 +608,7 @@ export const ja: Record<MsgKey, string> = {
 	'https.mode_domain': "独自ドメイン",
 	'https.mode_server': "独自の発行サーバー",
 	'https.mode_off': "オフ",
+	'https.mode_unknown': "不明",
 	'https.address': "アドレス",
 	'https.state_off': "HTTP のみ",
 	'https.state_working': "準備中",

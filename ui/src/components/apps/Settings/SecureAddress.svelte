@@ -1,37 +1,46 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { https, load_https, save_https, type HTTPSMode } from '🍎/state/https.svelte.ts';
+	import { https, load_https, save_https, type HTTPSMode, type HTTPSStatus } from '🍎/state/https.svelte.ts';
 	import { t } from '🍎/state/i18n.svelte.ts';
+	import { with_tour_state } from '🍎/state/session.svelte.ts';
 
 	// Settings › General › Secure address (agent/https.go): the device's
 	// HTTPS name, from ZeroDesk's issuing service, the owner's domain or
 	// their own issuing server; HTTP keeps working in every mode.
 
-	const st = $derived(https.status);
-	let mode = $state<HTTPSMode | 'invalid'>('zerodesk');
+	// Unknown until a read made here worked: a setting cached from an earlier
+	// visit, or a failed read, is not shown as the device's setting.
+	let fresh = $state(false);
+	const st = $derived(fresh ? https.status : null);
+	/** '' while the setting is unknown */
+	let mode = $state<HTTPSMode | 'invalid' | ''>('');
 	let domain = $state('');
 	let token = $state('');
 	let server = $state('');
+	/** what the form was last filled with: until it is changed, a later read corrects it */
+	let filled = { mode: '', domain: '', server: '' };
 	let saving = $state(false);
 	let error = $state('');
 	// the address this browser can go on at after a change took its HTTPS
 	// address away, when that address is not encrypted over the internet
 	let move_public = $state('');
-	let taken = false;
 	let timer: ReturnType<typeof setInterval> | undefined;
 
-	function take(s: typeof st) {
-		if (!s) return;
-		taken = true;
+	function take(s: HTTPSStatus) {
+		fresh = true;
 		mode = s.mode;
 		domain = s.own_domain ?? '';
 		server = s.server ?? '';
 		token = '';
+		filled = { mode, domain, server };
 	}
+
+	const edited = () => mode !== filled.mode || domain !== filled.domain || server !== filled.server || !!token;
 
 	async function reload() {
 		const s = await load_https();
-		if (!taken) take(s); // the first read that worked fills the form
+		// only a read that worked fills the form, and only while it is not being edited
+		if (s && (!fresh || !edited())) take(s);
 	}
 
 	onMount(async () => {
@@ -40,7 +49,7 @@
 		// or the setting could not be read, follow it
 		timer = setInterval(() => {
 			if (document.visibilityState !== 'visible') return;
-			if (https.failed || !https.status || https.status.state === 'working' || (https.status.cleanup?.length ?? 0) > 0) void reload();
+			if (!fresh || https.failed || !https.status || https.status.state === 'working' || (https.status.cleanup?.length ?? 0) > 0) void reload();
 		}, 5000);
 	});
 	onDestroy(() => clearInterval(timer));
@@ -61,7 +70,7 @@
 			// the device's plain address, signed in there
 			if (res.move?.url) {
 				if (res.move.public) move_public = res.move.url;
-				else location.replace(res.move.url);
+				else location.replace(with_tour_state(res.move.url));
 			}
 		} catch (e) {
 			error = (e as Error).message;
@@ -92,6 +101,7 @@
 		<span class="grow">{t('https.mode')}</span>
 		<label class="popup">
 			<select value={mode} aria-label={t('https.mode')} disabled={saving || !st} onchange={(e) => pick(e.currentTarget.value as HTTPSMode)}>
+				{#if !st}<option value="" disabled>{t('https.mode_unknown')}</option>{/if}
 				<option value="zerodesk">{t('https.mode_zerodesk')}</option>
 				<option value="domain">{t('https.mode_domain')}</option>
 				<option value="server">{t('https.mode_server')}</option>
@@ -126,7 +136,7 @@
 	{#if move_public}
 		<div class="row">
 			<span class="grow warn">{t('https.move_public', { url: move_public.replace(/\/q\/.*$/, '') })}</span>
-			<button class="btn" onclick={() => location.replace(move_public)}>{t('https.move_open')}</button>
+			<button class="btn" onclick={() => location.replace(with_tour_state(move_public))}>{t('https.move_open')}</button>
 		</div>
 	{/if}
 	{#if mode === 'domain'}

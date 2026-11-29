@@ -617,6 +617,7 @@ export const en = {
 	'https.mode_domain': "Own Domain",
 	'https.mode_server': "Own Issuing Server",
 	'https.mode_off': "Off",
+	'https.mode_unknown': "Unknown",
 	'https.address': "Address",
 	'https.state_off': "HTTP only",
 	'https.state_working': "Preparing",
