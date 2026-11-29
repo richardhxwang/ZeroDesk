@@ -39,6 +39,7 @@
       dev_link_both_title: "Add both devices first",
       dev_link_both_text: "Neither device is in Your devices on this browser. Enter the sign-in code shown on one of them; once it's added, this page asks for the other.",
       dev_link_missing_go: "Enter its sign-in code",
+      back_title: "Back to the device?", back_text: "You're signed in to {host}. It isn't added to Your devices: this browser's account changed after the sign-in started.", back_go: "Go back",
       dev_added: "Added {name}.", dev_confirm_title: "Add this device?", dev_confirm_text: "{name} at {host}",
       dev_remove_title: "Remove {name}?", dev_remove_text: "It stays on the device; only this list forgets it.",
       add_title: "Add a device", add_guide: "Guide", step1: "Choose", step2: "Set up", step3: "Sign in",
@@ -140,6 +141,7 @@
       dev_link_both_title: "请先添加这两台设备",
       dev_link_both_text: "这个浏览器的“你的设备”里两台设备都还没有。先输入其中一台显示的登录码，添加后本页会接着请你添加另一台。",
       dev_link_missing_go: "输入它的登录码",
+      back_title: "返回设备？", back_text: "你已登录 {host}。由于登录开始后这个浏览器的账户已更改，它没有添加到“你的设备”。", back_go: "返回",
       dev_added: "已添加 {name}。", dev_confirm_title: "添加这台设备？", dev_confirm_text: "{name}，地址 {host}",
       dev_remove_title: "移除 {name}？", dev_remove_text: "设备本身不受影响，只是这个列表不再记住它。",
       add_title: "添加设备", add_guide: "引导", step1: "选择", step2: "设置", step3: "登录",
@@ -240,6 +242,7 @@
       dev_link_both_title: "先に 2 台とも追加してください",
       dev_link_both_text: "このブラウザの「あなたのデバイス」に、どちらのデバイスもまだありません。まず一方に表示されたサインインコードを入力してください。追加されると、続けてもう一方の追加をご案内します。",
       dev_link_missing_go: "サインインコードを入力",
+      back_title: "デバイスに戻りますか？", back_text: "{host} にサインインしています。サインインを始めた後にこのブラウザのアカウントが変わったため、「あなたのデバイス」には追加していません。", back_go: "戻る",
       dev_added: "{name} を追加しました。", dev_confirm_title: "このデバイスを追加しますか？", dev_confirm_text: "{name}（{host}）",
       dev_remove_title: "{name} を削除しますか？", dev_remove_text: "デバイス自体はそのままで、この一覧から外れるだけです。",
       add_title: "デバイスを追加", add_guide: "ガイド", step1: "選ぶ", step2: "設定", step3: "サインイン",
@@ -342,7 +345,7 @@
   // receives them in clear.
   var K = {
     vault: "zd.vault", account: "zd.account", version: "zd.version", claim: "zd.claim", guide: "zd.guide.add", pending: "zd.pending",
-    format: "zd.format", recover: "zd.recover"
+    format: "zd.format", recover: "zd.recover", tag: "zd.account.tag"
   };
   // When localStorage is disabled or full, everything continues in memory
   // for this tab (and the page says so), instead of losing each write.
@@ -694,10 +697,33 @@
     setLocalDevices(applyPending(merged, p));
     save(K.version, version);
   }
+  // A sign-in or claim started here saves the device it brings back
+  // without asking only into the account that was signed in when it
+  // started. Each sign-in to an account gets a random tag (zd.account.tag,
+  // not derived from the key); sign-out removes it, so signing out, or in
+  // to another account, in this tab or another, never matches an older
+  // tag. "none": no account.
+  function accountTag() {
+    if (!load(K.account, null)) return "none";
+    var tag = load(K.tag, null);
+    if (typeof tag !== "string" || !tag) { tag = b64url(randomBytes(12)); save(K.tag, tag); }
+    return tag;
+  }
+  // setAccount signs this browser in to key with a new tag, and drops the
+  // automatic save of a claim started before.
+  function setAccount(key) {
+    save(K.account, key); save(K.tag, b64url(randomBytes(12)));
+    dropClaimAccount();
+  }
+  function dropClaimAccount() {
+    var c = load(K.claim, null);
+    if (c && typeof c === "object" && c.account !== "") save(K.claim, Object.assign({}, c, { account: "" }));
+  }
   // signOutLocally forgets the account here. It reports false when some
   // of it could not be confirmed gone from this browser's storage.
   function signOutLocally(keepDevices) {
     generation++;
+    dropClaimAccount();
     cancelOpen();
     recoveryLater = false;
     forgetFailed = false;
@@ -707,7 +733,7 @@
       var r = load(K.recover, null);
       if (r && Array.isArray(r.devices)) setLocalDevices(mergeDevices(localDevices(), r.devices));
     }
-    save(K.account, null); save(K.version, null); save(K.pending, null); save(K.format, null); save(K.recover, null);
+    save(K.account, null); save(K.tag, null); save(K.version, null); save(K.pending, null); save(K.format, null); save(K.recover, null);
     if (!keepDevices) save(K.vault, null);
     syncState = "saved";
     return !forgetFailed;
@@ -1008,7 +1034,7 @@
   // used: the address this browser opened, which answered from here.
   function expect(urls, state, claim, used) {
     var list = liveExpected();
-    list.push({ origins: urls.map(function (u) { return new URL(u).origin; }), id: deviceIdOf(urls[0]), state: state, claim: claim || "", used: used ? new URL(used).origin : "", at: Date.now() });
+    list.push({ origins: urls.map(function (u) { return new URL(u).origin; }), id: deviceIdOf(urls[0]), state: state, claim: claim || "", used: used ? new URL(used).origin : "", account: accountTag(), at: Date.now() });
     session("zd.expect", list.slice(-8));
     pruneRecords();
   }
@@ -1391,7 +1417,9 @@
   }
   function newClaim(type) {
     var code = crockford(randomBytes(10)); // 16 characters, 80 bits
-    var c = { code: code, type: type, created: Date.now() };
+    // account: the account this claim may save its device into without
+    // asking (accountTag); "" once signed out or switched.
+    var c = { code: code, type: type, created: Date.now(), account: accountTag() };
     save(K.claim, c);
     return c;
   }
@@ -1759,7 +1787,7 @@
     if (requireExisting && !remote.found) return "empty";
     // This browser's list goes into the account: the user asked for it.
     generation++;
-    save(K.account, normalize(key)); save(K.version, null); save(K.format, FORMAT);
+    setAccount(normalize(key)); save(K.version, null); save(K.format, FORMAT);
     markAllPending();
     var r;
     try { r = await sync(); } catch (e) { return "failed"; }
@@ -1770,7 +1798,7 @@
     var key = crockford(randomBytes(15));
     try {
       generation++;
-      save(K.account, key); save(K.version, null); save(K.format, FORMAT);
+      setAccount(key); save(K.version, null); save(K.format, FORMAT);
       markAllPending();
       if ((await sync({ create: true })) !== "ok" || !load(K.version, 0)) throw new Error("not saved");
     } catch (e) {
@@ -2060,13 +2088,27 @@
       var wanted = takeExpected(d, d.state);
       // After that visit expired, the device's receipt for this browser's
       // claim counts the same (claimReceipt).
+      var claimAt = (load(K.claim, null) || {}).account;
       var vouched = !wanted && deviceIdOf(d.url) === d.id && (await claimReceipt(d));
+      // The account this browser is signed in to now, and whether the
+      // sign-in was started for it (else it is never saved: the user may
+      // only go back to the device).
+      var tag = accountTag();
+      var ours = wanted ? wanted.account === tag : vouched ? !!claimAt && claimAt === tag && (load(K.claim, null) || {}).account === tag : true;
+      if (!ours) {
+        if (wanted) returned(d.id, wanted); else claimDone(d.id);
+        if (await ask({ title: t.back_title, text: fmt(t.back_text, { host: host }), ok: t.back_go, cancel: t.not_now })) location.replace(new URL(d.url).origin + "/");
+        return;
+      }
       if ((!wanted && !vouched) || changes) {
         var title = old ? fmt(t.dev_update_title, { name: old.name }) : t.dev_confirm_title;
         var yes = await ask({ title: title, text: fmt(t.dev_confirm_text, { name: d.name || d.id, host: host }), ok: old ? t.ok : t.add, cancel: t.not_now });
         if (!yes) return;
       }
       if (wanted) returned(d.id, wanted); else if (vouched) claimDone(d.id); else returned(d.id, null);
+      // Right before the write: still the account this started for (or
+      // the user just confirmed).
+      if (accountTag() !== tag) return;
       // The address this browser reached it at goes first.
       var addrs = addressesOf(d);
       var used = wanted && wanted.used ? addrs.filter(function (u) { return new URL(u).origin === wanted.used; })[0] : "";
