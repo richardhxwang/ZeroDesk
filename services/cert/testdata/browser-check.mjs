@@ -489,6 +489,141 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
   await run({ id: 'swapdevicesu', update: true, label: 'while Update is open' });
 }
 
+// 3f. The claim a receipt is checked against is the one used afterwards.
+//     A late receipt for claim C1 is being verified while another tab,
+//     signed in to another account, starts claim C2: nothing is saved into
+//     that account, C2 stays. Without a receipt, a confirmation that
+//     another claim was started under deletes only its own claim. A
+//     sign-in recorded before owners existed is not saved automatically,
+//     and the page says why and offers a new sign-in code.
+{
+  const Q = await newPage();
+  const key2 = await createAccount(Q.page, [device('dddddddddddd', 'delta')]);
+  await Q.ctx.close();
+  // Starts a claim in A (signed in to key1), takes it to the device and
+  // back to this site after 11 minutes; returns what the receipt needs.
+  const claimed = async (A, id) => {
+    await A.page.goto(base + '/add');
+    await A.page.click('[data-type="linux"]');
+    const claim = (await A.page.textContent('#install-cmd')).match(/--claim ([0-9A-Z-]{19})$/)[1];
+    const url = `https://192-168-1-7.${id}.zerodesk.cc:8686/`;
+    await A.ctx.route(new URL(url).origin + '/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>device</p>' }));
+    const d = deriveNode(claim);
+    await fetch(base + '/v1/codes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ lookup: d.lookup, blob: await sealBlob(d.encKey, url), ttl: 86400 }) });
+    let state = '';
+    try {
+      await A.page.waitForURL((u) => u.href.startsWith(url + 'q/code#p='), { timeout: 30000 });
+      state = signInParts(A.page.url()).state;
+    } catch { /* checked by the caller */ }
+    await A.page.goto(base + '/');
+    await A.page.evaluate(() => {
+      const l = JSON.parse(sessionStorage.getItem('zd.expect') || '[]');
+      l.forEach((e) => { e.at -= 11 * 60 * 1000; });
+      sessionStorage.setItem('zd.expect', JSON.stringify(l));
+    });
+    return { url, state, d, add: (extra) => base + '/#add=' + b64url(JSON.stringify({ v: 1, id, name: 'claimed-pi', url, urls: [url], token: 'tok-' + id, public: false, state, ...extra })) };
+  };
+  const newClaimIn = async (B) => {
+    await B.goto(base + '/add');
+    if (await B.isVisible('#start-over')) await B.click('#start-over');
+    await B.click('[data-type="linux"]');
+    for (const end = Date.now() + 5000; Date.now() < end; await B.waitForTimeout(100)) {
+      const c = await B.evaluate(() => JSON.parse(localStorage.getItem('zd.claim') || 'null'));
+      if (c && c.owner) return c.code;
+    }
+    return '';
+  };
+  const accountList = async (key) => {
+    const E = await newPage();
+    const signed = /Signed in/.test(await signInWithKey(E.page, key));
+    await E.page.goto(base + '/');
+    await E.page.waitForSelector('#dev-list li', { timeout: 10000 }).catch(() => {});
+    const list = await E.page.textContent('#dev-list');
+    await E.ctx.close();
+    return { signed, list };
+  };
+  {
+    // Verification held until the other tab has its new claim.
+    const A = await newPage();
+    await A.ctx.addInitScript(() => {
+      const verify = SubtleCrypto.prototype.verify;
+      SubtleCrypto.prototype.verify = async function (...a) {
+        if (sessionStorage.getItem('test.hold')) { window.__inVerify = true; await new Promise((r) => { window.__releaseVerify = r; }); }
+        return verify.apply(this, a);
+      };
+    });
+    await createAccount(A.page, [device('aaaaaaaaaaaa', 'alpha')]);
+    const c1 = await claimed(A, 'racedevicesz');
+    const B = await A.ctx.newPage();
+    await B.goto(base + '/account');
+    await B.click('#acc-signout');
+    await B.click('#dialog-ok');
+    await B.waitForSelector('#acc-out:not([hidden])', { timeout: 5000 });
+    const signedB = /Signed in/.test(await signInWithKey(B, key2));
+    const puts = [];
+    A.ctx.on('request', (r) => { if (r.method() === 'PUT' && r.url().includes('/v1/vaults/')) puts.push(r.postData() || ''); });
+    await A.page.evaluate(() => sessionStorage.setItem('test.hold', '1'));
+    await A.page.goto(c1.add({ receipt: receiptFor(c1.d.proof, 'racedevicesz', c1.state) }));
+    let held = false;
+    for (const end = Date.now() + 15000; Date.now() < end && !held; await A.page.waitForTimeout(100)) held = await A.page.evaluate(() => !!window.__inVerify);
+    const code2 = await newClaimIn(B);
+    await A.page.evaluate(() => window.__releaseVerify && window.__releaseVerify());
+    await A.page.waitForSelector('#dialog[open]', { timeout: 15000 }).catch(() => {});
+    const offered = (await A.page.isVisible('#dialog[open]')) && (await A.page.textContent('#dialog-title')).includes('Back to the device');
+    await A.page.waitForTimeout(1500);
+    const kept = await A.page.evaluate(() => (JSON.parse(localStorage.getItem('zd.claim') || 'null') || {}).code);
+    const pend = await A.page.evaluate(() => localStorage.getItem('zd.pending') || '');
+    const b = await accountList(key2);
+    check(STATE.test(c1.state) && signedB && held && !!code2, 'claim race: set up, the receipt is being verified while the other tab starts a new claim');
+    check(b.signed && b.list.includes('delta') && !b.list.includes('claimed-pi') && puts.length === 0 && !pend.includes('racedevicesz'), `claim race: the device is not saved into the other account (${puts.length} PUT)`);
+    check(offered && kept === code2, `claim race: only the way back is offered, and the new claim stays (${kept === code2})`);
+    await A.ctx.close();
+  }
+  {
+    // No receipt: the confirmation was open while another claim started.
+    const A = await newPage();
+    const key1 = await createAccount(A.page, [device('aaaaaaaaaaaa', 'alpha')]);
+    const c1 = await claimed(A, 'racedevicesy');
+    await A.page.goto(c1.add({}));
+    await A.page.waitForSelector('#dialog[open]', { timeout: 15000 }).catch(() => {});
+    const asked = (await A.page.isVisible('#dialog[open]')) && (await A.page.textContent('#dialog-title')).includes('Add this device');
+    const B = await A.ctx.newPage();
+    const code2 = await newClaimIn(B);
+    if (asked) await A.page.click('#dialog-ok');
+    await A.page.waitForTimeout(2000);
+    const kept = await A.page.evaluate(() => (JSON.parse(localStorage.getItem('zd.claim') || 'null') || {}).code);
+    const a = await accountList(key1);
+    check(asked && !!code2 && kept === code2, `no receipt, confirmed after another claim started: that claim stays (${kept === code2})`);
+    check(a.signed && a.list.includes('claimed-pi'), 'no receipt, confirmed: saved into the account the claim was made in');
+    await A.ctx.close();
+  }
+  for (const [label, strip] of [['late receipt', 'claim'], ['state within 10 minutes', 'expect']]) {
+    // A sign-in recorded by the version before owners existed.
+    const A = await newPage();
+    await createAccount(A.page, [device('aaaaaaaaaaaa', 'alpha')]);
+    const id = strip === 'claim' ? 'olddevicesaz' : 'olddevicesay';
+    const c1 = await claimed(A, id);
+    await A.page.evaluate((w) => {
+      if (w === 'claim') { const c = JSON.parse(localStorage.getItem('zd.claim')); delete c.owner; localStorage.setItem('zd.claim', JSON.stringify(c)); return; }
+      const l = JSON.parse(sessionStorage.getItem('zd.expect') || '[]');
+      l.forEach((e) => { e.at += 11 * 60 * 1000; delete e.owner; });
+      sessionStorage.setItem('zd.expect', JSON.stringify(l));
+    }, strip);
+    await A.page.goto(c1.add(strip === 'claim' ? { receipt: receiptFor(c1.d.proof, id, c1.state) } : {}));
+    await A.page.waitForSelector('#dialog[open]', { timeout: 15000 }).catch(() => {});
+    const title = (await A.page.isVisible('#dialog[open]')) ? await A.page.textContent('#dialog-title') : '';
+    const text = title ? await A.page.textContent('#dialog-text') : '';
+    const choices = await A.page.$$eval('#dialog-choices:not([hidden]) button', (bs) => bs.map((x) => x.textContent));
+    const listed = (await A.page.textContent('#dev-list')).includes('claimed-pi');
+    if (choices.length === 2) await A.page.click('#dialog-choices button >> nth=1');
+    let toCode = false;
+    try { await A.page.waitForURL((u) => u.pathname === '/code', { timeout: 5000 }); toCode = true; } catch { /* checked below */ }
+    check(title.includes('Add it again') && text.includes('updated') && !text.includes('account changed') && !listed && choices.length === 2 && toCode,
+      `sign-in recorded before owners (${label}): not saved, the reason given, a new sign-in code offered ("${title}")`);
+    await A.ctx.close();
+  }
+}
+
 // 4. "#add=" from an unexpected origin asks first.
 {
   const { ctx, page } = await newPage();
@@ -1446,6 +1581,13 @@ const screens = [
     await p.goto(base + '/#add=' + b64url(JSON.stringify({ ...d, token: 'other' })));
     await p.waitForSelector('#dialog[open]', { timeout: 5000 });
   }],
+  ['old-signin', '/', async (p) => {
+    // A return for a sign-in recorded before owners existed.
+    const url = 'https://192-168-1-23.aaaaaaaaaaaa.zerodesk.cc:8686/';
+    await p.evaluate((u) => sessionStorage.setItem('zd.expect', JSON.stringify([{ origins: [new URL(u).origin], id: 'aaaaaaaaaaaa', state: 'S'.repeat(22), claim: '', used: '', account: 'none', at: Date.now() }])), url);
+    await p.goto(base + '/#add=' + b64url(JSON.stringify({ v: 1, id: 'aaaaaaaaaaaa', name: 'office-pi', url, token: 't', public: false, state: 'S'.repeat(22) })));
+    await p.waitForSelector('#dialog[open] #dialog-choices button', { timeout: 10000 });
+  }],
   ['code', '/code', null],
   ['code-pick', '/code', async (p) => {
     const id = 'mnpqrstuvwx2';
@@ -1461,7 +1603,7 @@ for (const scheme of ['light', 'dark']) {
   for (const width of [1440, 375]) {
     for (const locale of ['en-US', 'zh-CN', 'ja-JP']) {
       for (const [name, path, setup] of screens) {
-        if (locale !== 'en-US' && !['devices-list', 'add-linux', 'add-pi-error', 'devices-unsynced', 'devices-disk', 'signout-recover', 'update-long-name', 'account', 'code-pick'].includes(name)) continue;
+        if (locale !== 'en-US' && !['devices-list', 'add-linux', 'add-pi-error', 'devices-unsynced', 'devices-disk', 'signout-recover', 'update-long-name', 'old-signin', 'account', 'code-pick'].includes(name)) continue;
         const { ctx, page, errors } = await newPage({ colorScheme: scheme, viewport: { width, height: width > 800 ? 900 : 812 }, locale, reducedMotion: 'reduce' });
         await page.goto(base + path);
         if (setup) await setup(page);
