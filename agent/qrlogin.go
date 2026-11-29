@@ -124,9 +124,15 @@ func (s *server) handleQRLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	ip := clientIP(r)
+	// a hand-off key from the same browser's HTTP page (https_api.go)
+	if s.signInWithHandoff(w, r, r.PathValue("key")) {
+		log.Printf("https: signed in on the secure address (%s)", ip)
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
 	if ok, _, slot := s.loginLimit.reserve(ip, time.Now()); !ok {
 		log.Printf("pair: QR sign-in refused, too many attempts (%s)", ip)
-	} else if takeQRKey(qrKeyPath(), r.PathValue("key"), time.Now()) {
+	} else if takeQRKey(qrKeyPath(), r.PathValue("key"), time.Now()) || takeLinkKey(httpsDir(), r.PathValue("key"), time.Now()) {
 		s.loginLimit.refund(ip, slot)
 		if err := s.startSession(w, r, "qr"); err != nil {
 			log.Printf("pair: QR sign-in: %v", err)

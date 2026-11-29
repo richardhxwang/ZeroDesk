@@ -1,23 +1,142 @@
 #!/bin/sh
-# Install ZeroDesk from this folder on a Linux machine without a package for
-# it. Usage: sudo ./install.sh [user]
-#   user  the account ZeroDesk runs as (default: the account that ran sudo,
-#         then one with a login session, then the lowest regular uid). An
-#         account that cannot be used stops the install; no other is taken.
-# Installs /usr/local/bin/zerodesk, a systemd unit or an OpenRC script, and
-# /usr/local/lib/zerodesk/ (uninstall.sh). Run it again to upgrade.
-# Exit status: 0 running (or set to start at boot), 1 the service could not
-# be started, 2 the account cannot be used, 3 there is no regular account.
+# Install ZeroDesk on a Linux machine without a package for it.
+#
+#   curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/latest/download/install.sh | sudo sh -s -- [options]
+#   curl -fsSL https://zerodesk.cc/install | sudo sh -s -- [options]   (a redirect to the line above)
+#   sudo ./install.sh [options] [user]                                  (from an unpacked release tarball)
+#
+# Piped, it downloads the release tarball for this device's architecture
+# from GitHub and runs the install.sh inside it.
+#
+# Options (all optional; a value can follow the flag or come after '='):
+#   --user <account>                 the account ZeroDesk runs as (default: the
+#                                    account that ran sudo, then one with a login
+#                                    session, then the lowest regular uid)
+#   --https zerodesk|off|domain|server   secure address mode (default zerodesk)
+#   --domain <zone>                  with --https=domain: the zone on Cloudflare
+#   --cloudflare-dns-token <token>   with --https=domain: token for that zone (DNS:Edit)
+#   --cert-server <https url>        with --https=server: your own issuing service
+#   --claim <code>                   claim code from zerodesk.cc's "Add a device"
+#   --tailscale-authkey <key>        join your tailnet during the install
+#   --cloudflare-tunnel-token <tok>  run your Cloudflare Tunnel
+#   --no-firewall                    leave ufw / firewalld alone
+#   --yes                            accepted for scripts; the installer never asks anything
+#
+# Values are read from the command line once, moved into 0600 files of the
+# ZeroDesk user, and never printed or logged. It never prompts, with or
+# without a terminal.
+#
+# Exit status (also in ZERODESK_ERROR on the last lines):
+#   0 running, sign-in printed           4 download or install failed
+#   1 not run as root                    5 the service did not start
+#   2 bad flags, or the account named    6 running, but the certificate was not
+#     cannot be used                       ready in time (an HTTP link is printed)
+#   3 no regular account to run as
+# The last lines on stdout are always, in this order:
+#   ZERODESK_STATUS=ok|error
+#   ZERODESK_SIGNIN_URL=<one-time sign-in link, or empty>
+#   ZERODESK_CODE=<XXXX-XXXX for zerodesk.cc, or empty>
+#   ZERODESK_REACHABLE=yes|no|unknown
+#   ZERODESK_ERROR=<empty, or one of: not_root bad_flags bad_user no_user
+#                   download_failed package_installed service_failed cert_timeout>
 set -e
-here=$(cd "$(dirname "$0")" && pwd)
+ZD_RELEASES=${ZD_RELEASE_URL:-https://github.com/richardhxwang/ZeroDesk/releases/latest/download}
+
+signin_url="" code="" reachable=unknown # only before hooks.sh is loaded
+finish() { # finish <exit status> <error code>
+	if [ "$1" = 0 ]; then status=ok; else status=error; fi
+	printf 'ZERODESK_STATUS=%s\nZERODESK_SIGNIN_URL=%s\nZERODESK_CODE=%s\nZERODESK_REACHABLE=%s\nZERODESK_ERROR=%s\n' \
+		"$status" "$signin_url" "$code" "$reachable" "$2"
+	exit "$1"
+}
+die() { # die <status> <error code> <message>
+	echo "zerodesk: $3" >&2
+	finish "$1" "$2"
+}
+
+opts="" own_opts="" nofw=""
+new_opts() {
+	[ -n "$opts" ] && return 0
+	opts=$(mktemp "${TMPDIR:-/tmp}/zerodesk-opts.XXXXXX") || die 4 download_failed "cannot create a temporary file"
+	chmod 0600 "$opts"
+	own_opts=1
+}
+setopt() { new_opts; printf '%s=%s\n' "$1" "$2" >> "$opts"; }
+cleanup() {
+	[ -n "$own_opts" ] && rm -f "$opts"
+	[ -n "${work:-}" ] && rm -rf "$work"
+	[ -n "${ZD_SIGNIN_OUT:-}" ] && rm -f "$ZD_SIGNIN_OUT"
+	return 0
+}
+trap cleanup EXIT
+
+while [ $# -gt 0 ]; do
+	a=$1; shift
+	case "$a" in
+		--*=*) k=${a%%=*}; v=${a#*=} ;;
+		--yes|-y|--no-firewall|--help|-h) k=$a; v="" ;;
+		--*)
+			k=$a
+			[ $# -gt 0 ] || die 2 bad_flags "$k needs a value"
+			v=$1; shift ;;
+		*) k=--user; v=$a ;;
+	esac
+	case "$k" in
+		--claim) setopt claim "$v" ;;
+		--tailscale-authkey) setopt tailscale_authkey "$v" ;;
+		--cloudflare-tunnel-token) setopt cloudflare_tunnel_token "$v" ;;
+		--https) setopt https "$v" ;;
+		--domain) setopt domain "$v" ;;
+		--cloudflare-dns-token) setopt cloudflare_dns_token "$v" ;;
+		--cert-server) setopt cert_server "$v" ;;
+		--user) ZERODESK_USER=$v ;;
+		--options-file) opts=$v ;; # from the piped bootstrap below (or zerodesk-firstboot.sh)
+		--no-firewall) nofw=1 ;;
+		--yes|-y) ;;
+		--help|-h) sed -n '2,45p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+		*) die 2 bad_flags "unknown option $k" ;;
+	esac
+done
+set -- # the values live only in the 0600 file from here on
+
+# (ZD_ASSUME_ROOT only exists for packaging/linux/tests/hooks_test.sh)
+[ "$(id -u)" = 0 ] || [ -n "${ZD_ASSUME_ROOT:-}" ] || die 1 not_root "run it as root (sudo)"
+
+here=$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo /nonexistent)
+if [ ! -f "$here/zerodesk" ] || [ ! -f "$here/hooks.sh" ]; then
+	# piped: fetch the release for this device and run its installer
+	case "$(uname -m)" in
+		x86_64|amd64) arch=amd64 ;;
+		aarch64|arm64) arch=arm64 ;;
+		*) die 4 download_failed "there is no ZeroDesk build for $(uname -m)" ;;
+	esac
+	work=$(mktemp -d "${TMPDIR:-/tmp}/zerodesk-install.XXXXXX") || die 4 download_failed "cannot create a temporary folder"
+	url=$ZD_RELEASES/zerodesk-linux-$arch.tar.gz
+	echo "zerodesk: downloading $url" >&2
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL --retry 3 -o "$work/zerodesk.tar.gz" "$url" || die 4 download_failed "download failed: $url"
+	elif command -v wget >/dev/null 2>&1; then
+		wget -q -O "$work/zerodesk.tar.gz" "$url" || die 4 download_failed "download failed: $url"
+	else
+		die 4 download_failed "needs curl or wget"
+	fi
+	tar -xzf "$work/zerodesk.tar.gz" -C "$work" || die 4 download_failed "the download is not a ZeroDesk release"
+	inner=$(ls -d "$work"/zerodesk-linux-*/ 2>/dev/null | head -n 1)
+	[ -n "$inner" ] && [ -f "$inner/install.sh" ] && [ -f "$inner/zerodesk" ] || die 4 download_failed "the download is not a ZeroDesk release"
+	new_opts
+	set +e
+	sh "$inner/install.sh" --options-file "$opts" ${ZERODESK_USER:+--user "$ZERODESK_USER"} ${nofw:+--no-firewall}
+	rc=$?
+	exit "$rc" # its last lines are the ZERODESK_* lines
+fi
+
 ZD_BIN=/usr/local/bin/zerodesk
 . "$here/hooks.sh"
+[ -n "$opts" ] && ZD_OPTS=$opts && export ZD_OPTS
+zd_validate_options || die 2 bad_flags "see above"
 
-[ "$(id -u)" = 0 ] || { echo "run it as root: sudo $0 $*" >&2; exit 1; }
-[ -n "${1:-}" ] && ZERODESK_USER=$1
 if [ -e /usr/bin/zerodesk ]; then
-	echo "the zerodesk-linux package is installed (/usr/bin/zerodesk); upgrade the package instead" >&2
-	exit 1
+	die 4 package_installed "the zerodesk-linux package is installed (/usr/bin/zerodesk); upgrade the package instead"
 fi
 
 if command -v systemctl >/dev/null 2>&1 && { [ -d /run/systemd/system ] || [ -x /usr/lib/systemd/systemd ] || [ -x /lib/systemd/systemd ]; }; then
@@ -25,19 +144,20 @@ if command -v systemctl >/dev/null 2>&1 && { [ -d /run/systemd/system ] || [ -x 
 elif [ -x /sbin/openrc-run ] || command -v openrc-run >/dev/null 2>&1; then
 	ZD_INIT=openrc
 else
-	echo "neither systemd nor OpenRC found; run it by hand as the user: $here/zerodesk -platform generic -also=" >&2
-	exit 1
+	die 5 service_failed "neither systemd nor OpenRC found; run it by hand as the user: $here/zerodesk -platform generic -also="
 fi
 mode=install
 [ -x "$ZD_BIN" ] && mode=upgrade
 
 # a new binary next to the old one, then renamed over it: a running ZeroDesk
 # keeps its old file until it restarts
-install -d /usr/local/bin /usr/local/lib/zerodesk
-install -m 0755 "$here/zerodesk" "$ZD_BIN.new"
-mv -f "$ZD_BIN.new" "$ZD_BIN"
-install -m 0644 "$here/hooks.sh" /usr/local/lib/zerodesk/hooks.sh
-install -m 0755 "$here/uninstall.sh" /usr/local/lib/zerodesk/uninstall.sh
+{
+	install -d /usr/local/bin /usr/local/lib/zerodesk &&
+	install -m 0755 "$here/zerodesk" "$ZD_BIN.new" &&
+	mv -f "$ZD_BIN.new" "$ZD_BIN" &&
+	install -m 0644 "$here/hooks.sh" /usr/local/lib/zerodesk/hooks.sh &&
+	install -m 0755 "$here/uninstall.sh" /usr/local/lib/zerodesk/uninstall.sh
+} || die 4 download_failed "could not install the files"
 
 if [ "$ZD_INIT" = systemd ]; then
 	{
@@ -56,11 +176,25 @@ else
 	chmod 0755 "$ZD_TAR_INITD"
 fi
 
+# before the service starts, so the issuing service's reachability check
+# sees the port open
+[ -n "$nofw" ] || zd_open_port
+
+ZD_SIGNIN=1 ZD_CERT_WAIT=${ZD_CERT_WAIT:-90s}
+ZD_SIGNIN_OUT=$(mktemp "${TMPDIR:-/tmp}/zerodesk-signin.XXXXXX")
+export ZD_SIGNIN ZD_CERT_WAIT ZD_SIGNIN_OUT
 rc=0
-zd_setup "$mode" || rc=$?
-if [ "$rc" = 0 ]; then
-	echo "installed $ZD_BIN $("$ZD_BIN" -version 2>/dev/null); remove with: sudo /usr/local/lib/zerodesk/uninstall.sh"
-else
-	echo "installed $ZD_BIN, but ZeroDesk is not running (see above); remove with: sudo /usr/local/lib/zerodesk/uninstall.sh" >&2
-fi
+set +e
+zd_setup "$mode"
+rc=$?
+set -e
+case "$rc" in
+	0) echo "installed $ZD_BIN $("$ZD_BIN" -version 2>/dev/null); remove with: sudo /usr/local/lib/zerodesk/uninstall.sh" ;;
+	2|3) echo "installed $ZD_BIN, but ZeroDesk is not running (see above)" >&2 ;;
+	*) echo "installed $ZD_BIN, but ZeroDesk is not running (see above); remove with: sudo /usr/local/lib/zerodesk/uninstall.sh" >&2 ;;
+esac
+set +e
+zd_outcome "$rc" "$ZD_SIGNIN_OUT"
+rc=$?
+rm -f "$ZD_SIGNIN_OUT"
 exit "$rc"

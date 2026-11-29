@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -42,6 +44,8 @@ type screenInfo struct {
 	Port    string   // the port links use, "" for 80 (serving.linkPort)
 	Lang    string
 	QR      string // sign-in link shown as a QR code; empty hides it
+	Code    string // sign-in code for zerodesk.cc (XXXX-XXXX); empty hides it
+	Secure  string // the HTTPS name when ready, shown instead of Host
 	Pending string // "starting" or "stopping" while S is being acted on
 	WiFi    string // the Wi-Fi network the device is on, so people can compare it with their own
 }
@@ -242,7 +246,11 @@ func renderScreen(w, h int, info screenInfo) (*image.RGBA, error) {
 		y = -6
 	}
 	drawText(img, small, open, 16, 62+y, dim)
-	drawText(img, big, "http://"+info.Host+port, 16, 88+y, white)
+	addr := "http://" + info.Host + port
+	if info.Secure != "" {
+		addr = strings.TrimSuffix(info.Secure, "/")
+	}
+	drawText(img, big, fitText(big, addr, w-32), 16, 88+y, white)
 	if info.Link != "" {
 		alt := t.or + "  http://" + info.Link + port
 		drawText(img, small, fitText(small, alt, w-32), 16, 110+y, dim)
@@ -308,9 +316,22 @@ func renderQRScreen(img *image.RGBA, info screenInfo, t screenText, title, small
 	drawText(img, title, "ZeroDesk", 48, 31, white)
 
 	label := face(mustFont(info.Lang), 15)
-	drawText(img, label, t.scan, 16, 63, white)
-	drawText(img, small, t.orOpen, 16, 83, dim)
 	host := info.Host + portSuffix(info.Port)
+	if info.Code != "" {
+		// the code is what the user types on the computer; the QR code is
+		// only a shortcut for a phone
+		drawText(img, small, "zerodesk.cc ·", 16, 60, dim)
+		cf := face(mustFont(info.Lang), 20)
+		for size := 20.0; size >= 13 && textWidth(cf, info.Code) > right-16; size-- {
+			cf = face(mustFont(info.Lang), size)
+		}
+		drawText(img, cf, info.Code, 16, 86, white)
+		hf := face(mustFont(info.Lang), 11)
+		drawText(img, hf, fitText(hf, host, right-16), 16, 103, dim)
+	} else {
+		drawText(img, label, t.scan, 16, 63, white)
+		drawText(img, small, t.orOpen, 16, 83, dim)
+	}
 	hf := small
 	for size := 13.0; size >= 9; size-- {
 		hf = face(mustFont(info.Lang), size)
@@ -318,7 +339,9 @@ func renderQRScreen(img *image.RGBA, info screenInfo, t screenText, title, small
 			break
 		}
 	}
-	drawText(img, hf, host, 16, 100, white)
+	if info.Code == "" {
+		drawText(img, hf, host, 16, 100, white)
+	}
 
 	// The code only shows while ZeroDesk runs, so the column has no status
 	// line: the keys go one above the other (side by side they would run
@@ -331,6 +354,56 @@ func renderQRScreen(img *image.RGBA, info screenInfo, t screenText, title, small
 	}
 	drawKeyHint(img, 16, 138, "ESC", t.exit, keyFace, small, white, dim)
 	return true
+}
+
+func portOfInt(p int) string {
+	if p == 0 || p == 80 {
+		return ""
+	}
+	return fmt.Sprint(p)
+}
+
+// screenCodes keeps a sign-in code on the screen: it posts a new one a
+// minute before the shown one expires, in the background (PBKDF2 and the
+// network take a moment), and shows nothing without a code service.
+var screenCodes codeKeeper
+
+type codeKeeper struct {
+	mu     sync.Mutex
+	busy   bool
+	failed time.Time
+}
+
+func (k *codeKeeper) current() string {
+	dir := httpsDir()
+	now := time.Now()
+	lc, ok := codeFor(dir, "screen", now, 0)
+	if ok && lc.Expires.Sub(now) >= time.Minute {
+		return formatCode(lc.Code)
+	}
+	k.mu.Lock()
+	start := !k.busy && now.Sub(k.failed) > time.Minute
+	if start {
+		k.busy = true
+	}
+	k.mu.Unlock()
+	if start {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			_, err := issueSigninCode(ctx, dir, "screen", func(b string) certService { return newCertClient(b) })
+			cancel()
+			k.mu.Lock()
+			k.busy = false
+			if err != nil {
+				k.failed = time.Now()
+			}
+			k.mu.Unlock()
+		}()
+	}
+	if ok {
+		return formatCode(lc.Code) // still valid while the next one comes
+	}
+	return ""
 }
 
 // fitText shortens s with an ellipsis until it is at most width pixels wide.
@@ -486,7 +559,14 @@ func runDeviceScreen(fbPath, kbdMatch string) int {
 		if info.Running && info.Link != "" {
 			if k, err := currentQRKey(qrKeyPath(), time.Now()); err == nil {
 				info.QR = qrLoginURL(info.Link, info.Port, k.key)
+				// straight to the HTTPS name when there is one: phones get
+				// HTTPS without an extra hop
+				if hv := loadHTTPSView(httpsDir(), time.Now()); hv.Ready {
+					info.QR = hv.URL + strings.TrimPrefix(qrLoginPrefix, "/") + k.key
+					info.Host, info.Port, info.Secure = hv.Host, portOfInt(hv.Port), hv.URL
+				}
 			}
+			info.Code = screenCodes.current()
 		}
 		img, err := renderScreen(geo.width, geo.height, info)
 		if err != nil {

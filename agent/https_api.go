@@ -1,0 +1,355 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base32"
+	"encoding/json"
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+// HTTP endpoints of the secure address: Settings › General, the move from
+// HTTP to the HTTPS name, code sign-in and the zerodesk.cc fragments.
+
+// ---- Settings › General › Secure address ----
+
+func (s *server) handleHTTPSGet(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, s.https.status())
+}
+
+func (s *server) handleHTTPSPut(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Mode   string `json:"mode"`
+		Domain string `json:"domain"`
+		Server string `json:"server"`
+		Token  string `json:"token"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	err := s.https.apply(r.Context(), httpsSettings{Mode: body.Mode, Domain: body.Domain, Server: body.Server}, body.Token)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.https.status())
+}
+
+// ---- HTTP → HTTPS: one-time hand-off keys ----
+//
+// A browser signed in over HTTP asks for a key (POST /api/https/handoff)
+// and opens https://<name>:<port>/q/<key>, which signs it in there. The key
+// works once, for about a minute, and only while the session that asked
+// for it is still signed in.
+
+const handoffLifetime = 60 * time.Second
+
+type handoffKey struct {
+	parent  string
+	expires time.Time
+}
+
+type handoffStore struct {
+	mu   sync.Mutex
+	keys map[string]handoffKey
+}
+
+func (h *handoffStore) mint(parent string, now time.Time) string {
+	b := make([]byte, 20)
+	_, _ = rand.Read(b)
+	k := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.keys == nil {
+		h.keys = map[string]handoffKey{}
+	}
+	for key, v := range h.keys {
+		if !now.Before(v.expires) {
+			delete(h.keys, key)
+		}
+	}
+	h.keys[k] = handoffKey{parent: parent, expires: now.Add(handoffLifetime)}
+	return k
+}
+
+// take returns the session that minted key and forgets the key.
+func (h *handoffStore) take(key string, now time.Time) (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var found string
+	ok := false
+	for k, v := range h.keys {
+		if subtle.ConstantTimeCompare([]byte(k), []byte(key)) == 1 {
+			found, ok = k, now.Before(v.expires)
+		}
+	}
+	if found == "" {
+		return "", false
+	}
+	parent := h.keys[found].parent
+	delete(h.keys, found)
+	return parent, ok
+}
+
+func (s *server) handleHandoff(w http.ResponseWriter, r *http.Request) {
+	rec, _ := sessionFrom(r)
+	if rec.ID == "" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only for a signed-in browser"})
+		return
+	}
+	if r.TLS != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "already on HTTPS"})
+		return
+	}
+	v := s.https.status()
+	if !v.Ready {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "the secure address is not ready"})
+		return
+	}
+	key := s.handoffs.mint(rec.ID, time.Now())
+	writeJSON(w, http.StatusOK, map[string]string{"url": v.URL + strings.TrimPrefix(qrLoginPrefix, "/") + key, "check": v.URL + "api/hello"})
+}
+
+// signInWithHandoff is the /q/<key> path for a hand-off key.
+func (s *server) signInWithHandoff(w http.ResponseWriter, r *http.Request, key string) bool {
+	parent, ok := s.handoffs.take(key, time.Now())
+	if !ok || s.sessions == nil || !s.sessions.has(parent) {
+		return false
+	}
+	if err := s.startSession(w, r, "handoff"); err != nil {
+		log.Printf("https: hand-off sign-in: %v", err)
+		return false
+	}
+	return true
+}
+
+// ---- code sign-in ----
+
+// codeSigninLimit: every address shares one budget for the whole device
+// on top of its own.
+var codeSigninAll = newAttemptLimiter(60, 10*time.Minute)
+
+func (s *server) handleCodeSignin(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var body struct {
+		Proof string `json:"proof"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	ip := clientIP(r)
+	now := time.Now()
+	ok, wait, _ := s.codeLimit.reserve(ip, now)
+	if !ok {
+		writeRetryAfter(w, wait)
+		return
+	}
+	if ok, wait, _ := codeSigninAll.reserve("all", now); !ok {
+		writeRetryAfter(w, wait)
+		return
+	}
+	kind, matched := takeProof(s.https.dir, strings.TrimSpace(body.Proof), now, s.https.claim)
+	if !matched {
+		time.Sleep(300 * time.Millisecond)
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "this sign-in link has expired or was already used"})
+		return
+	}
+	if err := s.startSession(w, r, kind); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	log.Printf("https: signed in with a %s (%s)", kind, ip)
+	v := s.https.status()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "can_add": v.Ready && v.Entry != "" && !s.noAuth})
+}
+
+// ---- zerodesk.cc fragments ----
+
+// vaultEntry is one device as zerodesk.cc keeps it in "Your devices".
+type vaultEntry struct {
+	V      int    `json:"v,omitempty"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Token  string `json:"token"`
+	Public bool   `json:"public"`
+}
+
+func encodeFragment(v any) string {
+	b, _ := json.Marshal(v)
+	return b64url.EncodeToString(b)
+}
+
+// addToDevicesURL is <entry>#add=<base64url(JSON)>.
+func addToDevicesURL(entry string, e vaultEntry) string {
+	e.V = 1
+	return strings.SplitN(entry, "#", 2)[0] + "#add=" + encodeFragment(e)
+}
+
+// GET /api/zerodesk-cc/add: where "Add to Your devices" goes. Like
+// /api/access-token, only for a browser signed in to this device itself.
+func (s *server) handleAddToDevices(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if rec, _ := sessionFrom(r); rec.ID == "" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "open this device's own page", "code": "browser_only"})
+		return
+	}
+	v := s.https.status()
+	if !v.Ready || v.Entry == "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "the secure address is not ready"})
+		return
+	}
+	s.tokenMu.RLock()
+	tok := s.token
+	s.tokenMu.RUnlock()
+	host, _ := os.Hostname()
+	writeJSON(w, http.StatusOK, map[string]string{"url": addToDevicesURL(v.Entry, vaultEntry{ID: v.ID, Name: host, URL: v.URL, Token: tok, Public: v.Public != "" && v.Host == v.Public})})
+}
+
+// connectFragment is what zerodesk.cc puts after q/connect#c=.
+type connectFragment struct {
+	V      int          `json:"v"`
+	Token  string       `json:"token"` // this device's own access token
+	Peers  []vaultEntry `json:"peers"`
+	Return string       `json:"return"`
+}
+
+func parseConnectFragment(c string) (connectFragment, error) {
+	var f connectFragment
+	c = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(c), "#"), "c=")
+	raw, err := b64url.DecodeString(strings.TrimRight(c, "="))
+	if err != nil || len(raw) > 16384 || json.Unmarshal(raw, &f) != nil {
+		return connectFragment{}, errors.New("the link is damaged")
+	}
+	if f.V != 1 {
+		return connectFragment{}, errors.New("this link is for another version of ZeroDesk")
+	}
+	if f.Token == "" || len(f.Token) > 256 {
+		return connectFragment{}, errors.New("the link has no access token")
+	}
+	if len(f.Peers) > 16 {
+		return connectFragment{}, errors.New("too many devices in one link")
+	}
+	for _, p := range f.Peers {
+		u, err := url.Parse(p.URL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || p.Token == "" || len(p.Token) > 256 {
+			return connectFragment{}, errors.New("the link has a device without an address or token")
+		}
+	}
+	return f, nil
+}
+
+// safeReturn: the return address only when it is this device's own entry
+// page (same origin), so the link cannot send the browser elsewhere.
+func safeReturn(ret, entry string) string {
+	if ret == "" || entry == "" {
+		return ""
+	}
+	a, err1 := url.Parse(ret)
+	b, err2 := url.Parse(entry)
+	if err1 != nil || err2 != nil || a.Scheme != b.Scheme || !strings.EqualFold(a.Host, b.Host) || a.User != nil {
+		return ""
+	}
+	a.Fragment, a.RawFragment = "", ""
+	return a.String()
+}
+
+// peerReachable applies the one-direction rule to a peer's URL.
+func peerReachable(ctx context.Context, raw string, local []netip.Prefix) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	addr, apex := hostAddr(u.Hostname())
+	if apex {
+		return true
+	}
+	if addr.IsValid() {
+		return reachableFrom([]netip.Addr{addr}, local)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", u.Hostname())
+	if err != nil {
+		return false
+	}
+	return reachableFrom(ips, local)
+}
+
+type linkResult struct {
+	ID     string `json:"id"`
+	Added  bool   `json:"added"`
+	Reason string `json:"reason"`
+}
+
+// POST /api/link {c}: the q/connect page hands over the fragment.
+func (s *server) handleLink(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var body struct {
+		C string `json:"c"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	f, err := parseConnectFragment(body.C)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	ip := clientIP(r)
+	ok, wait, slot := s.loginLimit.reserve(ip, time.Now())
+	if !ok {
+		writeRetryAfter(w, wait)
+		return
+	}
+	if !s.noAuth && !s.validToken(strings.TrimSpace(f.Token)) {
+		time.Sleep(400 * time.Millisecond)
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "wrong token"})
+		return
+	}
+	s.loginLimit.refund(ip, slot)
+	local := localPrefixes()
+	results := []linkResult{}
+	for _, p := range f.Peers {
+		res := linkResult{ID: p.ID}
+		switch {
+		case s.validToken(p.Token):
+			res.Reason = "self"
+		case !peerReachable(r.Context(), p.URL, local):
+			res.Reason = "unreachable"
+		default:
+			if _, fail := s.addPeer(r.Context(), peerAddRequest{URL: p.URL, Token: p.Token, Name: p.Name}); fail != nil {
+				res.Reason = "rejected"
+			} else {
+				res.Added = true
+			}
+		}
+		results = append(results, res)
+	}
+	// this browser is signed in here from now on (it proved the token)
+	if _, signed := sessionFrom(r); !signed && s.sessions != nil {
+		if r2, st := s.authenticateStatus(w, r); st != 0 || r2 == nil {
+			_, _ = s.issueSession(w, r, "token", "", func() bool { return s.validToken(strings.TrimSpace(f.Token)) })
+		}
+	}
+	v := s.https.status()
+	ret := safeReturn(f.Return, v.Entry)
+	if ret != "" {
+		ret += "#linked=" + encodeFragment(map[string]any{"v": 1, "id": v.ID, "results": results})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results, "return": ret})
+}

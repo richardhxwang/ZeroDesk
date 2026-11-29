@@ -21,7 +21,8 @@ import (
 // origin. ZeroDesk therefore answers only to its own names: localhost and
 // loopback addresses, the device's current IP addresses, its hostname and
 // <hostname>.local, zagent.local, zerodesk.local while this device holds it
-// (lanname.go), and names the owner adds in Settings (for a reverse proxy or
+// (lanname.go), its own secure-address names (<id>.<domain> and
+// <label>.<id>.<domain>, https_names.go), and names the owner adds in Settings (for a reverse proxy or
 // a custom domain).
 //
 // Origin: requests that change something (anything but GET, HEAD and
@@ -105,7 +106,7 @@ func (hp *hostPolicy) allowed(host string) bool {
 	if host == "" {
 		return false
 	}
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == zagentHost || lanName.holdsName(host) {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == zagentHost || lanName.holdsName(host) || httpsNames.allows(host) {
 		return true
 	}
 	hp.mu.Lock()

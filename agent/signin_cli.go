@@ -1,0 +1,282 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// `zerodesk -signin-code [-wait 90s]`: the install's last line. Run as the
+// user ZeroDesk runs as, after the service started. It waits for the
+// secure address, makes a code, posts it and prints
+// "Open zerodesk.cc and enter XXXX-XXXX". Without a code service (own
+// domain) it prints a one-time sign-in link instead; when HTTPS is not
+// ready in time it prints the plain alternatives.
+//
+// `zerodesk -claim <code>` stores a claim code from zerodesk.cc (the
+// installer passes it on standard input, never on a command line).
+
+var errHTTPSNotReady = errors.New("the secure address is not ready")
+
+// issueSigninCode makes a code, posts {lookup, blob} and keeps it in
+// codes.json for the sign-in check.
+func issueSigninCode(ctx context.Context, dir, source string, newSvc func(string) certService) (liveCode, error) {
+	v := loadHTTPSView(dir, time.Now())
+	if !v.Ready || v.CodeService == "" {
+		return liveCode{}, errHTTPSNotReady
+	}
+	code := randomCodeChars(codeLength)
+	keys := deriveCode(code)
+	blob, err := sealBlob(keys.EncKey, v.URL, nil)
+	if err != nil {
+		return liveCode{}, err
+	}
+	if err := newSvc(v.CodeService).PostCode(ctx, keys.Lookup, blob); err != nil {
+		return liveCode{}, err
+	}
+	lc := liveCode{Code: code, Proof: keys.Proof, Expires: time.Now().Add(codeLifetime - 15*time.Second), Source: source}
+	return lc, addCode(dir, lc, time.Now())
+}
+
+// signinLink is a one-time link to the device itself: its HTTPS name when
+// ready, else http://<address>:<port>. public is true for a plain-HTTP link
+// to a public address (not encrypted over the internet).
+func signinLink(dir string, now time.Time) (link string, public bool, err error) {
+	key, err := newLinkKey(dir, now)
+	if err != nil {
+		return "", false, err
+	}
+	if v := loadHTTPSView(dir, now); v.Ready {
+		return v.URL + "q/" + key, false, nil
+	}
+	return plainLinkBase(reportAddrs(interfaceAddrs()), mainListenPort()) + "q/" + key, plainIsPublic(reportAddrs(interfaceAddrs())), nil
+}
+
+// plainLinkBase: the first private IPv4, else the first public one, else
+// <hostname>.local.
+func plainLinkBase(addrs []netip.Addr, port int) string {
+	for _, want := range []int{0, 1, 2} {
+		for _, a := range addrs {
+			if a.Is4() && reportClass(a) == want {
+				return "http://" + a.String() + portSuffixHTTPS(port) + "/"
+			}
+		}
+	}
+	host, _ := os.Hostname()
+	return "http://" + strings.ToLower(host) + ".local" + portSuffixHTTPS(port) + "/"
+}
+
+func plainIsPublic(addrs []netip.Addr) bool {
+	for _, a := range addrs {
+		if a.Is4() && (reportClass(a) == 0 || reportClass(a) == 1) {
+			return false
+		}
+	}
+	for _, a := range addrs {
+		if a.Is4() && reportClass(a) == 2 {
+			return true
+		}
+	}
+	return false
+}
+
+func cliLang() string {
+	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"} {
+		v := strings.ToLower(os.Getenv(k))
+		switch {
+		case strings.HasPrefix(v, "zh"):
+			return "zh"
+		case strings.HasPrefix(v, "ja"):
+			return "ja"
+		case v != "":
+			return "en"
+		}
+	}
+	return "en"
+}
+
+type cliText struct {
+	enterCode, claimWait, link, orLink, portClosed, notReady, plainPublic, saved string
+}
+
+func cliTextFor(lang string) cliText {
+	switch lang {
+	case "zh":
+		return cliText{
+			enterCode:   "在电脑浏览器中打开 zerodesk.cc，输入登录码 %s",
+			claimWait:   "生成安装命令的 zerodesk.cc 页面将自动完成登录。",
+			link:        "在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
+			orLink:      "或在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
+			portClosed:  "无法从互联网访问端口 %d。请在服务商的防火墙（安全组）中开放该端口。",
+			notReady:    "HTTPS 尚未就绪。",
+			plainPublic: "此链接经互联网传输时未加密；请在自己的网络中使用，或通过 ssh -L %d:127.0.0.1:%d <服务器> 后打开 http://localhost:%d。",
+			saved:       "已保存。本设备上的 ZeroDesk 将在 30 秒内切换安全地址方式。",
+		}
+	case "ja":
+		return cliText{
+			enterCode:   "パソコンのブラウザで zerodesk.cc を開き、サインインコード %s を入力してください",
+			claimWait:   "インストールコマンドを作成した zerodesk.cc のタブが自動でサインインを完了します。",
+			link:        "ワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
+			orLink:      "またはワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
+			portClosed:  "インターネットからポート %d に接続できません。プロバイダのファイアウォール（セキュリティグループ）で開放してください。",
+			notReady:    "HTTPS はまだ準備中です。",
+			plainPublic: "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、ssh -L %d:127.0.0.1:%d <サーバー> を実行して http://localhost:%d を開いてください。",
+			saved:       "保存しました。ZeroDesk は 30 秒以内に切り替わります。",
+		}
+	}
+	return cliText{
+		enterCode:   "Open zerodesk.cc and enter %s",
+		claimWait:   "The zerodesk.cc tab that made the install command signs in by itself.",
+		link:        "Open this one-time sign-in link (10 minutes, works once): %s",
+		orLink:      "Or open this one-time sign-in link (10 minutes, works once): %s",
+		portClosed:  "Port %d can't be reached from the internet. Open it in your provider's firewall (security group).",
+		notReady:    "HTTPS is not ready yet.",
+		plainPublic: "This link is not encrypted over the internet; use it on your own network, or through ssh -L %d:127.0.0.1:%d <server> and http://localhost:%d.",
+		saved:       "Saved. ZeroDesk switches within 30 seconds.",
+	}
+}
+
+// runSigninCode is `zerodesk -signin-code`: the code for zerodesk.cc when
+// there is a code service, then always a one-time link to the device.
+// Exit status 0 printed a code, 3 only the link (HTTPS off, own domain or
+// not ready in time).
+func runSigninCode(out io.Writer, wait time.Duration) int {
+	return runSigninCodeMachine(out, wait, false)
+}
+
+// signinResult is what -machine adds after the human text (install.sh
+// reprints it at the very end, see the contract's Device notes).
+type signinResult struct {
+	link, code, reachable, https string
+}
+
+func (r signinResult) write(out io.Writer) {
+	fmt.Fprintf(out, "ZERODESK_SIGNIN_URL=%s\nZERODESK_CODE=%s\nZERODESK_REACHABLE=%s\nZERODESK_HTTPS=%s\n", r.link, r.code, r.reachable, r.https)
+}
+
+func runSigninCodeMachine(out io.Writer, wait time.Duration, machine bool) int {
+	dir := httpsDir()
+	t := cliTextFor(cliLang())
+	deadline := time.Now().Add(wait)
+	var v httpsView
+	for {
+		v = loadHTTPSView(dir, time.Now())
+		if v.Ready || v.Mode == httpsModeOff || !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	port := v.Port
+	if port == 0 {
+		port = mainListenPort()
+	}
+	rc := 3
+	res := signinResult{reachable: "unknown", https: "not_ready"}
+	switch {
+	case v.Mode == httpsModeOff:
+		res.https = "off"
+	case v.Ready:
+		res.https = "ready"
+	}
+	if v.Ready && v.Reachable != nil {
+		res.reachable = map[bool]string{true: "yes", false: "no"}[*v.Reachable]
+	}
+	if v.Ready && v.Reachable != nil && !*v.Reachable {
+		fmt.Fprintf(out, t.portClosed+"\n", port)
+	}
+	if v.Ready && v.CodeService != "" {
+		if _, err := os.Stat(claimPath(dir)); err == nil {
+			fmt.Fprintln(out, t.claimWait)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		lc, err := issueSigninCode(ctx, dir, "cli", func(b string) certService { return newCertClient(b) })
+		cancel()
+		if err == nil {
+			fmt.Fprintf(out, t.enterCode+"\n", formatCode(lc.Code))
+			res.code = formatCode(lc.Code)
+			rc = 0
+		} else {
+			fmt.Fprintf(os.Stderr, "zerodesk: sign-in code: %v\n", err)
+		}
+	} else if v.Mode != httpsModeOff && !v.Ready {
+		fmt.Fprintln(out, t.notReady)
+	}
+	link, code := printSigninLink(out, t, port, rc == 0)
+	res.link = link
+	if machine {
+		res.write(out)
+	}
+	if code != 0 {
+		return code
+	}
+	return rc
+}
+
+// printSigninLink prints a fresh one-time link (and the warning for a
+// plain-HTTP link to a public address).
+func printSigninLink(out io.Writer, t cliText, port int, afterCode bool) (string, int) {
+	link, public, err := signinLink(httpsDir(), time.Now())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "zerodesk: sign-in link:", err)
+		return "", 1
+	}
+	format := t.link
+	if afterCode {
+		format = t.orLink
+	}
+	fmt.Fprintf(out, format+"\n", link)
+	if public {
+		fmt.Fprintf(out, t.plainPublic+"\n", port, port, port)
+	}
+	return link, 0
+}
+
+// runSigninLink is `zerodesk -signin-link`.
+func runSigninLink(out io.Writer) int {
+	port := mainListenPort()
+	if v := loadHTTPSView(httpsDir(), time.Now()); v.Port != 0 {
+		port = v.Port
+	}
+	_, rc := printSigninLink(out, cliTextFor(cliLang()), port, false)
+	return rc
+}
+
+// runHTTPSCommand is `zerodesk -https <mode> [-domain d -cloudflare-dns-token t|- -cert-server u]`:
+// the same as Settings › General › Secure address. A token of "-" is read
+// from standard input. The running service follows within 30 s.
+func runHTTPSCommand(out io.Writer, in io.Reader, mode, domain, token, server string) int {
+	if token == "-" {
+		b, _ := io.ReadAll(io.LimitReader(in, 4096))
+		token = strings.TrimSpace(string(b))
+	}
+	dir := httpsDir()
+	cur := loadHTTPSSettings(dir)
+	_, terr := os.Stat(filepath.Join(dir, "cloudflare-token"))
+	next, err := normalizeHTTPSSettings(httpsSettings{Mode: mode, Domain: domain, Server: server}, cur, token, terr == nil)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "zerodesk:", err)
+		return 2
+	}
+	if err := saveHTTPSSettings(dir, next, token); err != nil {
+		fmt.Fprintln(os.Stderr, "zerodesk:", err)
+		return 1
+	}
+	fmt.Fprintln(out, cliTextFor(cliLang()).saved)
+	return 0
+}
+
+// runClaim stores a claim code read from r (one line).
+func runClaim(r io.Reader) int {
+	b, _ := io.ReadAll(io.LimitReader(r, 256))
+	if err := writeClaim(httpsDir(), strings.TrimSpace(string(b)), time.Now()); err != nil {
+		fmt.Fprintln(os.Stderr, "zerodesk:", err)
+		return 2
+	}
+	return 0
+}

@@ -405,10 +405,198 @@ zd_activate() {
 		zd_log "no systemd or OpenRC service file installed; start it by hand as $user: $ZD_BIN -platform generic -also="
 		return 1
 	fi
+	zd_started=1
 	# zerodesk.local: ZeroDesk publishes it over mDNS while no other ZeroDesk on
 	# the network does (agent/lanname.go); the host name always works
 	zd_log "open http://zerodesk.local:8686 (if another ZeroDesk on this network has that name: http://$(hostname 2>/dev/null || echo localhost):8686); the access token is in $home/.config/zerodesk/token"
 	return 0
+}
+
+# ---- install options: install.sh flags and the Raspberry Pi zerodesk.txt ----
+# ZD_OPTS names a 0600 file of key=value lines (install.sh writes it from its
+# flags; packaging/raspberrypi/zerodesk-firstboot.sh from zerodesk.txt):
+#   claim, tailscale_authkey, cloudflare_tunnel_token, https, domain,
+#   cloudflare_dns_token, cert_server
+# Values are secrets or close to it: they are never printed, logged or put
+# on a command line, only moved into 0600 files of the ZeroDesk user:
+#   ~/.config/zerodesk/https/claim.json            {"code","created"}
+#   ~/.config/zerodesk/https/settings.json         {"mode","domain"|"server"}
+#   ~/.config/zerodesk/https/cloudflare-token      own-domain DNS token
+#   ~/.config/zerodesk/connectors/tailscale.json   {"auth_key"}
+#   ~/.config/zerodesk/connectors/cloudflare-tunnel.json {"token"}
+
+ZD_OPT_KEYS="claim tailscale_authkey cloudflare_tunnel_token https domain cloudflare_dns_token cert_server"
+
+# zd_opt <key>: its value from ZD_OPTS (the last one wins)
+zd_opt() {
+	[ -n "${ZD_OPTS:-}" ] && [ -f "$ZD_OPTS" ] || return 0
+	sed -n "s/^$1=//p" "$ZD_OPTS" | tail -n 1
+}
+
+# zd_opt_flag <key>: the installer flag a key comes from, for messages
+zd_opt_flag() { echo "--$1" | tr _ -; }
+
+# zd_valid <kind> <value>
+zd_valid() {
+	case "$1" in
+		claim) printf '%s' "$2" | tr -d ' -' | grep -Eq '^[0-9A-Za-z]{16}$' ;;
+		token) [ "${#2}" -ge 8 ] && [ "${#2}" -le 4096 ] && printf '%s' "$2" | grep -Eq '^[A-Za-z0-9._=+/-]+$' ;;
+		domain) printf '%s' "$2" | grep -Eq '^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\.?$' ;;
+		url) printf '%s' "$2" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$' ;;
+		https) case "$2" in zerodesk|off|domain|server) return 0 ;; *) return 1 ;; esac ;;
+		*) return 1 ;;
+	esac
+}
+
+# zd_validate_options: 0 when every value in ZD_OPTS can be used; otherwise
+# says which flag (never its value) and returns 2
+zd_validate_options() {
+	[ -n "${ZD_OPTS:-}" ] && [ -f "$ZD_OPTS" ] || return 0
+	bad=""
+	for k in $ZD_OPT_KEYS; do
+		v=$(zd_opt "$k")
+		[ -n "$v" ] || continue
+		case "$k" in
+			claim) kind=claim ;; https) kind=https ;; domain) kind=domain ;; cert_server) kind=url ;; *) kind=token ;;
+		esac
+		zd_valid "$kind" "$v" || { zd_log "ERROR: $(zd_opt_flag "$k") has a value that cannot be used"; bad=1; }
+	done
+	mode=$(zd_opt https)
+	if [ "$mode" = domain ] && { [ -z "$(zd_opt domain)" ] || [ -z "$(zd_opt cloudflare_dns_token)" ]; }; then
+		zd_log "ERROR: --https=domain needs --domain and --cloudflare-dns-token"; bad=1
+	fi
+	if [ "$mode" = server ] && [ -z "$(zd_opt cert_server)" ]; then
+		zd_log "ERROR: --https=server needs --cert-server"; bad=1
+	fi
+	if [ "$mode" != domain ] && { [ -n "$(zd_opt domain)" ] || [ -n "$(zd_opt cloudflare_dns_token)" ]; }; then
+		zd_log "ERROR: --domain and --cloudflare-dns-token go with --https=domain"; bad=1
+	fi
+	if [ "$mode" != server ] && [ -n "$(zd_opt cert_server)" ]; then
+		zd_log "ERROR: --cert-server goes with --https=server"; bad=1
+	fi
+	[ -z "$bad" ] || return 2
+	return 0
+}
+
+# zd_private_dir <dir> <user>: 0700, the user's (with the parents it made)
+zd_private_dir() {
+	for d in "$(dirname "$(dirname "$1")")" "$(dirname "$1")" "$1"; do
+		[ -d "$d" ] && continue
+		mkdir -p "$d" && chmod 0700 "$d" || return 1
+		[ -z "$ZD_ROOT" ] && chown "$2:$(zd_group "$2")" "$d" 2>/dev/null
+	done
+	chmod 0700 "$1"
+	return 0
+}
+
+# zd_private_file <file> <user> <content>: written 0600 through a temp file
+zd_private_file() {
+	( umask 077; printf '%s\n' "$3" > "$1.tmp" ) && chmod 0600 "$1.tmp" && mv -f "$1.tmp" "$1" || { rm -f "$1.tmp"; return 1; }
+	[ -z "$ZD_ROOT" ] && chown "$2:$(zd_group "$2")" "$1" 2>/dev/null
+	return 0
+}
+
+# zd_apply_options <user>: moves the values of ZD_OPTS into that user's files
+zd_apply_options() {
+	[ -n "${ZD_OPTS:-}" ] && [ -f "$ZD_OPTS" ] || return 0
+	user=$1
+	cfg=$ZD_ROOT$(zd_passwd "$user" 6)/.config/zerodesk
+	stored=""
+	v=$(zd_opt claim)
+	if [ -n "$v" ]; then
+		zd_private_dir "$cfg/https" "$user" && \
+			zd_private_file "$cfg/https/claim.json" "$user" "{\"code\":\"$(printf '%s' "$v" | tr -d ' -' | tr a-z A-Z)\",\"created\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" && \
+			stored="$stored claim"
+	fi
+	v=$(zd_opt tailscale_authkey)
+	if [ -n "$v" ]; then
+		zd_private_dir "$cfg/connectors" "$user" && zd_private_file "$cfg/connectors/tailscale.json" "$user" "{\"auth_key\":\"$v\"}" && stored="$stored tailscale-authkey"
+	fi
+	v=$(zd_opt cloudflare_tunnel_token)
+	if [ -n "$v" ]; then
+		zd_private_dir "$cfg/connectors" "$user" && zd_private_file "$cfg/connectors/cloudflare-tunnel.json" "$user" "{\"token\":\"$v\"}" && stored="$stored cloudflare-tunnel-token"
+	fi
+	mode=$(zd_opt https)
+	if [ -n "$mode" ]; then
+		zd_private_dir "$cfg/https" "$user" || return 1
+		case "$mode" in
+			domain)
+				d=$(zd_opt domain | tr A-Z a-z); d=${d%.}
+				zd_private_file "$cfg/https/cloudflare-token" "$user" "$(zd_opt cloudflare_dns_token)" && \
+					zd_private_file "$cfg/https/settings.json" "$user" "{\"mode\":\"domain\",\"domain\":\"$d\"}" ;;
+			server)
+				u=$(zd_opt cert_server); u=${u%/}
+				zd_private_file "$cfg/https/settings.json" "$user" "{\"mode\":\"server\",\"server\":\"$u\"}" ;;
+			*)
+				zd_private_file "$cfg/https/settings.json" "$user" "{\"mode\":\"$mode\"}" ;;
+		esac && stored="$stored https=$mode"
+	fi
+	[ -n "$stored" ] && zd_log "stored for '$user':$stored"
+	return 0
+}
+
+# zd_open_port: TCP 8686 in ufw or firewalld when one of them is active
+# (install.sh does this unless --no-firewall)
+zd_open_port() {
+	port=${ZD_PORT:-8686}
+	if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+		if ufw allow "$port/tcp" >/dev/null 2>&1; then zd_log "opened TCP $port in ufw"; else zd_log "could not open TCP $port in ufw"; fi
+	elif command -v firewall-cmd >/dev/null 2>&1 && [ "$(firewall-cmd --state 2>/dev/null)" = running ]; then
+		if firewall-cmd --quiet --permanent --add-port="$port/tcp" >/dev/null 2>&1 && firewall-cmd --quiet --reload >/dev/null 2>&1; then
+			zd_log "opened TCP $port in firewalld"
+		else
+			zd_log "could not open TCP $port in firewalld"
+		fi
+	fi
+	return 0
+}
+
+# zd_as_user <user> <command...>: runs it as that user, with that HOME
+zd_as_user() {
+	u=$1; shift
+	h=$(zd_passwd "$u" 6)
+	if command -v runuser >/dev/null 2>&1; then
+		runuser -u "$u" -- env HOME="$h" "$@"
+	else
+		# busybox su: one command string; the words here are fixed, not input
+		su -s /bin/sh "$u" -c "HOME='$h' $*"
+	fi
+}
+
+# zd_signin_message <user>: the sign-in lines (zerodesk.cc code and a
+# one-time link to the device), printed by the agent itself, which waits up
+# to ZD_CERT_WAIT for the certificate. The ZERODESK_* lines it adds go to
+# ZD_SIGNIN_OUT (for install.sh's last lines), not to the screen.
+zd_signin_message() {
+	out=${ZD_SIGNIN_OUT:-$ZD_ROOT/run/zerodesk-signin.$$}
+	zd_as_user "$1" "$ZD_BIN" -signin-code -wait "${ZD_CERT_WAIT:-15s}" -machine > "$out" 2>/dev/null
+	rc=$?
+	grep -v '^ZERODESK_' "$out" 2>/dev/null
+	[ -n "${ZD_SIGNIN_OUT:-}" ] || rm -f "$out"
+	return $rc
+}
+
+# zd_outcome <zd_setup status> <ZD_SIGNIN_OUT file>: install.sh's end. Prints
+# the ZERODESK_* lines (the contract's Device notes; zerodesk.cc's /agent.md
+# documents them) and returns the exit status:
+#   0 ok, 2 bad_user, 3 no_user, 5 service_failed, 6 cert_timeout
+zd_outcome() {
+	o_rc=$1; o_file=$2
+	o_get() { sed -n "s/^$1=//p" "$o_file" 2>/dev/null | tail -n 1; }
+	o_url=$(o_get ZERODESK_SIGNIN_URL); o_code=$(o_get ZERODESK_CODE)
+	o_reach=$(o_get ZERODESK_REACHABLE); o_https=$(o_get ZERODESK_HTTPS)
+	case "$o_reach" in yes|no) ;; *) o_reach=unknown ;; esac
+	case "$o_rc" in
+		0) if [ "$o_https" = not_ready ]; then o_exit=6 o_err=cert_timeout; else o_exit=0 o_err=""; fi ;;
+		2) o_exit=2 o_err=bad_user ;;
+		3) o_exit=3 o_err=no_user ;;
+		*) o_exit=5 o_err=service_failed ;;
+	esac
+	o_status=error
+	[ "$o_exit" = 0 ] && o_status=ok
+	printf 'ZERODESK_STATUS=%s\nZERODESK_SIGNIN_URL=%s\nZERODESK_CODE=%s\nZERODESK_REACHABLE=%s\nZERODESK_ERROR=%s\n' \
+		"$o_status" "$o_url" "$o_code" "$o_reach" "$o_err"
+	return "$o_exit"
 }
 
 # zd_setup <install|upgrade>: after the files are in place
@@ -453,7 +641,15 @@ zd_setup() {
 		fi
 		zd_log "runs as '$user' (change it in $(zd_config_file))"
 	fi
-	zd_activate "$mode" "$user" "$fresh"
+	zd_apply_options "$user" || zd_log "could not store the install options for '$user'"
+	zd_started=""
+	zd_activate "$mode" "$user" "$fresh" || return $?
+	# a new install that is running now: how to sign in (install.sh sets
+	# ZD_SIGNIN=1 for upgrades too)
+	if [ -n "$zd_started" ] && { [ "$mode" = install ] || [ -n "${ZD_SIGNIN:-}" ]; }; then
+		zd_signin_message "$user"
+	fi
+	return 0
 }
 
 # zd_stop: before the files go away

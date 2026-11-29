@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"embed"
@@ -16,6 +17,7 @@ import (
 	"io/fs"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -56,6 +58,10 @@ type server struct {
 	kbdMatch string
 	fbPath   string
 	pair     pairState
+
+	https     *httpsManager // the secure address (https.go)
+	handoffs  handoffStore  // HTTP → HTTPS sign-in keys (https_api.go)
+	codeLimit *attemptLimiter
 }
 
 func main() {
@@ -69,10 +75,31 @@ func main() {
 	noAuth := flag.Bool("no-auth", false, "disable token check (development only)")
 	platformFlag := flag.String("platform", "auto", "auto, cp0 (CardputerZero) or generic (any other Linux machine)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	signinCode := flag.Bool("signin-code", false, "print a sign-in code for zerodesk.cc (or a one-time link) and exit")
+	signinWait := flag.Duration("wait", 0, "with -signin-code: how long to wait for the secure address")
+	machine := flag.Bool("machine", false, "with -signin-code: end with ZERODESK_* lines for scripts")
+	claim := flag.Bool("claim", false, "store a claim code from zerodesk.cc, read from standard input, and exit")
+	signinLinkFlag := flag.Bool("signin-link", false, "print a one-time sign-in link to this device and exit")
+	httpsMode := flag.String("https", "", "set the secure address mode (zerodesk, off, domain, server) and exit")
+	httpsDomain := flag.String("domain", "", "with -https domain: the zone on Cloudflare")
+	cfDNSToken := flag.String("cloudflare-dns-token", "", "with -https domain: a Cloudflare API token for that zone (DNS:Edit); - reads it from standard input")
+	certServer := flag.String("cert-server", "", "with -https server: the issuing server's https URL")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version)
 		return
+	}
+	if *signinCode {
+		os.Exit(runSigninCodeMachine(os.Stdout, *signinWait, *machine))
+	}
+	if *claim {
+		os.Exit(runClaim(os.Stdin))
+	}
+	if *signinLinkFlag {
+		os.Exit(runSigninLink(os.Stdout))
+	}
+	if *httpsMode != "" {
+		os.Exit(runHTTPSCommand(os.Stdout, os.Stdin, *httpsMode, *httpsDomain, *cfDNSToken, *certServer))
 	}
 	p, err := resolvePlatform(*platformFlag)
 	if err != nil {
@@ -110,6 +137,8 @@ func main() {
 		peers:      newPeerStore(),
 		loginLimit: newAttemptLimiter(10, 10*time.Minute),
 		pairLimit:  newAttemptLimiter(6, 10*time.Minute),
+		codeLimit:  newAttemptLimiter(10, 10*time.Minute),
+		https:      newHTTPSManager(httpsDir()),
 		hosts:      loadHostPolicy(),
 		screen:     newScreenHub(*fbPath),
 		keys:       newKeyInjector(*kbdName),
@@ -145,13 +174,21 @@ func main() {
 	handler := logRequests(s.guard(s.zagentWebHost(mux)))
 	startAlsoListen(*extra, handler) // port80.go
 	startLANName(*lanNameFlag)       // lanname.go
+	s.startConnectors()              // Tailscale, port forwarding, Cloudflare Tunnel (connectors.go)
+	s.https.onChange = func() { publishServing(); lanDiscovery.refresh() }
+	go s.https.run(context.Background()) // the secure address (https.go)
+	startDiscovery()                     // _zerodesk._tcp on the LAN (discovery.go)
 	srv := &http.Server{
-		Addr:              *addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	log.Printf("zerodesk %s (%s) listening on %s and %s (auth=%v)", version, platform, *addr, *extra, !*noAuth)
-	log.Fatal(srv.ListenAndServe())
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("zerodesk %s (%s) listening on %s (HTTP and HTTPS) and %s (auth=%v)", version, platform, *addr, *extra, !*noAuth)
+	// HTTP and HTTPS on one port: the first byte decides (https_listener.go)
+	log.Fatal(srv.Serve(newSniffListener(ln, s.https.tlsConfig())))
 }
 
 // loadOrCreateToken keeps one random access token per device in

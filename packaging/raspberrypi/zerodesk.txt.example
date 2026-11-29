@@ -1,0 +1,7 @@
+# Copy onto the boot partition as zerodesk.txt (zerodesk.cc makes this file
+# for you). Every line is optional.
+claim=XXXX-XXXX-XXXX-XXXX
+# tailscale_authkey=tskey-auth-...
+# cloudflare_tunnel_token=eyJ...
+# https=zerodesk
+# user=pi

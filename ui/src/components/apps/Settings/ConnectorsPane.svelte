@@ -5,11 +5,15 @@
 	import { here, load_onepassword, onepassword, type OPStatus, type OPVault } from '🍎/state/devices.svelte.ts';
 	import { t, type MsgKey } from '🍎/state/i18n.svelte.ts';
 	import { locale_of, preferences } from '🍎/state/preferences.svelte.ts';
-	import Tile from './Tile.svelte';
+	import CloudflareTunnelCard from './CloudflareTunnelCard.svelte';
+	import PortForwardCard from './PortForwardCard.svelte';
+	import TailscaleCard from './TailscaleCard.svelte';
 
 	// Settings › Connectors: services this device works with. 1Password keeps
 	// this device's access token and those of the others (agent/onepassword.go);
 	// the service account token goes to the device once and never comes back.
+	// Tailscale, port forwarding and a Cloudflare Tunnel make it reachable from
+	// another network (their own cards).
 
 	const st = $derived(onepassword.status);
 	let sa_token = $state('');
@@ -91,10 +95,7 @@
 </script>
 
 <div class="pane">
-	<div class="hero">
-		<Tile icon="lock_shield_fill" tint="#3a3a3c" size={44} />
-		<div class="hero-text"><b>1Password</b></div>
-	</div>
+	<h2>1Password</h2>
 
 	{#if !st}
 		<div class="card skeleton" aria-busy="true">
@@ -125,7 +126,7 @@
 			{:else if st.connected}
 				<div class="row">
 					<span class="grow">{t('conn.account')}</span>
-					<span class="value ellipsis">{st.account}</span>
+					<span class="value wrap">{st.account}</span>
 				</div>
 				<div class="row">
 					<span class="grow">{t('conn.vault')}</span>
@@ -165,6 +166,11 @@
 		</div>
 	{/if}
 	{#if error}<p class="err">{error}</p>{/if}
+
+	<!-- reaching this device from another network, without a ZeroDesk relay -->
+	<TailscaleCard />
+	<PortForwardCard />
+	<CloudflareTunnelCard />
 </div>
 
 <style>
@@ -184,11 +190,10 @@
 		min-width: 0;
 	}
 
-	.ellipsis {
+	/* long names wrap instead of being cut off */
+	.wrap {
 		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 
 	.popup {
@@ -204,9 +209,8 @@
 
 	.err-text {
 		color: var(--zd-red);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 
 	.link-btn {

@@ -54,7 +54,7 @@ export async function add_peer(url: string, token: string, opts: { via?: 'ssh'; 
 
 /** How a device's address reads in a list: "pi.local:8686", "SSH · pi@box:22". */
 export function peer_address(url: string): string {
-	return url.startsWith('ssh://') ? `SSH · ${url.slice(6)}` : url.replace(/^https?:\/\//, '');
+	return url.startsWith('ssh://') ? `SSH · ${url.slice(6)}` : url.replace(/^https?:\/\//, '').replace(/\/$/, '');
 }
 
 // ---- the 1Password connector (agent/onepassword.go) ----

@@ -23,6 +23,17 @@ func (s *server) routes() *http.ServeMux {
 		}
 	}
 	mux.HandleFunc("GET /q/{key}", s.handleQRLogin)
+	// the secure address and zerodesk.cc (https_api.go, https_pages.go)
+	mux.HandleFunc("GET /q/code", handleQCode)
+	mux.HandleFunc("GET /q/connect", handleQConnect)
+	mux.HandleFunc("POST /api/code-signin", s.handleCodeSignin)
+	mux.HandleFunc("POST /api/link", s.handleLink)
+	mux.HandleFunc("GET /api/https", s.auth(s.handleHTTPSGet))
+	mux.HandleFunc("PUT /api/https", s.auth(s.handleHTTPSPut))
+	mux.HandleFunc("POST /api/https/handoff", s.auth(s.handleHandoff))
+	mux.HandleFunc("GET /api/zerodesk-cc/add", s.auth(s.handleAddToDevices))
+	mux.HandleFunc("GET /api/discovered", s.auth(s.handleDiscovered))
+	mux.HandleFunc("POST /api/discovered/connect", s.auth(s.handleDiscoveredConnect))
 	mux.HandleFunc("GET /api/session", s.auth(s.handleSession))
 	mux.HandleFunc("GET /api/sessions", s.auth(s.handleSessionsList))
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.auth(s.handleSessionRevoke))

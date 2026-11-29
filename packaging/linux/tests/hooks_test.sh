@@ -22,7 +22,7 @@ hasnt() { ! grep -q -- "$2" "$1" 2>/dev/null; }
 # stub commands: each logs "name args" to $R/calls; behaviour from STUB_* vars
 stubs=$tmp/bin
 mkdir -p "$stubs"
-for c in systemctl systemd-run rc-service rc-update loginctl hostname sleep pidof setsid logger; do
+for c in systemctl systemd-run rc-service rc-update loginctl hostname sleep pidof setsid logger ufw firewall-cmd runuser su; do
 	cat > "$stubs/$c" <<'EOF'
 #!/bin/sh
 name=$(basename "$0")
@@ -49,6 +49,19 @@ hostname) echo testhost ;;
 pidof) [ "$(cat "$state" 2>/dev/null)" = active ] || exit 1
 	if [ -n "$STUB_FLAP" ]; then n=$(cat "$R/flap" 2>/dev/null || echo 100); echo $((n + 1)) > "$R/flap"; echo "$n"; else echo 4242; fi ;;
 setsid) exit 0 ;;
+ufw) [ "$1" = status ] && { if [ -n "$STUB_UFW" ]; then echo "Status: active"; else echo "Status: inactive"; fi; }; exit 0 ;;
+firewall-cmd) [ "$1" = --state ] && { [ -n "$STUB_FIREWALLD" ] && echo running || echo "not running"; }; exit 0 ;;
+runuser|su)
+	if [ -n "$STUB_SIGNIN_NOTREADY" ]; then
+		echo "HTTPS is not ready yet."
+		echo "Open this one-time sign-in link (10 minutes, works once): http://192.168.1.5:8686/q/abcdefghijklmnopqrstuvwx"
+		printf 'ZERODESK_SIGNIN_URL=http://192.168.1.5:8686/q/abcdefghijklmnopqrstuvwx\nZERODESK_CODE=\nZERODESK_REACHABLE=unknown\nZERODESK_HTTPS=not_ready\n'
+	else
+		echo "Open zerodesk.cc and enter ABCD-EFGH"
+		echo "Or open this one-time sign-in link (10 minutes, works once): https://192-168-1-5.abcdefghijkl.zerodesk.cc:8686/q/abcdefghijklmnopqrstuvwx"
+		printf 'ZERODESK_SIGNIN_URL=https://192-168-1-5.abcdefghijkl.zerodesk.cc:8686/q/abcdefghijklmnopqrstuvwx\nZERODESK_CODE=ABCD-EFGH\nZERODESK_REACHABLE=yes\nZERODESK_HTTPS=ready\n'
+	fi
+	exit 0 ;;
 esac
 exit 0
 EOF
@@ -211,6 +224,111 @@ mkdir -p "$R/etc/systemd/system/zerodesk.service.d"
 run "set -e; zd_cleanup; echo reached"
 check "cleanup under set -e with an admin drop-in: user.conf gone, admin.conf kept" \
 	eval 'has "$R/out" reached && [ ! -e "$R/etc/systemd/system/zerodesk.service.d/user.conf" ] && [ -e "$R/etc/systemd/system/zerodesk.service.d/admin.conf" ]'
+
+# --- 20: install options (install.sh flags, zerodesk.txt): into the user's 0600 files, never printed
+SECRET_CLAIM=7K3MQ2PX7K3MQ2PX SECRET_TS=tskey-auth-kSECRETtsSECRET SECRET_CF=eyJSECRETcfTUNNEL SECRET_DNS=SECRETdnsTOKEN123
+newroot
+printf 'claim=%s\ntailscale_authkey=%s\ncloudflare_tunnel_token=%s\nhttps=domain\ndomain=Home.Example.com\ncloudflare_dns_token=%s\n' \
+	"$SECRET_CLAIM" "$SECRET_TS" "$SECRET_CF" "$SECRET_DNS" > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_validate_options && zd_setup install"
+cfg=$R/home/alice/.config/zerodesk
+mode600() { [ "$(ls -l "$1" 2>/dev/null | cut -c1-10)" = "-rw-------" ]; }
+mode700() { [ "$(ls -ld "$1" 2>/dev/null | cut -c1-10)" = "drwx------" ]; }
+check "options: claim stored 0600 in https/claim.json" eval 'mode600 "$cfg/https/claim.json" && has "$cfg/https/claim.json" "\"code\":\"$SECRET_CLAIM\"" && has "$cfg/https/claim.json" "\"created\":\"20"'
+check "options: Tailscale and Cloudflare Tunnel files for the connectors, 0600" \
+	eval 'mode600 "$cfg/connectors/tailscale.json" && has "$cfg/connectors/tailscale.json" "{\"auth_key\":\"$SECRET_TS\"}" && mode600 "$cfg/connectors/cloudflare-tunnel.json" && has "$cfg/connectors/cloudflare-tunnel.json" "{\"token\":\"$SECRET_CF\"}"'
+check "options: own domain mode and its token, 0600; directories 0700" \
+	eval 'has "$cfg/https/settings.json" "{\"mode\":\"domain\",\"domain\":\"home.example.com\"}" && mode600 "$cfg/https/cloudflare-token" && has "$cfg/https/cloudflare-token" "$SECRET_DNS" && mode700 "$cfg/https" && mode700 "$cfg/connectors"'
+check "options: no secret in the output or in any command line" \
+	eval 'rc_is 0 && hasnt "$R/out" "$SECRET_CLAIM" && hasnt "$R/out" "$SECRET_TS" && hasnt "$R/out" "$SECRET_CF" && hasnt "$R/out" "$SECRET_DNS" && hasnt "$R/calls" "SECRET" && has "$R/out" "stored for .alice.: claim tailscale-authkey cloudflare-tunnel-token https=domain"'
+newroot
+printf 'claim=short\ncloudflare_tunnel_token=%s\n' "bad token with spaces $SECRET_CF" > "$R/opts"
+run "export ZD_OPTS=\$R/opts; zd_validate_options"
+check "options: an unusable value names the flag, not the value, rc 2" \
+	eval 'rc_is 2 && has "$R/out" "--claim has a value" && has "$R/out" "--cloudflare-tunnel-token has a value" && hasnt "$R/out" "$SECRET_CF" && hasnt "$R/out" short'
+for c in "https=domain|--https=domain needs" "https=server|--https=server needs" "cert_server=https://c.example.com|--cert-server goes with" "https=bogus|--https has a value"; do
+	newroot
+	echo "${c%%|*}" > "$R/opts"
+	run "export ZD_OPTS=\$R/opts; zd_validate_options"
+	check "options: ${c%%|*} refused (${c#*|})" eval 'rc_is 2 && has "$R/out" "${c#*|}"'
+done
+newroot
+printf 'https=server\ncert_server=https://cert.example.com/\n' > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_validate_options && zd_setup install"
+check "options: own issuing server mode" eval 'has "$R/home/alice/.config/zerodesk/https/settings.json" "{\"mode\":\"server\",\"server\":\"https://cert.example.com\"}"'
+newroot
+printf 'https=off\n' > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_setup install"
+check "options: off mode" eval 'has "$R/home/alice/.config/zerodesk/https/settings.json" "{\"mode\":\"off\"}"'
+
+# --- 21: the sign-in lines after a new install, and the firewall
+newroot
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_SIGNIN_OUT=\$R/signin; zd_setup install"
+check "new install: the agent prints the code and the link as the user; ZERODESK_ lines kept off the screen" \
+	eval 'rc_is 0 && has "$R/calls" "runuser -u alice -- env HOME=/home/alice /usr/bin/zerodesk -signin-code -wait 15s -machine" && has "$R/out" "Open zerodesk.cc and enter ABCD-EFGH" && hasnt "$R/out" "ZERODESK_" && has "$R/signin" "ZERODESK_CODE=ABCD-EFGH"'
+newroot
+run "export ZD_INIT=systemd ZERODESK_USER=alice; zd_setup install >/dev/null 2>&1; : > \$R/calls; zd_setup upgrade"
+check "package upgrade: no sign-in lines" eval 'hasnt "$R/calls" "runuser" && hasnt "$R/out" "enter ABCD"'
+newroot
+run "export STUB_UFW=1; zd_open_port"
+check "ufw active: TCP 8686 opened" eval 'has "$R/calls" "ufw allow 8686/tcp" && has "$R/out" "opened TCP 8686 in ufw"'
+newroot
+run "export STUB_FIREWALLD=1; zd_open_port"
+check "firewalld running: TCP 8686 opened permanently" eval 'has "$R/calls" "firewall-cmd --quiet --permanent --add-port=8686/tcp" && has "$R/calls" "firewall-cmd --quiet --reload"'
+newroot
+run "zd_open_port"
+check "no active firewall: nothing changed" eval 'hasnt "$R/calls" "ufw allow" && hasnt "$R/calls" "add-port"'
+
+# --- 22: the machine-readable last lines (install.sh; zerodesk.cc's /agent.md)
+lines_are() { # lines_are <status> <url-prefix> <code> <reachable> <error>
+	grep -v "^rc=" "$R/out" | tail -n 5 > "$R/last"
+	[ "$(sed -n 1p "$R/last")" = "ZERODESK_STATUS=$1" ] && case "$(sed -n 2p "$R/last")" in "ZERODESK_SIGNIN_URL=$2"*) true ;; *) false ;; esac &&
+	[ "$(sed -n 3p "$R/last")" = "ZERODESK_CODE=$3" ] && [ "$(sed -n 4p "$R/last")" = "ZERODESK_REACHABLE=$4" ] && [ "$(sed -n 5p "$R/last")" = "ZERODESK_ERROR=$5" ]
+}
+newroot
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_SIGNIN_OUT=\$R/signin; zd_setup install; zd_outcome \$? \$R/signin"
+check "outcome: ok, link, code, reachable, no error, exit 0" eval 'rc_is 0 && lines_are ok https://192-168-1-5. ABCD-EFGH yes ""'
+newroot
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_SIGNIN_OUT=\$R/signin STUB_SIGNIN_NOTREADY=1; zd_setup install; zd_outcome \$? \$R/signin"
+check "outcome: certificate not ready in time: exit 6, HTTP link still given" eval 'rc_is 6 && lines_are error http://192.168.1.5:8686/q/ "" unknown cert_timeout'
+newroot
+run "export ZD_INIT=systemd STUB_START_FAIL=boom ZERODESK_USER=alice ZD_SIGNIN_OUT=\$R/signin; zd_setup install; zd_outcome \$? \$R/signin"
+check "outcome: service did not start: exit 5" eval 'rc_is 5 && lines_are error "" "" unknown service_failed'
+newroot
+run "export ZD_INIT=systemd ZERODESK_USER=nobody-here ZD_SIGNIN_OUT=\$R/signin; zd_setup install; zd_outcome \$? \$R/signin"
+check "outcome: account cannot be used: exit 2" eval 'rc_is 2 && lines_are error "" "" unknown bad_user'
+inst=$here/../install.sh
+newroot
+( cd "$R" && sh "$inst" --claim </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "install.sh: a flag without its value: exit 2, bad_flags, never prompts" eval 'grep -q "^rc=2$" "$R/rc" && lines_are error "" "" unknown bad_flags && has "$R/out" "--claim needs a value"'
+newroot
+( cd "$R" && sh "$inst" --bogus=$SECRET_TS </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "install.sh: unknown flag: exit 2, the value not shown" eval 'grep -q "^rc=2$" "$R/rc" && lines_are error "" "" unknown bad_flags && hasnt "$R/out" "$SECRET_TS"'
+if [ "$(id -u)" != 0 ]; then
+	newroot
+	( cd "$R" && sh "$inst" --claim "$SECRET_CLAIM" </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+	check "install.sh: not root: exit 1, not_root" eval 'grep -q "^rc=1$" "$R/rc" && lines_are error "" "" unknown not_root && hasnt "$R/out" "$SECRET_CLAIM"'
+fi
+# piped: the release is downloaded and its install.sh gets the values in a 0600 file
+newroot
+mkdir -p "$R/rel/zerodesk-linux-9.9.9-1-linux-x"
+printf '#!/bin/sh\n' > "$R/rel/zerodesk-linux-9.9.9-1-linux-x/zerodesk"
+cat > "$R/rel/zerodesk-linux-9.9.9-1-linux-x/install.sh" <<'INNER'
+#!/bin/sh
+[ "$1" = --options-file ] || exit 9
+ls -l "$2" | cut -c1-10 > "$R/inner-mode"; cat "$2" > "$R/inner-opts"; echo "$*" > "$R/inner-args"
+printf 'ZERODESK_STATUS=ok\nZERODESK_SIGNIN_URL=https://x/q/k\nZERODESK_CODE=ABCD-EFGH\nZERODESK_REACHABLE=no\nZERODESK_ERROR=\n'
+exit 0
+INNER
+arch=$(uname -m); case "$arch" in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; esac
+( cd "$R/rel" && tar -czf "$R/rel/zerodesk-linux-$arch.tar.gz" zerodesk-linux-9.9.9-1-linux-x )
+( cd "$R" && ZD_ASSUME_ROOT=1 ZD_ROOT=$R ZD_RELEASE_URL="file://$R/rel" sh -s -- --claim "$SECRET_CLAIM" --tailscale-authkey "$SECRET_TS" --user bob --yes < "$inst" ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "piped install: downloads the release, passes the values in a 0600 file, not on a command line" \
+	eval 'grep -q "^rc=0$" "$R/rc" && [ "$(cat "$R/inner-mode")" = "-rw-------" ] && has "$R/inner-opts" "claim=$SECRET_CLAIM" && has "$R/inner-opts" "tailscale_authkey=$SECRET_TS" && hasnt "$R/inner-args" "$SECRET_CLAIM" && has "$R/inner-args" "--user bob" && lines_are ok https://x/q/k ABCD-EFGH no "" && hasnt "$R/out" "$SECRET_TS"'
+check "piped install: the options file is gone afterwards" eval '! ls "${TMPDIR:-/tmp}"/zerodesk-opts.* 2>/dev/null | grep -q .'
+newroot
+( cd "$R" && ZD_ASSUME_ROOT=1 ZD_RELEASE_URL="file://$R/missing" sh -s -- --yes < "$inst" ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "piped install: download fails: exit 4, download_failed" eval 'grep -q "^rc=4$" "$R/rc" && lines_are error "" "" unknown download_failed'
 
 # --- 13 (live): the generated restart script waits for a held dpkg lock
 if [ "$(id -u)" = 0 ] && [ -d /proc/self/fd ] && [ -d /var/lib/dpkg ]; then

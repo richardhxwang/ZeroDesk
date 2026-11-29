@@ -32,8 +32,64 @@ Installing into a system that is not running (a chroot, an image) writes the
 account setting for the init system the package is built for and enables the
 service for the next boot.
 
-Then open `http://<this machine>:8686`. The sign-in page asks for the access
-token, which is in `~/.config/zerodesk/token` of the account ZeroDesk runs as.
+Or in one line, on any of them (it downloads the release tarball for this
+device and runs its `install.sh`; it never asks anything, so a script or an
+AI agent can run it):
+
+    curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/latest/download/install.sh | sudo sh -s -- [options]
+
+`https://zerodesk.cc/install` redirects to the same file. Options:
+
+| Option | |
+|---|---|
+| `--user <account>` | the account ZeroDesk runs as (see below) |
+| `--https zerodesk\|off\|domain\|server` | secure address mode, default `zerodesk` (names under zerodesk.cc) |
+| `--domain <zone>` `--cloudflare-dns-token <token>` | with `--https=domain`: your zone on Cloudflare and a token limited to it (DNS:Edit) |
+| `--cert-server <https url>` | with `--https=server`: your own issuing service (`services/cert`) |
+| `--claim <code>` | the claim code from zerodesk.cc's "Add a device": that tab signs in by itself |
+| `--tailscale-authkey <key>` | join your tailnet during the install |
+| `--cloudflare-tunnel-token <token>` | run your Cloudflare Tunnel |
+| `--no-firewall` | leave ufw and firewalld alone (otherwise TCP 8686 is opened when one is active) |
+| `--yes` | accepted for scripts; nothing is ever asked |
+
+Values are read once from the command line, moved into 0600 files of the
+ZeroDesk user and never printed or logged. Paste such a command once; do not
+keep it in your shell history.
+
+The install ends with how to sign in, from the agent itself: `Open zerodesk.cc
+and enter XXXX-XXXX` when the secure address is ready, and always a one-time
+sign-in link to the device (10 minutes, works once). A plain-HTTP link to a
+public address comes with a warning to use it through `ssh -L`. `zerodesk
+-signin-link`, run as the ZeroDesk user, prints a new link at any time;
+`zerodesk -https <mode> [-domain … -cloudflare-dns-token -|… -cert-server …]`
+changes the secure address mode, as Settings › General does.
+
+Exit status of `install.sh`: 0 running and sign-in printed; 1 not run as root;
+2 bad flags, or the account named cannot be used; 3 no regular account; 4
+download or install failed; 5 the service did not start; 6 running, but the
+certificate was not ready within 90 seconds (an HTTP link is printed). The
+last lines on standard output are always:
+
+    ZERODESK_STATUS=ok|error
+    ZERODESK_SIGNIN_URL=<one-time sign-in link, or empty>
+    ZERODESK_CODE=<XXXX-XXXX for zerodesk.cc, or empty>
+    ZERODESK_REACHABLE=yes|no|unknown
+    ZERODESK_ERROR=<empty, or not_root, bad_flags, bad_user, no_user, download_failed, package_installed, service_failed, cert_timeout>
+
+Then open `http://<device>:8686` from your computer, or the HTTPS name the install
+printed. The sign-in page also takes the access token, which is in
+`~/.config/zerodesk/token` of the account ZeroDesk runs as.
+
+### Raspberry Pi with one computer
+
+Write Raspberry Pi OS Lite with Raspberry Pi Imager (its OS customisation sets
+the user and Wi-Fi), then copy `zerodesk.txt` from zerodesk.cc's "Add a
+device" onto the card's boot partition, together with `vendor-data` from
+`packaging/raspberrypi/`. On first boot cloud-init runs
+`zerodesk-firstboot.sh`, which reads `zerodesk.txt`, deletes it, waits for the
+network and runs the installer with its values (`claim=`, `tailscale_authkey=`,
+`cloudflare_tunnel_token=`, `https=`, `domain=`, `cloudflare_dns_token=`,
+`cert_server=`, `user=`). Its log is `/var/log/zerodesk-firstboot.log`.
 
 ## Which account it runs as
 

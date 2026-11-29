@@ -1,0 +1,7 @@
+#cloud-config
+# For the boot partition of a Raspberry Pi OS card, next to the user-data
+# that Raspberry Pi Imager writes (cloud-init's NoCloud datasource reads
+# both). It runs zerodesk-firstboot.sh once, which reads zerodesk.txt from
+# the same partition, deletes it and installs ZeroDesk.
+runcmd:
+  - [sh, -c, "curl -fsSL --retry 5 -o /run/zerodesk-firstboot.sh https://github.com/richardhxwang/ZeroDesk/releases/latest/download/zerodesk-firstboot.sh && sh /run/zerodesk-firstboot.sh"]

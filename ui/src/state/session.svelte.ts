@@ -69,6 +69,8 @@ export async function check_session() {
 		start_polling();
 		// signed in on the way to Zagent's page: go on there (fixed path)
 		if (new URLSearchParams(location.search).get('after') === 'zagent') location.replace(devpath('/api/zagent/handoff'));
+		// signed in over HTTP: on to the HTTPS name when it answers (https.svelte.ts)
+		else void import('./https.svelte.ts').then((m) => m.move_to_https());
 	}
 }
 

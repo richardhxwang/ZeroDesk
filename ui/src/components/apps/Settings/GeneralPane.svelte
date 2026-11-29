@@ -10,6 +10,7 @@
 	import Segmented from '../common/Segmented.svelte';
 	import { set_setting, sx, type DeviceSettings } from './settings_state.svelte.ts';
 	import Toggle from './Toggle.svelte';
+	import SecureAddress from './SecureAddress.svelte';
 
 	// Settings › General: the device, ZeroDesk's own settings, signed-in
 	// browsers and the names this device answers to
@@ -203,6 +204,7 @@
 				{/if}
 			</div>
 		</div>
+		<SecureAddress />
 		<h2>{t('settings.names')}</h2>
 		<div class="card">
 			<div class="row"><span class="grow">{s.hostname}.local</span></div>

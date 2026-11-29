@@ -94,10 +94,17 @@ for arch in $ARCHES; do
 	chmod 0755 "$stage/zerodesk" "$stage/install.sh" "$stage/uninstall.sh" "$stage/zerodesk.openrc"
 	chmod 0644 "$stage/zerodesk.service" "$stage/hooks.sh" "$stage/README.md" "$stage/LICENSE" "$stage/THIRD_PARTY_NOTICES.md"
 	COPYFILE_DISABLE=1 tar -C "$build/tar" "${owner[@]}" -czf "dist/$name.tar.gz" "$name"
+	# a name without the version, for the piped installer:
+	# releases/latest/download/zerodesk-linux-<arch>.tar.gz
+	cp "dist/$name.tar.gz" "dist/zerodesk-linux-$arch.tar.gz"
 done
+# releases/latest/download/install.sh (curl ... | sudo sh -s -- ...), and the
+# Raspberry Pi first-boot script it is fetched by
+cp "$pkg/install.sh" dist/install.sh
+cp "$root/packaging/raspberrypi/zerodesk-firstboot.sh" dist/zerodesk-firstboot.sh
 
 (cd dist && {
-	ls | grep -E "^zerodesk-linux[-_]${VERSION//./\\.}-r?${REV}[._-]" | while read -r f; do
+	{ ls | grep -E "^zerodesk-linux[-_]${VERSION//./\\.}-r?${REV}[._-]"; ls zerodesk-linux-amd64.tar.gz zerodesk-linux-arm64.tar.gz install.sh zerodesk-firstboot.sh 2>/dev/null; } | while read -r f; do
 		if command -v sha256sum >/dev/null 2>&1; then sha256sum "$f"; else shasum -a 256 "$f"; fi
 	done
 } > SHA256SUMS-linux)

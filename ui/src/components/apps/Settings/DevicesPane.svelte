@@ -21,6 +21,7 @@
 	} from '🍎/state/devices.svelte.ts';
 	import { t, type MsgKey } from '🍎/state/i18n.svelte.ts';
 	import type { ApiError } from '🍎/lib/api.ts';
+	import FoundDevices from './FoundDevices.svelte';
 
 	// Settings › Devices: every device on this desktop, alike — the one that
 	// served this page is simply listed first — and that device's access token,
@@ -213,6 +214,8 @@
 		{/each}
 	</div>
 
+	{#if !EMBED}<FoundDevices />{/if}
+
 	<form class="card add" onsubmit={connect}>
 		<div class="row">
 			<span class="label">{t('devices.via')}</span>
@@ -311,9 +314,7 @@
 
 		small {
 			color: var(--zd-text-secondary);
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
+			word-break: break-all;
 			max-width: 100%;
 		}
 
@@ -348,9 +349,7 @@
 	}
 
 	.addr {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		word-break: break-all;
 	}
 
 	/* several addresses: a small pop-up in place of the address line */
