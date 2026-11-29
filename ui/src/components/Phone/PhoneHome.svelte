@@ -5,7 +5,7 @@
 	import { data, type DeviceApp } from '🍎/state/app_preload.ts';
 	import { config_of, load_web_apps, native_of, open_app, open_device_app, open_peer_app, title_of, web_apps } from '🍎/state/apps.svelte.ts';
 	import { devices, peer_windows_for } from '🍎/state/devices.svelte.ts';
-	import { available } from '🍎/state/capabilities.svelte.ts';
+	import { available, caps } from '🍎/state/capabilities.svelte.ts';
 	import { format_bytes, t } from '🍎/state/i18n.svelte.ts';
 	import { phone } from '🍎/state/phone.svelte.ts';
 	import { session } from '🍎/state/session.svelte.ts';
@@ -23,7 +23,7 @@
 	// only what this machine can show (no LCD window or Store on a generic Linux machine)
 	const here = (id: string) => available(config_of(id).requires);
 	const DOCK = $derived(['device', 'finder', 'appstore', 'settings'].filter(here));
-	const SYSTEM = $derived(['terminal', 'desktop', 'about'].filter(here));
+	const SYSTEM = $derived([...['terminal', 'desktop', 'about'], ...(caps.platform === 'cp0' ? [] : ['music', 'piano', 'recorder'])].filter(here));
 	// the top widget opens the Zero's screen, or About on a machine without one
 	const widget_app = $derived(available('device_screen') ? 'device' : 'about');
 	const WIDGET_SLOTS = 8; // the widget is about as tall as two rows of icons

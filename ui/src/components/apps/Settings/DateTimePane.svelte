@@ -25,7 +25,7 @@
 	<div class="card">
 		<div class="row">
 			<span class="grow">{t('settings.auto_time')}{#if s.time.ntp && s.time.synced}<small class="muted">{t('settings.synced')}</small>{/if}</span>
-			<Toggle on={!!s.time.ntp} label={t('settings.auto_time')} onchange={(v) => set_setting('ntp', v)} disabled={sx.busy === 'ntp'} />
+			<Toggle on={!!s.time.ntp} label={t('settings.auto_time')} onchange={(v) => set_setting('ntp', v)} disabled={sx.busy === 'ntp' || s.time.can_ntp === false} />
 		</div>
 		<div class="row">
 			<span class="grow">{t('settings.datetime')}</span>

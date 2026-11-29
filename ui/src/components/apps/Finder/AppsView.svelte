@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { EMBED } from '🍎/lib/base.ts';
 	import { fetch_device_apps } from '🍎/state/app_preload.ts';
 	import { onMount } from 'svelte';
 	import { post } from '🍎/lib/api.ts';
@@ -60,11 +61,13 @@
 		show_context_menu(e, [
 			{ label: t('apps.open'), action: () => open(a) },
 			...(available('device_screen') ? [{ label: t('vapp.open_on_zero'), action: () => open_on_zero(a), break_after: true }] : []),
-			{ label: t('apps.keep_in_dock'), action: () => pin({ id: a.id, name: a.name }) },
+			// the Dock belongs to the desktop around a window of another device, which would not know the app
+			...(EMBED ? [] : [{ label: t('apps.keep_in_dock'), action: () => pin({ id: a.id, name: a.name }) }]),
 		]);
 	}
 
 	function drag_start(e: DragEvent, a: DeviceApp) {
+		if (EMBED) return;
 		e.dataTransfer?.setData(DRAG_MIME, JSON.stringify({ id: a.id, name: a.name }));
 		e.dataTransfer!.effectAllowed = 'copy';
 	}

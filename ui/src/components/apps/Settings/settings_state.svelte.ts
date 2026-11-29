@@ -16,7 +16,7 @@ export type DeviceSettings = {
 	network: NetDev[] | null;
 	ports: { ext5v: boolean; grove5v: boolean };
 	battery: Record<string, number | string> | null;
-	time: { now: string; ntp?: boolean; synced?: boolean; timezone?: string };
+	time: { now: string; ntp?: boolean; can_ntp?: boolean; synced?: boolean; timezone?: string };
 	adb: boolean;
 	port80: boolean;
 };

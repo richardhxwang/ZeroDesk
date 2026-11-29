@@ -84,6 +84,17 @@
 		if (session) post('/api/vapps/stop', { id: session }).catch(() => {});
 	});
 
+	// Shown on another device's desktop, this page goes away with its frame and
+	// no component is destroyed: stop the app on the way out all the same.
+	// (A text/plain beacon, which the sandboxed page may send cross-origin.)
+	onMount(() => {
+		const stop = () => {
+			if (session && !destroyed) navigator.sendBeacon(devpath('/api/vapps/stop'), new Blob([JSON.stringify({ id: session })], { type: 'text/plain' }));
+		};
+		addEventListener('pagehide', stop);
+		return () => removeEventListener('pagehide', stop);
+	});
+
 	async function screenshot() {
 		const blob = await view?.snapshot();
 		if (blob) download_blob(blob, `${app.name}-${stamp()}.png`);

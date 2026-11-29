@@ -33,6 +33,7 @@
 	let confirm_reset = $state(false);
 
 	async function load_access() {
+		if (EMBED) return; // reached with the token: no sessions list or names of its own here
 		const n = ++pair_seq;
 		try {
 			const [b, h] = await Promise.all([api<{ sessions: Browser[] }>('/api/sessions'), api<{ hosts: string[] }>('/api/hosts')]);
@@ -154,7 +155,7 @@
 				<button class="btn" onclick={logout}>{t('settings.logout')}</button>
 			</div>
 		{/if}
-		{#if cp0}
+		{#if cp0 && !EMBED}
 			<div class="row">
 				<span class="grow">{t('settings.pair_confirm')}<small class="muted">{pair_confirm === null ? t('settings.pair_confirm_unknown') : pair_confirm === 'code' ? t('settings.pair_confirm_code_note') : t('settings.pair_confirm_ok_note')}</small></span>
 				{#if pair_confirm !== null}
@@ -175,45 +176,48 @@
 			</div>
 		{/if}
 	</div>
-	<h2>{t('settings.browsers')}</h2>
-	<div class="card">
-		{#each browsers as b (b.id)}
-			<div class="row browser">
-				<span class="grow">
-					<span>{browser_label(b.user_agent)}{#if b.current}<span class="tag">{t('settings.this_browser')}</span>{/if}</span>
-					<small class="muted">{b.ip} · {new Date(b.last_seen).toLocaleString(locale_of(), { dateStyle: 'medium', timeStyle: 'short' })}</small>
-				</span>
-				<button class="btn" onclick={() => sign_out_browser(b)}>{t('settings.logout')}</button>
-			</div>
-		{/each}
-		<div class="row">
-			{#if confirm_reset}
-				<span class="grow muted">{t('settings.reset_access_confirm')}</span>
-				<button class="btn" onclick={() => (confirm_reset = false)}>{t('settings.cancel')}</button>
-				<button class="btn danger" onclick={reset_access}>{t('settings.reset_access')}</button>
-			{:else}
-				<span class="grow">{t('settings.reset_access_label')}</span>
-				<button class="btn" onclick={() => (confirm_reset = true)}>{t('settings.reset_access')}</button>
-			{/if}
-		</div>
-	</div>
-	<h2>{t('settings.names')}</h2>
-	<div class="card">
-		<div class="row"><span class="grow">{s.hostname}.local</span></div>
-		{#each names as n (n)}
+	<!-- whose browsers and which names: only on this device's own page, not in a window on another desktop -->
+	{#if !EMBED}
+		<h2>{t('settings.browsers')}</h2>
+		<div class="card">
+			{#each browsers as b (b.id)}
+				<div class="row browser">
+					<span class="grow">
+						<span>{browser_label(b.user_agent)}{#if b.current}<span class="tag">{t('settings.this_browser')}</span>{/if}</span>
+						<small class="muted">{b.ip} · {new Date(b.last_seen).toLocaleString(locale_of(), { dateStyle: 'medium', timeStyle: 'short' })}</small>
+					</span>
+					<button class="btn" onclick={() => sign_out_browser(b)}>{t('settings.logout')}</button>
+				</div>
+			{/each}
 			<div class="row">
-				<span class="grow">{n}</span>
-				<button class="btn" onclick={() => save_names(names.filter((x) => x !== n))}>{t('settings.remove')}</button>
+				{#if confirm_reset}
+					<span class="grow muted">{t('settings.reset_access_confirm')}</span>
+					<button class="btn" onclick={() => (confirm_reset = false)}>{t('settings.cancel')}</button>
+					<button class="btn danger" onclick={reset_access}>{t('settings.reset_access')}</button>
+				{:else}
+					<span class="grow">{t('settings.reset_access_label')}</span>
+					<button class="btn" onclick={() => (confirm_reset = true)}>{t('settings.reset_access')}</button>
+				{/if}
 			</div>
-		{/each}
-		<form class="row" onsubmit={(e) => (e.preventDefault(), name_draft.trim() && save_names([...names, name_draft]))}>
-			<!-- Add appears only once there is something to add, inside the field so nothing moves -->
-			<span class="add-field grow">
-				<input class="field" placeholder={t('settings.name_placeholder')} aria-label={t('settings.names')} bind:value={name_draft} />
-				<button class="add" type="submit" class:shown={!!name_draft.trim()} tabindex={name_draft.trim() ? 0 : -1} aria-hidden={!name_draft.trim()}>{t('settings.add')}</button>
-			</span>
-		</form>
-	</div>
+		</div>
+		<h2>{t('settings.names')}</h2>
+		<div class="card">
+			<div class="row"><span class="grow">{s.hostname}.local</span></div>
+			{#each names as n (n)}
+				<div class="row">
+					<span class="grow">{n}</span>
+					<button class="btn" onclick={() => save_names(names.filter((x) => x !== n))}>{t('settings.remove')}</button>
+				</div>
+			{/each}
+			<form class="row" onsubmit={(e) => (e.preventDefault(), name_draft.trim() && save_names([...names, name_draft]))}>
+				<!-- Add appears only once there is something to add, inside the field so nothing moves -->
+				<span class="add-field grow">
+					<input class="field" placeholder={t('settings.name_placeholder')} aria-label={t('settings.names')} bind:value={name_draft} />
+					<button class="add" type="submit" class:shown={!!name_draft.trim()} tabindex={name_draft.trim() ? 0 : -1} aria-hidden={!name_draft.trim()}>{t('settings.add')}</button>
+				</span>
+			</form>
+		</div>
+	{/if}
 	{#if cp0}
 		<div class="restart-bar">
 			{#if restarting}

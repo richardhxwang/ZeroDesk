@@ -2,6 +2,7 @@
 	import 'framework7-icons/css/framework7-icons.css';
 	import './settings.css';
 	import { onMount } from 'svelte';
+	import { EMBED } from '🍎/lib/base.ts';
 	import AppIcon from '🍎/components/SVG/AppIcon.svelte';
 	import { apps, settings_nav } from '🍎/state/apps.svelte.ts';
 	import { caps } from '🍎/state/capabilities.svelte.ts';
@@ -46,7 +47,8 @@
 	// these two keep their own data; the others show the device's settings once they are in
 	const OWN_DATA: Pane[] = ['devices', 'terminal'];
 
-	const PANES = $derived(ALL_PANES.filter((p) => !p.cp0 || caps.platform === 'cp0'));
+	// inside a window shown on another desktop, that desktop's own Settings manages devices
+	const PANES = $derived(ALL_PANES.filter((p) => (!p.cp0 || caps.platform === 'cp0') && !(EMBED && p.id === 'devices')));
 	let pane = $state<Pane>(caps.platform === 'cp0' ? 'wifi' : 'network');
 	let query = $state('');
 	$effect(() => {

@@ -10,6 +10,7 @@
 	const wifi_dev = $derived(sx.s?.network?.find((d) => d.type === 'wifi'));
 	const eth_dev = $derived(sx.s?.network?.find((d) => d.type === 'ethernet'));
 	const addrs = $derived(session.sys?.addrs ?? []);
+	const known = $derived(!!session.sys);
 </script>
 
 <div class="pane">
@@ -35,7 +36,7 @@
 					<span class="value">{a.addr}</span>
 				</div>
 			{:else}
-				<div class="row"><span class="grow muted">{t('settings.not_connected')}</span></div>
+				<div class="row"><span class="grow muted">{known ? t('settings.not_connected') : ''}</span></div>
 			{/each}
 		</div>
 	{/if}
