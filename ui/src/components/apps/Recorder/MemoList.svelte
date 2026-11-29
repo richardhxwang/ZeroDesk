@@ -201,8 +201,10 @@
 		}
 	}
 
+	/* a narrower window: the title moves to its own row under the traffic lights */
 	@container (max-width: 620px) {
 		.list-head {
+			height: calc(var(--zd-titlebar) + 30px);
 			padding-left: 14px;
 			align-items: flex-end;
 			padding-bottom: 6px;
