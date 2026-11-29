@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -72,8 +73,11 @@ func cliServing() serving {
 
 // plainLinkBase: the first address ZeroDesk takes connections on, private
 // IPv4 first, then Tailscale, public IPv4 and global IPv6; else this
-// machine itself (127.0.0.1) when it listens there only, else
-// <hostname>.local. public: the address is not on a local network.
+// machine itself (127.0.0.1) when it listens there only; else the one
+// address the listener is bound to (::1, say); else
+// <hostname>.local. sv.Main is the listener's own address (port80.go), so
+// the port is the real one also for -addr :0. public: the address is not
+// on a local network.
 func plainLinkBase(sv serving, addrs []netip.Addr) (string, bool) {
 	for class := 0; class <= 3; class++ {
 		for _, a := range addrs {
@@ -95,6 +99,21 @@ func plainLinkBase(sv serving, addrs []netip.Addr) (string, bool) {
 		// only this machine: the link works through ssh -L
 		return "http://127.0.0.1" + portSuffix(port) + "/", true
 	}
+	if h, port, err := net.SplitHostPort(sv.Main); err == nil && h != "" {
+		if a, err := netip.ParseAddr(h); err == nil && !a.IsUnspecified() {
+			// bound to one address that is not reported: ::1 (only this
+			// machine, through ssh -L), or a link-local or ULA address.
+			// That address, nothing else answers.
+			if port == "80" {
+				port = ""
+			}
+			host := a.String()
+			if a.Is6() {
+				host = "[" + host + "]"
+			}
+			return "http://" + host + portSuffix(port) + "/", a.IsLoopback() || reportClass(a) >= 2
+		}
+	}
 	host, _ := os.Hostname()
 	return "http://" + strings.TrimSuffix(strings.ToLower(host), ".local") + ".local" + portSuffix(sv.mainPort()) + "/", false
 }
@@ -115,8 +134,8 @@ func cliLang() string {
 }
 
 type cliText struct {
-	enterCode, claimWait, link, orLink, portClosed, notReady, plainPublic string
-	applied, notConfirmed, removed, notRemoved                            string
+	enterCode, claimWait, link, orLink, portClosed, notReady, plainPublic   string
+	applied, notConfirmed, removed, notRemoved, stopped, superseded, failed string
 }
 
 func cliTextFor(lang string) cliText {
@@ -134,6 +153,9 @@ func cliTextFor(lang string) cliText {
 			notConfirmed: "正在运行的 ZeroDesk 服务未确认此更改（服务可能未运行），本命令已自行完成切换。",
 			removed:      "已从 %s 删除本设备的名称和 DNS 记录。",
 			notRemoved:   "暂时无法从 %s 删除本设备的名称和 DNS 记录（%s）。设置已保存，ZeroDesk 运行时将继续重试。",
+			stopped:      "无法从 %s 删除本设备的名称和 DNS 记录（%s）。ZeroDesk 不再自动重试；再次运行此命令会重试一次。",
+			superseded:   "在此期间已保存另一项安全地址更改，本次更改未获确认。请重新运行此命令。",
+			failed:       "无法应用此更改：%s",
 		}
 	case "ja":
 		return cliText{
@@ -148,6 +170,9 @@ func cliTextFor(lang string) cliText {
 			notConfirmed: "実行中の ZeroDesk サービスから確認がありませんでした（停止している可能性があります）。このコマンドで切り替えを行いました。",
 			removed:      "%s からこのデバイスの名前と DNS レコードを削除しました。",
 			notRemoved:   "%s からこのデバイスの名前と DNS レコードをまだ削除できません（%s）。設定は保存済みで、ZeroDesk の実行中に再試行します。",
+			stopped:      "%s からこのデバイスの名前と DNS レコードを削除できませんでした（%s）。ZeroDesk は自動では再試行しません。このコマンドをもう一度実行すると再試行します。",
+			superseded:   "この間に別のセキュアアドレスの変更が保存されたため、今回の変更は確認されていません。コマンドをもう一度実行してください。",
+			failed:       "変更を適用できませんでした：%s",
 		}
 	}
 	return cliText{
@@ -162,6 +187,9 @@ func cliTextFor(lang string) cliText {
 		notConfirmed: "The running ZeroDesk service did not confirm the change (it may not be running); this command switched it itself.",
 		removed:      "Removed this device's names and DNS records from %s.",
 		notRemoved:   "This device's names and DNS records at %s could not be removed yet (%s). The setting is saved; ZeroDesk keeps trying while it runs.",
+		stopped:      "This device's names and DNS records at %s could not be removed (%s). ZeroDesk no longer retries by itself; running this command again tries once more.",
+		superseded:   "Another change of the secure address was saved meanwhile, so this one is not confirmed. Run the command again.",
+		failed:       "The change could not be applied: %s",
 	}
 }
 
@@ -291,7 +319,8 @@ func runHTTPSCommand(out io.Writer, in io.Reader, mode, domain, token, server st
 		fmt.Fprintln(os.Stderr, "zerodesk:", err)
 		return 2
 	}
-	if err := saveHTTPSSettings(dir, next, token); err != nil {
+	next, err = storeHTTPSSettings(dir, next, token)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "zerodesk:", err)
 		return 1
 	}
@@ -301,39 +330,65 @@ func runHTTPSCommand(out io.Writer, in io.Reader, mode, domain, token, server st
 // cliApplyWait is how long `zerodesk -https` waits for the running service.
 var cliApplyWait = 25 * time.Second
 
-// applyFromCLI asks the running service to apply the saved settings and
-// waits for its answer; without one it applies them itself (newManager).
-// It prints what was removed and what could not be, and returns 0 when
-// nothing is left to remove, 3 otherwise.
-func applyFromCLI(out io.Writer, dir string, next httpsSettings, wait time.Duration, newManager func(string) *httpsManager) int {
-	t := cliTextFor(cliLang())
-	ans, ok := askServiceToApply(dir, wait)
+// cliApplyOutcome is what `zerodesk -https` found out about its change.
+type cliApplyOutcome struct {
+	Answered   bool // the running service answered (else the command applied it)
+	Superseded bool // the answer is for another settings version: nothing confirmed
+	Removed    []string
+	Left       []cleanupView
+	Error      string
+	Code       int // 0: applied and nothing left to remove; 3 otherwise
+}
+
+// applyHTTPSChange asks the running service to apply the saved settings
+// next (by their version) and waits for its answer; without one it applies
+// them itself (newManager), the same way.
+func applyHTTPSChange(dir string, next httpsSettings, wait time.Duration, newManager func(string) *httpsManager) cliApplyOutcome {
+	ans, ok := askServiceToApply(dir, next.Version, wait)
 	if !ok {
 		m := newManager(dir)
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		m.reconcile(ctx, next)
-		done, left := m.runCleanups(ctx, time.Now(), true)
+		ans, _ = m.applyVersion(ctx, next.Version, nil)
 		cancel()
-		m.mu.Lock()
-		for _, r := range m.removed {
-			done = append(done, r.what)
-		}
-		m.mu.Unlock()
-		ans = applyAnswer{Removed: dedupe(done), Left: left}
-		fmt.Fprintln(out, t.notConfirmed)
-	} else {
-		fmt.Fprintln(out, t.applied)
 	}
-	for _, w := range ans.Removed {
+	o := cliApplyOutcome{Answered: ok, Superseded: ans.Version != next.Version, Removed: ans.Removed, Left: ans.Left, Error: ans.Error}
+	if o.Superseded || o.Error != "" || len(o.Left) > 0 {
+		o.Code = 3
+	}
+	return o
+}
+
+// applyFromCLI is applyHTTPSChange, printed. It returns 0 when the change
+// is applied and nothing is left to remove, 3 otherwise (also when the
+// removal of the old names could not be confirmed).
+func applyFromCLI(out io.Writer, dir string, next httpsSettings, wait time.Duration, newManager func(string) *httpsManager) int {
+	o := applyHTTPSChange(dir, next, wait, newManager)
+	printApplyOutcome(out, cliTextFor(cliLang()), o)
+	return o.Code
+}
+
+func printApplyOutcome(out io.Writer, t cliText, o cliApplyOutcome) {
+	switch {
+	case o.Superseded:
+		fmt.Fprintln(out, t.superseded)
+		return
+	case o.Error != "":
+		fmt.Fprintf(out, t.failed+"\n", o.Error)
+	case o.Answered:
+		fmt.Fprintln(out, t.applied)
+	default:
+		fmt.Fprintln(out, t.notConfirmed)
+	}
+	for _, w := range o.Removed {
 		fmt.Fprintf(out, t.removed+"\n", w)
 	}
-	for _, l := range ans.Left {
-		fmt.Fprintf(out, t.notRemoved+"\n", l.What, l.Error)
+	for _, l := range o.Left {
+		format := t.notRemoved
+		if l.Stopped {
+			format = t.stopped
+		}
+		fmt.Fprintf(out, format+"\n", l.What, l.Error)
 	}
-	if len(ans.Left) > 0 {
-		return 3
-	}
-	return 0
 }
 
 func dedupe(list []string) []string {

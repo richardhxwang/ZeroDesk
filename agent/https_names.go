@@ -100,7 +100,8 @@ func bridgeInterface(name string) bool {
 }
 
 // reportAddrs picks the addresses to report from (interface, address)
-// pairs: sorted by reportClass, without duplicates, at most 8.
+// pairs: sorted by reportClass, without duplicates, at most 8, keeping one
+// of every class (diverseAddrs).
 func reportAddrs(found []ifaceIP) []netip.Addr {
 	var buckets [4][]netip.Addr
 	seen := map[netip.Addr]bool{}
@@ -124,8 +125,45 @@ func reportAddrs(found []ifaceIP) []netip.Addr {
 	for _, b := range buckets {
 		out = append(out, b...)
 	}
-	if len(out) > maxReportedAddrs {
-		out = out[:maxReportedAddrs]
+	return diverseAddrs(out, maxReportedAddrs, netip.Addr{})
+}
+
+// diverseAddrs shortens list to at most n addresses: must (when valid) and
+// the first address of every class (LAN, Tailscale, public IPv4, IPv6)
+// stay, then the others in list order. The order of list is kept. Four
+// addresses on home networks therefore never push out the only one that
+// can be reached from elsewhere.
+func diverseAddrs(list []netip.Addr, n int, must netip.Addr) []netip.Addr {
+	if len(list) <= n {
+		return list
+	}
+	keep := make([]bool, len(list))
+	left := n
+	take := func(i int) {
+		if !keep[i] && left > 0 {
+			keep[i], left = true, left-1
+		}
+	}
+	for i, a := range list {
+		if must.IsValid() && a == must {
+			take(i)
+		}
+	}
+	seen := map[int]bool{}
+	for i, a := range list {
+		if c := reportClass(a); !seen[c] {
+			seen[c] = true
+			take(i)
+		}
+	}
+	for i := range list {
+		take(i)
+	}
+	out := make([]netip.Addr, 0, n)
+	for i, a := range list {
+		if keep[i] {
+			out = append(out, a)
+		}
 	}
 	return out
 }

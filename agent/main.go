@@ -189,6 +189,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// links and reports use the listener's real address and port (port80.go)
+	setMainListener(ln.Addr())
 	s.startConnectors() // Tailscale, port forwarding, Cloudflare Tunnel (connectors.go)
 	s.https.onChange = func() { publishServing(); lanDiscovery.refresh(); s.addressesChanged() }
 	go s.https.run(context.Background()) // the secure address (https.go)

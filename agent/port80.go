@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -104,8 +105,24 @@ func allowPort80() error {
 // one-time key. Both the port and the address count: an extra listener on
 // 127.0.0.1:80 does not make http://<LAN address>/ reach ZeroDesk.
 
-// mainListenAddr is -addr, the listener main() serves on.
+// mainBound is the main listener's own address (ln.Addr()) once main()
+// opened it: the real port also for -addr :0, and the real family for
+// -addr [::1]:9000.
+var mainBound atomic.Pointer[string]
+
+// setMainListener records the main listener's address and publishes it.
+func setMainListener(a net.Addr) {
+	s := a.String()
+	mainBound.Store(&s)
+	publishServing()
+}
+
+// mainListenAddr is the address the main listener is bound to; -addr
+// before main() opened it.
 func mainListenAddr() string {
+	if p := mainBound.Load(); p != nil {
+		return *p
+	}
 	if f := flag.Lookup("addr"); f != nil { // main.go's -addr; absent in tests
 		return f.Value.String()
 	}
@@ -116,7 +133,7 @@ func mainListenAddr() string {
 // launcher entry (zerodesk-screen, a separate process).
 type serving struct {
 	PID  int    `json:"pid"`
-	Main string `json:"main"` // -addr
+	Main string `json:"main"` // the main listener's address (mainListenAddr)
 	Also string `json:"also"` // the extra listener's socket, "" when not bound
 	// Shared is zerodesk.local while this device holds it (lanname.go)
 	Shared string `json:"shared,omitempty"`

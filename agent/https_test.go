@@ -610,6 +610,8 @@ type fakeService struct {
 	reachable *bool
 	public    bool                 // answer with the apex name, as for a device holding a public address
 	probe     func(puts int) *bool // the reachability answer to the n-th report, when set
+	seen      string               // the source address the service says it saw
+	ports     []int                // the port of every report, in order
 }
 
 func (f *fakeService) Register(context.Context) (string, string, error) {
@@ -625,11 +627,12 @@ func (f *fakeService) PutAddresses(_ context.Context, id, _ string, addrs []stri
 	defer f.mu.Unlock()
 	f.puts++
 	f.lastPort = port
+	f.ports = append(f.ports, port)
 	names := map[string]string{}
 	for _, a := range addrs {
 		names[a] = addrLabel(netip.MustParseAddr(a)) + "." + id + ".zerodesk.test"
 	}
-	ans := addressReply{Names: names, Reachable: f.reachable}
+	ans := addressReply{Names: names, Reachable: f.reachable, Seen: f.seen}
 	if f.public {
 		ans.Public = id + ".zerodesk.test"
 	}
@@ -877,11 +880,11 @@ func (f *fakeDomain) Issue(_ context.Context, csr string) ([]byte, error) {
 }
 
 func TestDomainRecordsApexOnlyForPublic(t *testing.T) {
-	names, pub, recs := domainRecords("abcdefghijkl", "home.example.com", []netip.Addr{netip.MustParseAddr("192.168.1.2"), netip.MustParseAddr("203.0.113.9")})
+	names, pub, _, recs := domainRecords("abcdefghijkl", "home.example.com", []netip.Addr{netip.MustParseAddr("192.168.1.2"), netip.MustParseAddr("203.0.113.9")}, netip.Addr{})
 	if pub != "abcdefghijkl.home.example.com" || names["192.168.1.2"] != "192-168-1-2.abcdefghijkl.home.example.com" || len(recs) != 3 {
 		t.Fatalf("%v %s %v", names, pub, recs)
 	}
-	_, pub, recs = domainRecords("abcdefghijkl", "home.example.com", []netip.Addr{netip.MustParseAddr("192.168.1.2")})
+	_, pub, _, recs = domainRecords("abcdefghijkl", "home.example.com", []netip.Addr{netip.MustParseAddr("192.168.1.2")}, netip.Addr{})
 	if pub != "" || len(recs) != 1 {
 		t.Fatal("apex for a private-only device")
 	}
@@ -889,18 +892,17 @@ func TestDomainRecordsApexOnlyForPublic(t *testing.T) {
 
 func TestNeedCert(t *testing.T) {
 	now := time.Now()
-	want := certNames("abcdefghijkl", "zerodesk.cc")
 	leaf := &x509.Certificate{DNSNames: []string{"abcdefghijkl.zerodesk.cc", "*.abcdefghijkl.zerodesk.cc"}, NotAfter: now.Add(31 * 24 * time.Hour)}
-	if needCert(leaf, want, now) {
+	if needCert(leaf, "abcdefghijkl", "zerodesk.cc", now) {
 		t.Fatal("31 days left")
 	}
-	if !needCert(leaf, want, now.Add(2*24*time.Hour)) {
+	if !needCert(leaf, "abcdefghijkl", "zerodesk.cc", now.Add(2*24*time.Hour)) {
 		t.Fatal("29 days left")
 	}
-	if !needCert(leaf, certNames("mnopqrstuvwx", "zerodesk.cc"), now) {
+	if !needCert(leaf, "mnopqrstuvwx", "zerodesk.cc", now) {
 		t.Fatal("other names")
 	}
-	if !needCert(nil, want, now) {
+	if !needCert(nil, "abcdefghijkl", "zerodesk.cc", now) {
 		t.Fatal("none")
 	}
 }

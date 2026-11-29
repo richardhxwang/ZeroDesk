@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,8 +41,13 @@ func (s *server) handleHTTPSPut(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	// a browser on the secure address that this change takes away
+	// a browser on the secure address that this change takes away; where it
+	// can go is worked out before the change removes the names
 	onName := r.TLS != nil && httpsNames.allows(requestHost(r))
+	target := ""
+	if onName {
+		target = s.plainTarget(r)
+	}
 	err := s.https.apply(r.Context(), httpsSettings{Mode: body.Mode, Domain: body.Domain, Server: body.Server}, body.Token)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -49,7 +55,7 @@ func (s *server) handleHTTPSPut(w http.ResponseWriter, r *http.Request) {
 	}
 	st := s.https.status()
 	if rec, _ := sessionFrom(r); onName && rec.ID != "" && !httpsNames.allows(requestHost(r)) {
-		st.Move = s.moveToPlain(r, rec.ID)
+		st.Move = s.moveToPlain(rec.ID, target)
 	}
 	writeJSON(w, http.StatusOK, st)
 }
@@ -57,26 +63,67 @@ func (s *server) handleHTTPSPut(w http.ResponseWriter, r *http.Request) {
 // httpsMove is where a browser goes when its HTTPS address went away with a
 // change of mode: the device's plain address, signed in there with a
 // hand-off key. Public is true when that address is on the internet (the
-// browser should ask first: the connection is not encrypted there).
+// browser should ask first: the connection is not encrypted there). Stay
+// (and no URL) when there is no plain address this browser is known to
+// reach: it should not be sent anywhere.
 type httpsMove struct {
 	URL    string `json:"url"`
 	Public bool   `json:"public"`
+	Stay   bool   `json:"stay,omitempty"`
 }
 
-// moveToPlain hands the session over to http://<the address this
-// connection arrived at>:<its port>, which keeps working in every mode.
-func (s *server) moveToPlain(r *http.Request, session string) *httpsMove {
+// plainTarget is the plain address (host:port) a browser on one of this
+// device's HTTPS names reaches the device at without TLS: the address the
+// name stands for (the dashed label, or for the public name the address
+// it points at) and the port the browser used. The same port takes HTTP
+// and HTTPS (https_listener.go), so a router that forwards it for the
+// HTTPS name forwards it for HTTP too; the socket's own address would be
+// a private one behind NAT. "" when no such address is known or the Host
+// guard would refuse it.
+func (s *server) plainTarget(r *http.Request) string {
+	host, port, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host, port = r.Host, "443"
+	}
+	addr, apex := hostAddr(host)
+	if apex {
+		rep := s.https.report()
+		switch {
+		case rep.PublicAt != "":
+			addr, _ = netip.ParseAddr(rep.PublicAt)
+		case rep.Seen != "" && strings.EqualFold(rep.Public, strings.TrimSuffix(host, ".")):
+			addr, _ = netip.ParseAddr(rep.Seen)
+		}
+	}
+	if !addr.IsValid() || addr.IsUnspecified() {
+		return ""
+	}
+	addr = addr.Unmap()
+	if !s.ownSocketAddr(r, addr) && s.hosts != nil && !s.hosts.allowed(addr.String()) {
+		return ""
+	}
+	return net.JoinHostPort(addr.String(), port)
+}
+
+// ownSocketAddr: the connection arrived at a on this device.
+func (s *server) ownSocketAddr(r *http.Request, a netip.Addr) bool {
 	la, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	ta, ok := la.(*net.TCPAddr)
 	if !ok || ta.IP == nil {
-		return nil
+		return false
 	}
-	a, ok := netip.AddrFromSlice(ta.IP)
-	if !ok {
-		return nil
+	own, ok := netip.AddrFromSlice(ta.IP)
+	return ok && own.Unmap() == a
+}
+
+// moveToPlain hands the session over to http://<target>, which keeps
+// working in every mode, or says to stay without a target.
+func (s *server) moveToPlain(session, target string) *httpsMove {
+	if target == "" {
+		return &httpsMove{Stay: true}
 	}
-	a = a.Unmap()
-	target := net.JoinHostPort(a.String(), strconv.Itoa(ta.Port))
+	host, _, _ := net.SplitHostPort(target)
+	a, _ := netip.ParseAddr(host)
 	key := s.handoffs.mint(session, "http", target, time.Now())
 	return &httpsMove{URL: "http://" + target + qrLoginPrefix + key, Public: reportClass(a) >= 2}
 }
@@ -229,7 +276,18 @@ func (s *server) handleCodeSignin(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("https: signed in with a %s (%s)", kind, ip)
 	v := s.https.status()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "can_add": v.Ready && v.Entry != "" && !s.noAuth})
+	// site: where "Add to Your devices" keeps the device (the page names it)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "can_add": v.Ready && v.Entry != "" && !s.noAuth, "site": entrySite(v.Entry)})
+}
+
+// entrySite is the host of an entry page: zerodesk.cc, or the user's own
+// issuing server.
+func entrySite(entry string) string {
+	u, err := url.Parse(entry)
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }
 
 // ---- zerodesk.cc fragments ----
@@ -252,6 +310,26 @@ func encodeFragment(v any) string {
 	return b64url.EncodeToString(b)
 }
 
+// What the device's q/code page hands back to the site that opened it
+// (services/cert/web/assets/app.js reads both; keep them in step):
+//
+//   - "Add to Your devices" on:
+//     <entry>#add=<base64url(JSON)>
+//     {"v":1,"id":"<device id>","name":"<host name>","url":"<the address
+//     this browser reached the device at>","urls":["<that address>",
+//     "<the device's other HTTPS addresses>",…],"token":"<access token>",
+//     "public":<bool>,"state":"<the state from #s=, when valid>"}
+//     It is both the receipt of the sign-in and the device to keep.
+//   - off, after a sign-in the site is waiting for (a valid state):
+//     <entry>#done=<base64url(JSON)>
+//     {"v":1,"id":"<device id>","url":"<the address this browser reached
+//     the device at>","state":"<the state>"}
+//     The one-time receipt only: the sign-in this visit was for is done
+//     (the claim or code is used up), nothing is to be kept and there is
+//     no token. The browser is signed in at url.
+//
+// All addresses are https://<name>[:port]/ of this device.
+
 // addFragment is the "Add to Your devices" fragment: this device as
 // zerodesk.cc keeps it, plus the one-time state the zerodesk.cc tab put
 // in the q/code fragment it opened, handed back unchanged.
@@ -265,6 +343,50 @@ type addFragment struct {
 func addToDevicesURL(entry string, e vaultEntry, state string) string {
 	e.V = 1
 	return strings.SplitN(entry, "#", 2)[0] + "#add=" + encodeFragment(addFragment{e, state})
+}
+
+// doneFragment is the receipt without saving (#done=).
+type doneFragment struct {
+	V     int    `json:"v"`
+	ID    string `json:"id"`
+	URL   string `json:"url"`
+	State string `json:"state"`
+}
+
+// signedInURL is <entry>#done=<base64url(JSON)>; "" without a state (no
+// site is waiting for this sign-in).
+func signedInURL(entry, id, reached, state string) string {
+	if state == "" {
+		return ""
+	}
+	return strings.SplitN(entry, "#", 2)[0] + "#done=" + encodeFragment(doneFragment{V: 1, ID: id, URL: reached, State: state})
+}
+
+// reachedFirst returns urls with the address this request came in at
+// first (when it is one of them), so the site keeps the one that worked
+// and the others as alternatives.
+func reachedFirst(r *http.Request, urls []string) []string {
+	host, p, err := net.SplitHostPort(strings.ToLower(r.Host))
+	if err != nil {
+		host, p = strings.ToLower(r.Host), ""
+	}
+	port := 443
+	if p != "" {
+		if n, err := strconv.Atoi(p); err == nil {
+			port = n
+		}
+	}
+	here := "https://" + strings.TrimSuffix(host, ".") + portSuffixHTTPS(port) + "/"
+	if r.TLS == nil || !slices.Contains(urls, here) {
+		return urls
+	}
+	out := []string{here}
+	for _, u := range urls {
+		if u != here {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 // maxStateLen bounds the state zerodesk.cc passes through this device
@@ -287,13 +409,16 @@ func validState(s string) string {
 	return s
 }
 
-// POST /api/zerodesk-cc/add {state}: where "Add to Your devices" goes.
-// Like /api/access-token, only for a browser signed in to this device
-// itself. The state comes in the body, never in the URL, and is not logged.
+// POST /api/zerodesk-cc/add {state, save}: where the q/code page goes on
+// after a sign-in: #add= with save (the default), else the #done= receipt
+// ({"url":""} when no site waits for one). Like /api/access-token, only for
+// a browser signed in to this device itself. The state comes in the body,
+// never in the URL, and is not logged.
 func (s *server) handleAddToDevices(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var body struct {
 		State string `json:"state"`
+		Save  *bool  `json:"save"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -308,11 +433,26 @@ func (s *server) handleAddToDevices(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the secure address is not ready"})
 		return
 	}
+	urls := reachedFirst(r, v.URLs)
+	if body.Save != nil && !*body.Save {
+		writeJSON(w, http.StatusOK, map[string]string{"url": signedInURL(v.Entry, v.ID, urls[0], validState(body.State))})
+		return
+	}
 	s.tokenMu.RLock()
 	tok := s.token
 	s.tokenMu.RUnlock()
 	host, _ := os.Hostname()
-	writeJSON(w, http.StatusOK, map[string]string{"url": addToDevicesURL(v.Entry, vaultEntry{ID: v.ID, Name: host, URL: v.URL, URLs: v.URLs, Token: tok, Public: v.Public != "" && v.Host == v.Public}, validState(body.State))})
+	public := v.Public != "" && hostOfURL(urls[0]) == v.Public
+	writeJSON(w, http.StatusOK, map[string]string{"url": addToDevicesURL(v.Entry, vaultEntry{ID: v.ID, Name: host, URL: urls[0], URLs: urls, Token: tok, Public: public}, validState(body.State))})
+}
+
+// hostOfURL is the host name of raw, "" when it has none.
+func hostOfURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // connectFragment is what zerodesk.cc puts after q/connect#c=.

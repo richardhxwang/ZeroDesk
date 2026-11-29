@@ -129,6 +129,7 @@ func TestLeavingAServiceRetriesTheRemoval(t *testing.T) {
 // `zerodesk -https off` with the service running: the service applies the
 // change and answers, naming what it removed.
 func TestHTTPSCommandWaitsForTheRunningService(t *testing.T) {
+	t.Setenv("LC_ALL", "C") // the command prints in the locale's language
 	clock := time.Now()
 	svc := &fakeService{}
 	svc.ca = newFakeCA(t, func() time.Time { return clock })
@@ -137,11 +138,12 @@ func TestHTTPSCommandWaitsForTheRunningService(t *testing.T) {
 	defer cancel()
 	m.step(ctx)
 	go m.run(ctx)
-	if err := saveHTTPSSettings(m.dir, httpsSettings{Mode: httpsModeOff}, ""); err != nil {
+	next, err := storeHTTPSSettings(m.dir, httpsSettings{Mode: httpsModeOff}, "")
+	if err != nil {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	rc := applyFromCLI(&out, m.dir, httpsSettings{Mode: httpsModeOff}, 10*time.Second, func(string) *httpsManager {
+	rc := applyFromCLI(&out, m.dir, next, 10*time.Second, func(string) *httpsManager {
 		t.Error("applied by the command although the service runs")
 		return m
 	})
@@ -156,13 +158,14 @@ func TestHTTPSCommandWaitsForTheRunningService(t *testing.T) {
 // Without a running service the command removes the device itself, and
 // says when the removal failed (exit 3) instead of claiming it is done.
 func TestHTTPSCommandWithoutTheService(t *testing.T) {
+	t.Setenv("LC_ALL", "C") // the command prints in the locale's language
 	clock := time.Now()
 	svc := &fakeService{}
 	svc.ca = newFakeCA(t, func() time.Time { return clock })
 	m := newTestManager(t, svc, &clock)
 	m.step(context.Background())
-	next := httpsSettings{Mode: httpsModeOff}
-	if err := saveHTTPSSettings(m.dir, next, ""); err != nil {
+	next, err := storeHTTPSSettings(m.dir, httpsSettings{Mode: httpsModeOff}, "")
+	if err != nil {
 		t.Fatal(err)
 	}
 	svc.deleteErr = errors.New("connection refused")

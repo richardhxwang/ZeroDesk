@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -57,12 +58,20 @@ func newLocalHTTPSID() string {
 }
 
 // domainRecords are the names and records for addrs under id.domain: one
-// per address, and the apex for the device's public addresses.
-func domainRecords(id, domain string, addrs []netip.Addr) (map[string]string, string, []dnsRecord) {
-	names := map[string]string{}
-	var recs []dnsRecord
-	public := ""
+// per address, and the apex for the device's public addresses. The apex has
+// one port in its URL: it points at the device's own public addresses
+// (reached at ZeroDesk's port), and at the router's forwarded address
+// (wan, reached at the router's port) only when there are none. publicAt is
+// the first address the apex points at.
+func domainRecords(id, domain string, addrs []netip.Addr, wan netip.Addr) (names map[string]string, public, publicAt string, recs []dnsRecord) {
+	names = map[string]string{}
 	apex := id + "." + domain
+	own := false
+	for _, a := range addrs {
+		if c := reportClass(a); (c == 2 || c == 3) && a != wan {
+			own = true
+		}
+	}
 	for _, a := range addrs {
 		t := "A"
 		if a.Is6() {
@@ -71,12 +80,14 @@ func domainRecords(id, domain string, addrs []netip.Addr) (map[string]string, st
 		n := addrLabel(a) + "." + apex
 		names[a.String()] = n
 		recs = append(recs, dnsRecord{t, n, a.String()})
-		if c := reportClass(a); c == 2 || c == 3 {
-			public = apex
+		if c := reportClass(a); (c == 2 || c == 3) && (a != wan || !own) {
+			if public == "" {
+				public, publicAt = apex, a.String()
+			}
 			recs = append(recs, dnsRecord{t, apex, a.String()})
 		}
 	}
-	return names, public, recs
+	return names, public, publicAt, recs
 }
 
 func (m *httpsManager) stepDomain(ctx context.Context, set httpsSettings, now time.Time) error {
@@ -103,22 +114,24 @@ func (m *httpsManager) stepDomain(ctx context.Context, set httpsSettings, now ti
 		}
 		return ds, nil
 	}
-	list, port, publicPort := m.reportedAddrs()
+	list, port, publicPort, wan := m.reportPlan()
 	addrs := addrStrings(list)
+	mapped := mappedString(wan, publicPort)
 	rep := m.report()
-	if needReport(rep, id.ID, addrs, port, publicPort, now) {
+	if needReport(rep, id.ID, addrs, port, publicPort, mapped, now) {
 		d, err := getDS()
 		if err != nil {
 			return err
 		}
-		names, public, recs := domainRecords(id.ID, set.Domain, list)
+		names, public, publicAt, recs := domainRecords(id.ID, set.Domain, list, wan)
 		rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		err = d.SyncRecords(rctx, id.ID, set.Domain, recs)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("DNS records: %w", err)
 		}
-		rep = httpsReport{ID: id.ID, Domain: set.Domain, Names: names, Public: public, Addresses: addrs, Port: port, PublicPort: publicPort, ReportedAt: now}
+		m.rememberToken(id, token)
+		rep = httpsReport{ID: id.ID, Domain: set.Domain, Names: names, Public: public, Addresses: addrs, Port: port, PublicPort: publicPort, Mapped: mapped, PublicAt: publicAt, ReportedAt: now}
 		if err := saveJSON(filepath.Join(m.dir, "state.json"), rep); err != nil {
 			return err
 		}
@@ -131,8 +144,34 @@ func (m *httpsManager) stepDomain(ctx context.Context, set httpsSettings, now ti
 		}
 		cctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		defer cancel()
-		return d.Issue(cctx, csr)
+		chain, err := d.Issue(cctx, csr)
+		if err == nil {
+			m.rememberToken(id, token)
+		}
+		return chain, err
 	})
+}
+
+// rememberToken keeps token in device.json once it worked for the
+// identity's zone (https_cleanup.go removes the records with it), unless
+// the identity was replaced or removed meanwhile.
+func (m *httpsManager) rememberToken(id httpsIdentity, token string) {
+	if id.Token == token || token == "" {
+		return
+	}
+	unlock := lockHTTPS(m.dir)
+	defer unlock()
+	cur, ok, err := readIdentity(m.dir)
+	if err != nil || !ok || cur.ID != id.ID || cur.Domain != id.Domain {
+		return
+	}
+	if cur.Token == token {
+		return
+	}
+	cur.Token = token
+	if err := saveJSON(filepath.Join(m.dir, "device.json"), cur); err != nil {
+		log.Printf("https: cannot keep the Cloudflare token with the identity: %v", err)
+	}
 }
 
 // ---- Cloudflare ----

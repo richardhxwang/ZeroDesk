@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,14 +121,17 @@ func sealBlob(key []byte, url string, nonce []byte) (string, error) {
 }
 
 // sealAddresses is sealBlob for a device reachable at several addresses:
-// {"v":1,"url":urls[0],"urls":urls}, the first being the preferred one. A
+// {"v":1,"url":urls[0],"urls":[…]}, the first being the preferred one. A
 // device on a home network and on Tailscale is then also found from
-// elsewhere on the tailnet. Alternatives that do not fit in a blob are
-// left out, the last ones first.
+// elsewhere on the tailnet. The others follow in the order of urls, except
+// that one address of every kind of network (LAN, Tailscale, public IPv4,
+// IPv6) comes before a second one of the same kind; what does not fit in a
+// blob is left out from the end.
 func sealAddresses(key []byte, urls []string) (string, error) {
 	if len(urls) == 0 {
 		return "", errors.New("no address")
 	}
+	urls = diverseURLs(urls)
 	for n := len(urls); n > 1; n-- {
 		plain, _ := json.Marshal(struct {
 			V    int      `json:"v"`
@@ -139,6 +143,43 @@ func sealAddresses(key []byte, urls []string) (string, error) {
 		}
 	}
 	return sealBlob(key, urls[0], nil)
+}
+
+// urlClass is the kind of network a device URL's host is on: reportClass
+// of its address, 2 (public) for the apex, -2 for other names.
+func urlClass(raw string) int {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return -2
+	}
+	addr, apex := hostAddr(u.Hostname())
+	switch {
+	case apex:
+		return 2
+	case addr.IsValid():
+		return reportClass(addr)
+	}
+	return -2
+}
+
+// diverseURLs is urls with the first one first, then the first URL of
+// every other kind of network, then the rest, each group in urls order.
+func diverseURLs(urls []string) []string {
+	out := []string{urls[0]}
+	seen := map[int]bool{urlClass(urls[0]): true}
+	used := map[int]bool{0: true}
+	for i, u := range urls {
+		if c := urlClass(u); !used[i] && !seen[c] {
+			seen[c], used[i] = true, true
+			out = append(out, u)
+		}
+	}
+	for i, u := range urls {
+		if !used[i] {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 func sealPlain(key, plain, nonce []byte) (string, error) {
@@ -323,6 +364,11 @@ var removeClaimFile = os.Remove
 // claimState holds the claim's derived keys in memory; PBKDF2 runs once.
 // A used claim is remembered by its code, so a new claim written later
 // (`zerodesk -claim`) works while the service keeps running.
+//
+// Writing a claim (`zerodesk -claim`, another process), reading it and
+// consuming it hold claim.lock (lockClaim): the proof is compared with
+// the claim on disk at that moment, and a claim written meanwhile is
+// neither marked used nor deleted by the sign-in of the one before.
 type claimState struct {
 	mu       sync.Mutex
 	dir      string
@@ -331,10 +377,32 @@ type claimState struct {
 	usedCode string
 }
 
-// load reads claim.json; an expired or used claim is deleted. It returns
-// false when there is no claim to post.
-func (c *claimState) load(now time.Time) (claimRecord, bool) {
-	b, err := os.ReadFile(claimPath(c.dir))
+var claimMu sync.Mutex // within one process; claim.lock across processes
+
+// lockClaim serialises reading, writing and consuming claim.json with the
+// other processes (flock on claim.lock). The returned func unlocks.
+func lockClaim(dir string) func() {
+	claimMu.Lock()
+	_ = os.MkdirAll(dir, 0o700)
+	f, err := os.OpenFile(filepath.Join(dir, "claim.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err == nil && syscall.Flock(int(f.Fd()), syscall.LOCK_EX) != nil {
+		f.Close()
+		f = nil
+	}
+	return func() {
+		if f != nil {
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			f.Close()
+		}
+		claimMu.Unlock()
+	}
+}
+
+// readClaimLocked reads claim.json; an expired or used claim is deleted.
+// It returns false when there is no claim to post. Call it with
+// claim.lock held.
+func readClaimLocked(dir string, now time.Time) (claimRecord, bool) {
+	b, err := os.ReadFile(claimPath(dir))
 	if err != nil {
 		return claimRecord{}, false
 	}
@@ -344,41 +412,63 @@ func (c *claimState) load(now time.Time) (claimRecord, bool) {
 		code, ok = normalizeCode(rec.Code)
 	}
 	if !ok || rec.Used || len(code) != claimLength || !now.Before(rec.Created.Add(claimLifetime)) || rec.Created.After(now.Add(time.Hour)) {
-		_ = removeClaimFile(claimPath(c.dir))
+		_ = removeClaimFile(claimPath(dir))
 		return claimRecord{}, false
 	}
 	rec.Code = code
 	return rec, true
 }
 
+// load is readClaimLocked under the lock.
+func (c *claimState) load(now time.Time) (claimRecord, bool) {
+	defer lockClaim(c.dir)()
+	return readClaimLocked(c.dir, now)
+}
+
 // derived returns the claim's keys, deriving them the first time.
 func (c *claimState) derived(now time.Time) (codeKeys, bool) {
+	keys, _, ok := c.derivedCode(now)
+	return keys, ok
+}
+
+// derivedCode is derived with the claim the keys belong to. PBKDF2 runs
+// outside claim.lock (it takes a second on the CardputerZero).
+func (c *claimState) derivedCode(now time.Time) (codeKeys, string, bool) {
 	rec, ok := c.load(now)
 	if !ok {
-		return codeKeys{}, false
+		return codeKeys{}, "", false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.usedCode == rec.Code {
-		return codeKeys{}, false
+		return codeKeys{}, "", false
 	}
 	if c.code != rec.Code {
 		c.code, c.keys = rec.Code, deriveCode(rec.Code)
 	}
-	return c.keys, true
+	return c.keys, rec.Code, true
 }
+
+// claimCompared runs between the comparison of a proof and its
+// consumption (a variable for tests).
+var claimCompared = func() {}
 
 // take accepts the claim's proof once. The claim is marked used on disk
 // before it is deleted, so it cannot work again even when the deletion
-// fails; when neither can be saved the sign-in is refused.
+// fails; when neither can be saved the sign-in is refused. The proof is
+// consumed only while claim.json still holds the claim it was compared
+// with.
 func (c *claimState) take(proof string, now time.Time) bool {
-	rec, ok := c.load(now)
-	if !ok {
-		return false
-	}
-	keys, ok := c.derived(now)
+	keys, code, ok := c.derivedCode(now)
 	if !ok || subtle.ConstantTimeCompare([]byte(keys.Proof), []byte(proof)) != 1 {
 		return false
+	}
+	claimCompared()
+	unlock := lockClaim(c.dir)
+	defer unlock()
+	rec, ok := readClaimLocked(c.dir, now)
+	if !ok || rec.Code != code {
+		return false // replaced (or used) since: the proof was for the one before
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -406,6 +496,7 @@ func writeClaim(dir, code string, now time.Time) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	defer lockClaim(dir)()
 	b, _ := json.Marshal(claimRecord{Code: c, Created: now.UTC()})
 	return writeFileAtomic(claimPath(dir), b)
 }

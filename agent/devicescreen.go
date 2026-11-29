@@ -49,6 +49,7 @@ type screenInfo struct {
 	Secure  string // the HTTPS name when ready, shown instead of Host
 	Pending string // "starting" or "stopping" while S is being acted on
 	WiFi    string // the Wi-Fi network the device is on, so people can compare it with their own
+	Tick    int    // paints so far: a site too long for two lines scrolls through them
 }
 
 func pairingFlagPath() string {
@@ -318,21 +319,31 @@ func renderQRScreen(img *image.RGBA, info screenInfo, t screenText, title, small
 
 	label := face(mustFont(info.Lang), 15)
 	host := info.Host + portSuffix(info.Port)
-	if info.Code != "" {
+	if info.Code != "" && info.Site != "" {
 		// the code is what the user types on the computer; the QR code is
-		// only a shortcut for a phone
-		site := info.Site
-		if site == "" {
-			site = "zerodesk.cc"
+		// only a shortcut for a phone. The site is typed too: it is shown
+		// whole, on one line, two, or scrolling through more.
+		codeY, hostY := 86, 103
+		sf, lines := siteLines(info.Lang, info.Site, right-16)
+		if len(lines) == 1 {
+			drawScreenText(img, sf, lines[0], 16, 60, dim)
+		} else {
+			shown := lines
+			if len(lines) > 2 {
+				off := (info.Tick / 2) % (len(lines) - 1)
+				shown = lines[off : off+2]
+			}
+			drawScreenText(img, sf, shown[0], 16, 52, dim)
+			drawScreenText(img, sf, shown[1], 16, 64, dim)
+			codeY, hostY = 89, 104
 		}
-		drawText(img, small, fitText(small, site, right-16-textWidth(small, " ·"))+" ·", 16, 60, dim)
 		cf := face(mustFont(info.Lang), 20)
 		for size := 20.0; size >= 13 && textWidth(cf, info.Code) > right-16; size-- {
 			cf = face(mustFont(info.Lang), size)
 		}
-		drawText(img, cf, info.Code, 16, 86, white)
+		drawScreenText(img, cf, info.Code, 16, codeY, white)
 		hf := face(mustFont(info.Lang), 11)
-		drawText(img, hf, fitText(hf, host, right-16), 16, 103, dim)
+		drawScreenText(img, hf, fitText(hf, host, right-16), 16, hostY, dim)
 	} else {
 		drawText(img, label, t.scan, 16, 63, white)
 		drawText(img, small, t.orOpen, 16, 83, dim)
@@ -359,6 +370,56 @@ func renderQRScreen(img *image.RGBA, info screenInfo, t screenText, title, small
 	}
 	drawKeyHint(img, 16, 138, "ESC", t.exit, keyFace, small, white, dim)
 	return true
+}
+
+// screenTextDrawn, when set (tests), sees every text the status screen
+// draws: the text, where it starts and how wide it is.
+var screenTextDrawn func(s string, x, baseline, width int)
+
+func drawScreenText(img *image.RGBA, fc font.Face, s string, x, baseline int, c color.Color) {
+	if screenTextDrawn != nil {
+		screenTextDrawn(s, x, baseline, textWidth(fc, s))
+	}
+	drawText(img, fc, s, x, baseline, c)
+}
+
+// siteLines lays out the site where the code is entered in width pixels:
+// one line ("site ·") from 12 down to 10 px, else lines of 10 px broken
+// after '.', ':' or '-' where possible. Nothing is cut off.
+func siteLines(lang, site string, width int) (font.Face, []string) {
+	var fc font.Face
+	for size := 12.0; size >= 10; size-- {
+		fc = face(mustFont(lang), size)
+		if textWidth(fc, site+" ·") <= width {
+			return fc, []string{site + " ·"}
+		}
+	}
+	return fc, wrapAddress(fc, site, width)
+}
+
+// wrapAddress breaks s into lines at most width pixels wide, after a '.',
+// ':', '-' or '/' when one is in the second half of a line, else where the
+// line is full. Every character is kept.
+func wrapAddress(fc font.Face, s string, width int) []string {
+	var lines []string
+	r := []rune(s)
+	for len(r) > 0 {
+		n := len(r)
+		for n > 1 && textWidth(fc, string(r[:n])) > width {
+			n--
+		}
+		if n < len(r) {
+			for i := n; i > n/2; i-- {
+				if strings.ContainsRune(".:-/", r[i-1]) {
+					n = i
+					break
+				}
+			}
+		}
+		lines = append(lines, string(r[:n]))
+		r = r[n:]
+	}
+	return lines
 }
 
 func portOfInt(p int) string {
@@ -545,6 +606,7 @@ func runDeviceScreen(fbPath, kbdMatch string) int {
 	var pendingUntil time.Time
 	var wifi string
 	var wifiAt time.Time
+	ticks := 0
 	paint := func() {
 		if _, err := os.Stat(pairingFlagPath()); err == nil {
 			last = nil // the service's pairing prompt is on screen
@@ -555,6 +617,8 @@ func runDeviceScreen(fbPath, kbdMatch string) int {
 			pending = ""
 		}
 		info.Pending = pending
+		info.Tick = ticks
+		ticks++
 		if len(info.Addrs) > 0 {
 			if time.Since(wifiAt) > 10*time.Second { // nmcli is not free on this CPU
 				wifi, wifiAt = wifiName(), time.Now()
