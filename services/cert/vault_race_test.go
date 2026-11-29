@@ -75,3 +75,42 @@ func TestPasskeyLimitUnderConcurrency(t *testing.T) {
 		t.Fatalf("update at the limit: %v", err)
 	}
 }
+
+// A read and the idle cleanup cannot interleave: a GET that checked the
+// auth and answered 200 has also recorded today's access, so the cleanup
+// running at that moment keeps the vault. (Before, the cleanup could
+// delete the vault between the check and the record, and the GET still
+// answered 200 for a vault that was gone.)
+func TestVaultReadCountsAsUseAgainstCleanup(t *testing.T) {
+	e := newEnv(t)
+	v := deriveVault("7777-7777-7777-7777-7777-7777")
+	vaultReq(e, "PUT", v.ID, v.Auth, map[string]any{"blob": "QUJD", "prev_updated": 0})
+	e.clock.Add(800 * 24 * time.Hour)
+	var wg sync.WaitGroup
+	removed := -1
+	afterVaultCheck = func() {
+		wg.Add(1)
+		done := make(chan struct{})
+		go func() {
+			defer wg.Done()
+			defer close(done)
+			removed = e.srv.cleanupVaults(e.clock.Now())
+		}()
+		// The cleanup gets every chance to run here; with the read in one
+		// transaction it can only wait for it.
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+		}
+	}
+	t.Cleanup(func() { afterVaultCheck = func() {} })
+	first := vaultReq(e, "GET", v.ID, v.Auth, nil)
+	wg.Wait()
+	afterVaultCheck = func() {}
+	if first.status != 200 {
+		t.Fatalf("first read: %d", first.status)
+	}
+	if again := vaultReq(e, "GET", v.ID, v.Auth, nil); again.status != 200 || removed != 0 {
+		t.Fatalf("a vault read with 200 was then deleted by the cleanup (%d removed, read again: %d)", removed, again.status)
+	}
+}
