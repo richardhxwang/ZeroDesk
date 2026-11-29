@@ -317,6 +317,18 @@ printf 'claim=short\ncloudflare_tunnel_token=%s\n' "bad token with spaces $SECRE
 run "export ZD_OPTS=\$R/opts; zd_validate_options"
 check "options: an unusable value names the flag, not the value, rc 2" \
 	eval 'rc_is 2 && has "$R/out" "--claim has a value" && has "$R/out" "--cloudflare-tunnel-token has a value" && hasnt "$R/out" "$SECRET_CF" && hasnt "$R/out" short'
+newroot
+SECRET_TSOPT='tskey-client-kSECRETtsSECRET-x?ephemeral=true&preauthorized=true'
+printf 'tailscale_authkey=%s\n' "$SECRET_TSOPT" > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_validate_options && zd_setup install"
+check "options: a Tailscale key with ?options (as the device and zerodesk.cc accept it) is taken and stored as given" \
+	eval 'rc_is 0 && has "$R/home/alice/.config/zerodesk/connectors/tailscale.json" "{\"auth_key\":\"$SECRET_TSOPT\"}"'
+for c in 'tskey-auth-kQw8cZ9CNTRL?a=1?b=2' 'TSKEY-auth-kQw8cZ9CNTRL-AbCdEf' 'tskey-ab12'; do
+	newroot
+	printf 'tailscale_authkey=%s\n' "$c" > "$R/opts"
+	run "export ZD_OPTS=\$R/opts; zd_validate_options"
+	check "options: Tailscale key refused like the device refuses it ($c)" eval 'rc_is 2 && has "$R/out" "--tailscale-authkey has a value"'
+done
 for c in "https=domain|--https=domain needs" "https=server|--https=server needs" "cert_server=https://c.example.com|--cert-server goes with" "https=bogus|--https has a value"; do
 	newroot
 	echo "${c%%|*}" > "$R/opts"

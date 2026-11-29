@@ -571,6 +571,7 @@ zd_opt_flag() { echo "--$1" | tr _ -; }
 zd_valid() {
 	case "$1" in
 		claim) printf '%s' "$2" | tr -d ' -' | grep -Eq '^[0-9A-Za-z]{16}$' ;;
+		tskey) [ "${#2}" -ge 16 ] && [ "${#2}" -le 512 ] && printf '%s' "$2" | grep -Eq '^tskey-[A-Za-z0-9_-]+([?][A-Za-z0-9_=&-]*)?$' ;; # validTSKey in agent/tailscale.go
 		token) [ "${#2}" -ge 8 ] && [ "${#2}" -le 4096 ] && printf '%s' "$2" | grep -Eq '^[A-Za-z0-9._=+/-]+$' ;;
 		domain) printf '%s' "$2" | grep -Eq '^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\.?$' ;;
 		url) printf '%s' "$2" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$' ;;
@@ -589,7 +590,7 @@ zd_validate_options() {
 		v=$(zd_opt "$k")
 		[ -n "$v" ] || continue
 		case "$k" in
-			claim) kind=claim ;; https) kind=https ;; domain) kind=domain ;; cert_server) kind=url ;; *) kind=token ;;
+			claim) kind=claim ;; tailscale_authkey) kind=tskey ;; https) kind=https ;; domain) kind=domain ;; cert_server) kind=url ;; *) kind=token ;;
 		esac
 		zd_valid "$kind" "$v" || { zd_log "ERROR: $(zd_opt_flag "$k") has a value that cannot be used"; bad=1; }
 	done
