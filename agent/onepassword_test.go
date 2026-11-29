@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -645,5 +646,42 @@ func TestOnePasswordSavesUsableAddresses(t *testing.T) {
 	}
 	if got := ownURLsFrom(httpsView{}, serving{Main: ":8686", Also: "0.0.0.0:80"}, nil, "CardputerZero.local"); !slices.Equal(got, []string{"http://cardputerzero.local"}) {
 		t.Fatalf("cp0 name: %q", got)
+	}
+}
+
+// The 1Password key is imported only as the one checked key: another
+// primary key in the same download, or a second armored block after it, is
+// not passed on to apt's keyring or rpm's trust store.
+func TestOnePasswordSigningKeyHoldsOnlyThatKey(t *testing.T) {
+	old := opFetch
+	t.Cleanup(func() { opFetch = old })
+	good, err := dearmorPGP([]byte(onePasswordKeyASC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := os.ReadFile(filepath.Join("testdata", "connectors", "tailscale.noarmor.gpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// one download with two primary keys, 1Password's first
+	opFetch = func(context.Context, string, int64) ([]byte, error) {
+		return armorPGP(append(append([]byte{}, good...), other...)), nil
+	}
+	if _, _, err := fetchOPKey(t.Context()); err == nil {
+		t.Fatal("a download with a second primary key was accepted")
+	}
+	// 1Password's block, then another armored block in the same file
+	opFetch = func(context.Context, string, int64) ([]byte, error) {
+		return append([]byte(onePasswordKeyASC+"\n"), armorPGP(other)...), nil
+	}
+	armored, bin, err := fetchOPKey(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(armored), "BEGIN PGP PUBLIC KEY BLOCK"); n != 1 || !bytes.Equal(bin, good) {
+		t.Fatalf("%d armored blocks passed on", n)
+	}
+	if back, err := dearmorPGP(armored); err != nil || !bytes.Equal(back, good) {
+		t.Fatalf("the armored key is not the checked one: %v", err)
 	}
 }
