@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -72,8 +73,11 @@ func cliServing() serving {
 
 // plainLinkBase: the first address ZeroDesk takes connections on, private
 // IPv4 first, then Tailscale, public IPv4 and global IPv6; else this
-// machine itself (127.0.0.1) when it listens there only, else
-// <hostname>.local. public: the address is not on a local network.
+// machine itself (127.0.0.1) when it listens there only; else the one
+// address the listener is bound to (::1, say); else
+// <hostname>.local. sv.Main is the listener's own address (port80.go), so
+// the port is the real one also for -addr :0. public: the address is not
+// on a local network.
 func plainLinkBase(sv serving, addrs []netip.Addr) (string, bool) {
 	for class := 0; class <= 3; class++ {
 		for _, a := range addrs {
@@ -94,6 +98,21 @@ func plainLinkBase(sv serving, addrs []netip.Addr) (string, bool) {
 	if port, ok := sv.linkPort("127.0.0.1"); ok {
 		// only this machine: the link works through ssh -L
 		return "http://127.0.0.1" + portSuffix(port) + "/", true
+	}
+	if h, port, err := net.SplitHostPort(sv.Main); err == nil && h != "" {
+		if a, err := netip.ParseAddr(h); err == nil && !a.IsUnspecified() {
+			// bound to one address that is not reported: ::1 (only this
+			// machine, through ssh -L), or a link-local or ULA address.
+			// That address, nothing else answers.
+			if port == "80" {
+				port = ""
+			}
+			host := a.String()
+			if a.Is6() {
+				host = "[" + host + "]"
+			}
+			return "http://" + host + portSuffix(port) + "/", a.IsLoopback() || reportClass(a) >= 2
+		}
 	}
 	host, _ := os.Hostname()
 	return "http://" + strings.TrimSuffix(strings.ToLower(host), ".local") + ".local" + portSuffix(sv.mainPort()) + "/", false
