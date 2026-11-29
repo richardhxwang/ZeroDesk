@@ -24,7 +24,7 @@ func TestModeChangeBehindNATMovesToTheAddressTheBrowserReached(t *testing.T) {
 	wan := netip.MustParseAddr("203.0.113.7")
 	mappedAddress = func() (net.IP, int) { return net.IP(wan.AsSlice()), 18686 }
 
-	put := func(seen string) (*server, *httptest.ResponseRecorder) {
+	put := func(seen string, body string, code int) (*server, *httptest.ResponseRecorder) {
 		s := newHTTPSTestServer(t)
 		clock := time.Now()
 		svc := &fakeService{public: true, seen: seen}
@@ -38,19 +38,19 @@ func TestModeChangeBehindNATMovesToTheAddressTheBrowserReached(t *testing.T) {
 			t.Fatalf("not ready on the public name: %+v", v)
 		}
 		_, rec, _ := s.sessions.create(nil, "token")
-		r := httptest.NewRequest("PUT", "/api/https", strings.NewReader(`{"mode":"off"}`))
+		r := httptest.NewRequest("PUT", "/api/https", strings.NewReader(body))
 		r.Host = v.Public + ":18686"
 		r.TLS = &tls.ConnectionState{}
 		r = r.WithContext(context.WithValue(withSession(r.Context(), rec), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.168.1.23"), Port: 8686}))
 		w := httptest.NewRecorder()
 		s.handleHTTPSPut(w, r)
-		if w.Code != 200 {
+		if w.Code != code {
 			t.Fatalf("%d %s", w.Code, w.Body)
 		}
 		return s, w
 	}
 
-	s, w := put(wan.String())
+	s, w := put(wan.String(), `{"mode":"off"}`, 200)
 	var st httpsStatus
 	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || st.Move == nil {
 		t.Fatalf("no move: %s", w.Body)
@@ -66,8 +66,14 @@ func TestModeChangeBehindNATMovesToTheAddressTheBrowserReached(t *testing.T) {
 	}
 
 	// the public name points at an address that is neither the device's
-	// nor forwarded to it: no plain address is known to work
-	_, w = put("198.51.100.9")
+	// nor forwarded to it: no plain address is known to work. The browser
+	// is asked before the change takes its address away, and told to stay
+	// when it goes ahead.
+	s, w = put("198.51.100.9", `{"mode":"off"}`, 409)
+	if !strings.Contains(w.Body.String(), `"code":"no_way_back"`) || s.https.settings().Mode == httpsModeOff {
+		t.Fatalf("not asked first: %s (mode %s)", w.Body, s.https.settings().Mode)
+	}
+	_, w = put("198.51.100.9", `{"mode":"off","leave":true}`, 200)
 	st = httpsStatus{}
 	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || st.Move == nil || st.Move.URL != "" || !st.Move.Stay {
 		t.Fatalf("not told to stay: %s", w.Body)

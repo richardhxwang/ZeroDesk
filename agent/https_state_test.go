@@ -124,12 +124,13 @@ func TestAddToDevicesIsPostOnly(t *testing.T) {
 	}
 }
 
-// The q/code page reads s= from its fragment and sends it in the body of
-// POST /api/zerodesk-cc/add; it clears the fragment before anything else.
+// The q/code page reads s= from its fragment and sends it, with the proof
+// it signed in with (for the receipt), in the body of POST
+// /api/zerodesk-cc/add; it clears the fragment before anything else.
 func TestQCodePageHandsTheStateBack(t *testing.T) {
 	for _, want := range []string{
 		`st=h.get("s")||""`,
-		`post("/api/zerodesk-cc/add",{state:st,save:`,
+		`post("/api/zerodesk-cc/add",{state:st,proof:p||"",save:`,
 	} {
 		if !strings.Contains(qCodeHTML, want) {
 			t.Errorf("q/code page lacks %s", want)

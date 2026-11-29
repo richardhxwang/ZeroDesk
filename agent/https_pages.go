@@ -14,7 +14,8 @@ import (
 //   - /q/code#p=<proof>&s=<state>: code or claim sign-in (POST
 //     /api/code-signin), then "Add to Your devices", on by default; the
 //     one-time state goes back to the site in the #add= fragment, or, with
-//     the switch off, in the #done= receipt (https_api.go). The site the
+//     the switch off, in the #done= receipt (https_api.go), each with the
+//     device's receipt for the proof it signed in with. The site the
 //     page names is the one the device uses (site in the sign-in answer).
 //   - /q/code#t=<token>: open the device from zerodesk.cc's vault (POST /api/login).
 //   - /q/connect#c=<…>: "Connect them" (POST /api/link), then back to zerodesk.cc.
@@ -59,7 +60,7 @@ var p=h.get("p"),tok=h.get("t"),st=h.get("s")||"";
 $("add").onclick=function(){var a=$("add");a.setAttribute("aria-checked",a.getAttribute("aria-checked")==="true"?"false":"true")};
 $("go").onclick=function(){
   if($("add-row").hidden){location.replace("/");return}
-  post("/api/zerodesk-cc/add",{state:st,save:$("add").getAttribute("aria-checked")==="true"}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(d){if(d.url)location.assign(d.url);else location.replace("/")},function(){location.replace("/")})};
+  post("/api/zerodesk-cc/add",{state:st,proof:p||"",save:$("add").getAttribute("aria-checked")==="true"}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(d){if(d.url)location.assign(d.url);else location.replace("/")},function(){location.replace("/")})};
 if(tok){post("/api/login",{token:tok}).then(function(r){if(r.ok){fromCC();location.replace("/")}else show("s-bad")},function(){show("s-bad")})}
 else if(p){post("/api/code-signin",{proof:p}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(d){fromCC();var site=String(d.site||"");$("add-note").textContent=t.addNote.split("{site}").join(site);$("add-row").hidden=!d.can_add||!site;show("s-ok")},function(){show("s-bad")})}
 else show("s-bad");
