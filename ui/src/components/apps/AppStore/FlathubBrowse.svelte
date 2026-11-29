@@ -3,7 +3,7 @@
 	import type { StoreApp } from '🍎/state/appstore.svelte.ts';
 	import StoreRow from './StoreRow.svelte';
 	import { cat_icon, cat_name, FLATHUB_CATS } from './catalog.ts';
-	import { fh, fh_updates, fresh, installed, load_list, search } from './flathub.svelte.ts';
+	import { fh, fh_updates, fresh, has_more, installed, load_list, load_more, load_status, search } from './flathub.svelte.ts';
 
 	// Flathub's pages: Discover (popular, new, recently updated), a "See All"
 	// list, Categories and one category, Updates (with the installed apps),
@@ -69,7 +69,31 @@
 	});
 
 	const list = (c: string) => (fh.lists[c] ?? []).map(fresh);
+
+	function more(c: string) {
+		load_more(c).then(() => onerror(''), (e: Error) => onerror(e.message));
+	}
+
+	// the update check failed: says so, and checks again on Retry
+	let checking = $state(false);
+	function check_again() {
+		checking = true;
+		load_status(true)
+			.then(() => onerror(''), (e: Error) => onerror(e.message))
+			.finally(() => (checking = false));
+	}
 </script>
+
+{#snippet more_button(c: string)}
+	{#if has_more(c)}
+		<div class="more">
+			<button class="more-btn" onclick={() => more(c)} disabled={!!fh.more[c]} aria-busy={!!fh.more[c]}>
+				{#if fh.more[c]}<span class="spinner" aria-hidden="true"></span>{/if}
+				{t('store.load_more')}
+			</button>
+		</div>
+	{/if}
+{/snippet}
 
 {#snippet rows(apps: StoreApp[] | undefined, n = 0)}
 	{#if !apps}
@@ -89,6 +113,7 @@
 	{/if}
 {:else if section}
 	{@render rows(fh.lists[section] && list(section), 12)}
+	{@render more_button(section)}
 {:else if pane === 'discover'}
 	{#each SECTIONS as [c, label] (c)}
 		<div class="section">
@@ -109,15 +134,28 @@
 	</div>
 {:else if pane === 'categories' && category}
 	{@render rows(fh.lists[`cat:${category}`] && list(`cat:${category}`), 12)}
+	{@render more_button(`cat:${category}`)}
 {:else if pane === 'updates'}
 	{#if !fh.status}
 		{@render rows(undefined, 3)}
 	{:else}
+		{#if fh.status.updates_error}
+			<div class="check-failed" role="status">
+				<span class="grow">
+					<b>{t('store.updates_failed')}</b>
+					<small>{fh.status.updates_error}</small>
+				</span>
+				<button class="more-btn" onclick={check_again} disabled={checking} aria-busy={checking}>
+					{#if checking}<span class="spinner" aria-hidden="true"></span>{/if}
+					{t('store.retry')}
+				</button>
+			</div>
+		{/if}
 		{#if fh_updates().length}
 			<div class="list">
 				{#each fh_updates() as a (a.id)}<StoreRow app={a} update {onshow} />{/each}
 			</div>
-		{:else}
+		{:else if !fh.status.updates_error}
 			<p class="empty small">{t('store.up_to_date')}</p>
 		{/if}
 		{#if installed().length}
@@ -215,6 +253,74 @@
 		font-size: 19px;
 		color: #fff;
 		background: var(--tint);
+	}
+
+	.more {
+		display: flex;
+		justify-content: center;
+		margin: 20px 0 8px;
+	}
+
+	.more-btn {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 16px;
+		border-radius: 999px;
+		font-size: 13px;
+		font-weight: 600;
+		white-space: nowrap;
+		color: var(--system-color-primary);
+		background: var(--zd-hover);
+
+		&:disabled {
+			opacity: 0.6;
+		}
+	}
+
+	.spinner {
+		width: 12px;
+		height: 12px;
+		border: 2px solid currentColor;
+		border-right-color: transparent;
+		border-radius: 50%;
+		animation: spin 0.8s linear infinite;
+	}
+
+	@keyframes spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+
+	.check-failed {
+		display: flex;
+		align-items: center;
+		gap: 16px;
+		margin: 8px 0 4px;
+		padding: 14px 20px;
+		border-radius: 12px;
+		background: var(--zd-hover);
+
+		.grow {
+			flex: 1;
+			min-width: 0;
+			display: flex;
+			flex-direction: column;
+			gap: 4px;
+		}
+
+		b {
+			font-size: 13px;
+			font-weight: 600;
+		}
+
+		small {
+			font-size: 12px;
+			color: var(--zd-text-secondary);
+			overflow-wrap: anywhere;
+		}
 	}
 
 	.empty {
