@@ -271,13 +271,18 @@ running service:
 - the copy actions, with every request recorded from the first
   navigation;
 - `#add=` from an expected and an unexpected device, and a second one
-  from the same device;
-- a self-hosted deployment's install command and `zerodesk.txt`, and
-  option validation for the Raspberry Pi file;
-- `#connect=` with both tokens and with one missing, and "Connect them"
-  with 18 devices in batches;
-- vault sync: sign-out during a read, a removal and a deletion made in
-  another browser, a failed save, and storage that cannot be written;
+  from the same device; the addresses it keeps and Open falling back to
+  the next one; the `#done=` receipt of a sign-in not added;
+- a self-hosted deployment's install command, `zerodesk.txt` and
+  CardputerZero steps, and option validation for the Raspberry Pi file
+  against `testdata/token-vectors.json` (the formats the device parses);
+- `#connect=` with both tokens, with either or both missing, and
+  "Connect them" with 18 devices in batches and token limits in UTF-8
+  bytes;
+- vault sync: sign-out during a read and during the encryption of a
+  write, a removal and a deletion made in another browser, a failed save
+  (on Your devices and Account), storage that cannot be written or fills
+  up (sign-out still clears it), and a list from an older version;
 - an account key, a passkey with PRF on a virtual authenticator (and that
   no PRF output is sent), the link relay between two browsers, sign-out
   and deletion;
