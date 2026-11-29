@@ -484,31 +484,86 @@ echo "https=off" > "$R/theirs"
 check "install.sh: values after --options-file are not added to the caller's file" \
 	eval 'grep -q "^rc=2$" "$R/rc" && [ "$(cat "$R/theirs")" = "https=off" ]'
 
-# --- r5-10: a package replacing a tarball install keeps a changed unit
-unit_tar() { # unit_tar <extra line>: the tarball's unit (the package's turned into it), and install.sh's copy
-	mkdir -p "$R/etc/systemd/system" "$R/usr/lib/systemd/system" "$R/usr/local/bin" "$R/usr/local/lib/zerodesk"
-	printf '[Unit]\nDescription=ZeroDesk\nDocumentation=file:///usr/share/doc/zerodesk-linux/README.md\n[Service]\nExecStart=/usr/bin/zerodesk -platform generic\n' > "$R/usr/lib/systemd/system/zerodesk.service"
-	{ echo "# installed by the ZeroDesk tarball (install.sh); a zerodesk-linux package replaces it"
-	  sed -e 's#/usr/bin/zerodesk#/usr/local/bin/zerodesk#' -e 's#^Documentation=.*#Documentation=https://github.com/richardhxwang/ZeroDesk#' "$R/usr/lib/systemd/system/zerodesk.service"; } > "$R/etc/systemd/system/zerodesk.service"
-	[ "$1" = nocopy ] || cp "$R/etc/systemd/system/zerodesk.service" "$R/usr/local/lib/zerodesk/service-as-installed"
+# --- r5-10, r6-7: a package replacing a tarball install removes the
+# tarball's service file only when it is exactly what an install.sh wrote,
+# and keeps any other under a name of its own with its permissions
+mark="# installed by the ZeroDesk tarball (install.sh); a zerodesk-linux package replaces it"
+unit_tar() { # unit_tar [nocopy|nomark]: the unit as install.sh writes it (and wrote it: the unit never changed), and its copy
+	mkdir -p "$R/etc/systemd/system/multi-user.target.wants" "$R/usr/lib/systemd/system" "$R/usr/local/bin" "$R/usr/local/lib/zerodesk"
+	sed -e 's#/usr/bin/zerodesk#/usr/local/bin/zerodesk#' "$here/../zerodesk.service" > "$R/usr/lib/systemd/system/zerodesk.service"
+	{ [ "$1" = nomark ] || echo "$mark"
+	  sed -e 's#/usr/bin/zerodesk#/usr/local/bin/zerodesk#' -e 's#^Documentation=.*#Documentation=https://github.com/richardhxwang/ZeroDesk#' "$here/../zerodesk.service"; } > "$R/etc/systemd/system/zerodesk.service"
+	chmod 0644 "$R/etc/systemd/system/zerodesk.service"
+	ln -s /etc/systemd/system/zerodesk.service "$R/etc/systemd/system/multi-user.target.wants/zerodesk.service"
+	[ "$1" = nocopy ] || [ "$1" = nomark ] || cp "$R/etc/systemd/system/zerodesk.service" "$R/usr/local/lib/zerodesk/service-as-installed"
+	: > "$R/usr/local/bin/zerodesk"; : > "$R/usr/local/lib/zerodesk/uninstall.sh"
+}
+initd_tar() { # initd_tar [<openrc script>]: the OpenRC script as install.sh wrote it, without a copy
+	mkdir -p "$R/etc/init.d" "$R/etc/runlevels/default" "$R/usr/local/bin" "$R/usr/local/lib/zerodesk"
+	src=${1:-$here/../zerodesk.openrc}
+	{ head -n 1 "$src"; echo "$mark"; tail -n +2 "$src" | sed -e 's#^command=/usr/bin/zerodesk#command=/usr/local/bin/zerodesk#'; } > "$R/etc/init.d/zerodesk"
+	chmod 0755 "$R/etc/init.d/zerodesk"
 	: > "$R/usr/local/bin/zerodesk"; : > "$R/usr/local/lib/zerodesk/uninstall.sh"
 }
 U=etc/systemd/system/zerodesk.service
+W=etc/systemd/system/multi-user.target.wants/zerodesk.service
 newroot; unit_tar
 run "export ZD_INIT=systemd; zd_migrate_tarball"
-check "migration: the tarball's unit as written: removed" eval '[ ! -e "$R/$U" ] && [ ! -e "$R/$U.zerodesk-tarball" ] && [ ! -d "$R/usr/local/lib/zerodesk" ]'
+check "migration: the tarball's unit as written (its copy): removed" eval '[ ! -e "$R/$U" ] && [ ! -e "$R/$U.zerodesk-tarball" ] && [ ! -d "$R/usr/local/lib/zerodesk" ] && [ ! -L "$R/$W" ]'
 newroot; unit_tar
 echo "ExecStartPre=/usr/local/sbin/mount-data" >> "$R/$U"
 run "export ZD_INIT=systemd; zd_migrate_tarball"
 check "migration: an administrator's changes to the tarball's unit: moved aside, kept, said so" \
 	eval '[ ! -e "$R/$U" ] && has "$R/$U.zerodesk-tarball" mount-data && has "$R/out" "kept as" && [ ! -e "$R/usr/local/bin/zerodesk" ]'
+for form in nocopy nomark; do
+	newroot; unit_tar $form
+	run "export ZD_INIT=systemd; zd_migrate_tarball"
+	check "migration: an older tarball unit without a copy, exactly as that install.sh wrote it ($form): removed" eval '[ ! -e "$R/$U" ] && [ ! -e "$R/$U.zerodesk-tarball" ] && [ ! -e "$R/usr/local/bin/zerodesk" ]'
+done
+for change in "its Documentation= URL|s#^Documentation=.*#Documentation=https://wiki.example.com/zerodesk#" 'a comment|1a\
+# ours: keep' 'a setting|$a\
+LimitNOFILE=65536'; do
+	newroot; unit_tar nocopy
+	sed -e "${change#*|}" "$R/$U" > "$R/u.new" && cat "$R/u.new" > "$R/$U"
+	run "export ZD_INIT=systemd; zd_migrate_tarball"
+	check "migration: an older tarball unit without a copy, only ${change%%|*} changed: kept aside, not deleted" \
+		eval '[ ! -e "$R/$U" ] && cmp -s "$R/u.new" "$R/$U.zerodesk-tarball" && has "$R/out" "kept as"'
+done
+newroot; initd_tar
+rm -rf "$R/run/systemd"; ln -s /etc/init.d/zerodesk "$R/etc/runlevels/default/zerodesk"
+run "export ZD_INIT=openrc; zd_migrate_tarball; echo migrated=\$zd_migrated"
+check "migration: the tarball's OpenRC script as an older install.sh wrote it: removed, its runlevel noted" \
+	eval '[ ! -e "$R/etc/init.d/zerodesk" ] && ! ls "$R"/etc/init.d/zerodesk.zerodesk-tarball* >/dev/null 2>&1 && has "$R/out" "migrated=1"'
+if git -C "$here" cat-file -e 18414c5:packaging/linux/zerodesk.openrc 2>/dev/null; then
+	newroot
+	git -C "$here" show 18414c5:packaging/linux/zerodesk.openrc > "$R/old.openrc"
+	mkdir -p "$R/etc/init.d" "$R/usr/local/bin"
+	sed -e 's#^command=/usr/bin/zerodesk#command=/usr/local/bin/zerodesk#' "$R/old.openrc" > "$R/etc/init.d/zerodesk"; : > "$R/usr/local/bin/zerodesk"
+	run "export ZD_INIT=openrc; zd_migrate_tarball"
+	check "migration: the OpenRC script of the first install.sh (no marker, before SHELL=): removed" eval '[ ! -e "$R/etc/init.d/zerodesk" ] && ! ls "$R"/etc/init.d/zerodesk.zerodesk-tarball* >/dev/null 2>&1'
+fi
+newroot; initd_tar
+printf '\n# rc_need="localmount"\n' >> "$R/etc/init.d/zerodesk"; chmod 0700 "$R/etc/init.d/zerodesk"
+run "export ZD_INIT=openrc; zd_migrate_tarball"
+check "migration: a changed OpenRC script: kept aside with its read permissions (0700 -> 0600), not executable" \
+	eval '[ ! -e "$R/etc/init.d/zerodesk" ] && has "$R/etc/init.d/zerodesk.zerodesk-tarball" localmount && [ "$(ls -l "$R/etc/init.d/zerodesk.zerodesk-tarball" | cut -c1-10)" = "-rw-------" ]'
 newroot; unit_tar nocopy
+echo "Environment=API_KEY=s3cret" >> "$R/$U"; chmod 0600 "$R/$U"
+echo "an earlier backup" > "$R/$U.zerodesk-tarball"
 run "export ZD_INIT=systemd; zd_migrate_tarball"
-check "migration: an older tarball unit (no copy) that matches the package's: removed" eval '[ ! -e "$R/$U" ] && [ ! -e "$R/$U.zerodesk-tarball" ]'
+check "migration: a changed 0600 unit: kept 0600 under a new name; an earlier backup is not replaced" \
+	eval '[ ! -e "$R/$U" ] && [ "$(cat "$R/$U.zerodesk-tarball")" = "an earlier backup" ] && has "$R/$U.zerodesk-tarball.2" API_KEY && [ "$(ls -l "$R/$U.zerodesk-tarball.2" | cut -c1-10)" = "-rw-------" ] && has "$R/out" "kept as $R/$U.zerodesk-tarball.2"'
 newroot; unit_tar nocopy
 echo "LimitNOFILE=65536" >> "$R/$U"
-run "export ZD_INIT=systemd; zd_migrate_tarball"
-check "migration: an older tarball unit with changes: moved aside" eval '[ ! -e "$R/$U" ] && has "$R/$U.zerodesk-tarball" LimitNOFILE'
+mkdir -p "$R/sb"; printf '#!/bin/sh\necho "ln: cannot link" >&2; exit 1\n' > "$R/sb/ln"; chmod +x "$R/sb/ln"
+run "export ZD_INIT=systemd PATH=\$R/sb:\$PATH; zd_migrate_tarball"
+check "migration: the changed unit cannot be kept aside: migration stops: unit, enable link and binary stay, rc 1, said so" \
+	eval 'rc_is 1 && has "$R/$U" LimitNOFILE && [ -L "$R/$W" ] && [ -e "$R/usr/local/bin/zerodesk" ] && [ -e "$R/usr/local/lib/zerodesk/uninstall.sh" ] && has "$R/out" "left as it is"'
+newroot; unit_tar nocopy
+echo "LimitNOFILE=65536" >> "$R/$U"
+run "export ZD_INIT=systemd STUB_ENABLED=enabled PATH=\$R/sb:\$PATH; mkdir -p \$R/sb; printf '#!/bin/sh\\nexit 1\\n' > \$R/sb/ln; chmod +x \$R/sb/ln; zd_hook deb-postinst configure"
+check "migration fails inside the package script: still exits 0, the tarball's service is left running as it was" \
+	eval 'rc_is 0 && has "$R/$U" LimitNOFILE && [ -e "$R/usr/local/bin/zerodesk" ]'
 
 # --- r5-25: --cloudflare-tunnel-token installs cloudflared before the service starts
 if ! PATH=$stubs:/usr/bin:/bin command -v cloudflared >/dev/null 2>&1; then

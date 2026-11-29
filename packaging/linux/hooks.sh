@@ -314,35 +314,65 @@ zd_is_tar_file() {
 	[ -f "$1" ] && grep -qE "$ZD_TAR_MARK|^(ExecStart|command)=/usr/local/bin/zerodesk" "$1"
 }
 
-# zd_tar_unchanged <file>: the tarball's service file as install.sh wrote it:
-# the same as its copy (ZD_TAR_COPY), or, from an install.sh without that
-# copy, the same as the package's systemd unit turned into the tarball's,
-# comment lines aside. Anything an administrator added makes it differ.
+# The service files written by the versions of install.sh that kept no copy
+# (ZD_TAR_COPY), byte for byte: SHA-256 of the whole file. Those versions
+# rendered the systemd unit without and with the marker line, and the OpenRC
+# script before and after its SHELL= change; nothing else was ever written.
+ZD_TAR_KNOWN_UNIT="ea73fbc48a8b33c97f3a80583576841c0d8e72d174c27378a93248c3f7aada7c 59a861733837797c55fe30c894a8c6fb747e8769379e4f97d252d6bd2e4352c9"
+ZD_TAR_KNOWN_INITD="460fa66739af582560237d23efdd8c42fcbca85e4c3582e63cb950db22168cbd f33655e731b4d4cd87dacd50279e9dd701b6ff2b085b4a0b0ff02d1f74707ebd"
+
+# zd_tar_unchanged <file>: the tarball's service file exactly as install.sh
+# wrote it: the same bytes as its copy (ZD_TAR_COPY), or, from an install.sh
+# without that copy, the same bytes as one of the files those versions wrote.
+# Any change, a comment or a Documentation= line included, or no way to
+# tell (no sha256sum), makes it differ.
 zd_tar_unchanged() {
 	if [ -f "$ZD_TAR_COPY" ]; then
 		cmp -s "$1" "$ZD_TAR_COPY"; return
 	fi
-	pkg=$ZD_ROOT/usr/lib/systemd/system/zerodesk.service
-	[ "$1" = "$ZD_TAR_UNIT" ] && [ -f "$pkg" ] || return 1
-	zd_a=$(grep -v -e '^#' -e '^Documentation=' "$1")
-	zd_b=$(sed -e 's#/usr/bin/zerodesk#/usr/local/bin/zerodesk#' "$pkg" | grep -v -e '^#' -e '^Documentation=')
-	[ "$zd_a" = "$zd_b" ]
+	if [ "$1" = "$ZD_TAR_UNIT" ]; then zd_known=$ZD_TAR_KNOWN_UNIT; else zd_known=$ZD_TAR_KNOWN_INITD; fi
+	command -v sha256sum >/dev/null 2>&1 || return 1
+	zd_sum=$(sha256sum < "$1" 2>/dev/null | cut -d' ' -f1)
+	[ -n "$zd_sum" ] || return 1
+	case " $zd_known " in *" $zd_sum "*) return 0 ;; esac
+	return 1
 }
 
 # zd_retire_tar_file <file>: removes the tarball's service file, or, when it
-# was changed (zd_tar_unchanged), moves it aside: it would otherwise win over
-# the package's and run the /usr/local binary that goes now
+# was changed (zd_tar_unchanged), keeps it under a name of its own
+# (<file>.zerodesk-tarball, .2, .3, … : an earlier backup is never
+# replaced) with its permissions, less the execute bits (OpenRC would take a
+# script in init.d for a service). It must go from its place: it would
+# otherwise win over the package's and run the /usr/local binary that goes
+# now. 1 when it could not be kept that way; it then stays where it is.
 zd_retire_tar_file() {
 	if zd_tar_unchanged "$1"; then
-		rm -f "$1"
-	elif mv -f "$1" "$1.zerodesk-tarball" && chmod 0644 "$1.zerodesk-tarball"; then
-		# not executable: OpenRC would take a script in init.d for a service
-		zd_log "$1 is not what install.sh wrote (or that cannot be told), so it is kept as $1.zerodesk-tarball;"
-		zd_log "  the package's service is used now: carry any changes of yours over (a drop-in, or /etc/conf.d/zerodesk)"
-	else
-		zd_log "could not move the changed $1 aside; remove it, or the tarball's service stays in use"
+		rm -f "$1" && return 0
+		zd_log "could not remove $1; the tarball's service stays in use"
 		return 1
 	fi
+	zd_b=$1.zerodesk-tarball zd_n=1
+	while [ -e "$zd_b" ] || [ -L "$zd_b" ]; do
+		zd_n=$((zd_n + 1)); zd_b=$1.zerodesk-tarball.$zd_n
+	done
+	# a hard link: the same file and permissions under the new name, and it
+	# never replaces one that appeared meanwhile
+	if ! ln "$1" "$zd_b" 2>/dev/null; then
+		zd_log "could not keep the changed $1 as $zd_b; nothing was changed, so the tarball's service stays in use"
+		return 1
+	fi
+	if ! rm -f "$1"; then
+		rm -f "$zd_b"
+		zd_log "could not move the changed $1 aside; nothing was changed, so the tarball's service stays in use"
+		return 1
+	fi
+	if [ "$1" = "$ZD_TAR_INITD" ] && ! chmod a-x "$zd_b"; then
+		ln "$zd_b" "$1" 2>/dev/null && rm -f "$zd_b"
+		zd_log "could not make $zd_b non-executable; the tarball's service stays in use"
+		return 1
+	fi
+	zd_log "$1 is not what install.sh wrote (or that cannot be told), so it is kept as $zd_b;"
+	zd_log "  the package's service is used now: carry any changes of yours over (a drop-in, or /etc/conf.d/zerodesk)"
 	return 0
 }
 
@@ -351,11 +381,18 @@ zd_retire_tar_file() {
 # script, the /usr/local binary and /usr/local/lib/zerodesk go; drop-ins,
 # including user.conf, and /etc/conf.d/zerodesk stay. Sets zd_migrated=1 when
 # the tarball's service was enabled, so the package's is enabled instead.
+# When its service file can be neither removed nor kept aside
+# (zd_retire_tar_file), it stops there: the binary and the enable links stay
+# with it, and it returns 1.
 zd_migrate_tarball() {
 	zd_migrated=""
 	found=""
 	if zd_is_tar_file "$ZD_TAR_UNIT"; then
 		found=1
+		if ! zd_retire_tar_file "$ZD_TAR_UNIT"; then
+			zd_log "the tarball install (/usr/local/bin/zerodesk) is left as it is"
+			return 1
+		fi
 		# its enable links point at it, not at the package's unit
 		for l in "$ZD_UNITDIR"/*.wants/zerodesk.service; do
 			[ -L "$l" ] || continue
@@ -363,12 +400,20 @@ zd_migrate_tarball() {
 				/etc/systemd/system/zerodesk.service|"$ZD_TAR_UNIT") zd_migrated=1; rm -f "$l" ;;
 			esac
 		done
-		zd_retire_tar_file "$ZD_TAR_UNIT"
 	fi
 	if [ "${ZD_INIT:-}" = openrc ] && zd_is_tar_file "$ZD_TAR_INITD"; then
 		found=1
-		ls "$ZD_ROOT"/etc/runlevels/*/zerodesk >/dev/null 2>&1 && zd_migrated=1
-		zd_retire_tar_file "$ZD_TAR_INITD"
+		# its runlevel links, noted while the script they point at is there
+		# (BusyBox ls fails on a link that leads nowhere)
+		zd_rl=""
+		for l in "$ZD_ROOT"/etc/runlevels/*/zerodesk; do
+			{ [ -L "$l" ] || [ -e "$l" ]; } && zd_rl=1
+		done
+		if ! zd_retire_tar_file "$ZD_TAR_INITD"; then
+			zd_log "the tarball install (/usr/local/bin/zerodesk) is left as it is"
+			return 1
+		fi
+		[ -n "$zd_rl" ] && zd_migrated=1
 	fi
 	# the binary only when the tarball's uninstaller or service shows it is theirs
 	if [ -f "$ZD_TAR_LIB/uninstall.sh" ] || [ -n "$found" ]; then

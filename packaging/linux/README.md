@@ -25,8 +25,11 @@ Anything else with systemd or OpenRC: unpack the `.tar.gz` and run
 Installing a package over a tarball install replaces it: the tarball's unit
 or OpenRC script, `/usr/local/bin/zerodesk` and `/usr/local/lib/zerodesk` go,
 its account setting and any other drop-ins stay. A unit or OpenRC script that
-is not as `install.sh` wrote it is not deleted but moved aside to
-`<file>.zerodesk-tarball`; carry such changes over as a drop-in. The tarball's
+is not byte for byte as `install.sh` wrote it is not deleted but moved aside
+to `<file>.zerodesk-tarball` (`.2`, `.3`, … when that name is taken; its
+permissions kept, an OpenRC script no longer executable); carry such changes
+over as a drop-in. When it cannot be moved aside, the tarball install is left
+as it is and keeps running. The tarball's
 `uninstall.sh`, run with the package installed, only removes what is left of
 the tarball install.
 
