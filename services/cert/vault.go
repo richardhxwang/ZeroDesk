@@ -118,8 +118,11 @@ func (s *Store) putVault(id, authHash, blob string, prev, now int64, day string)
 				return errVersion{v.Updated}
 			}
 		} else {
+			// Only a create (prev 0) may find no vault. Updating one that
+			// is gone answers like a wrong auth, as the contract requires
+			// for every method.
 			if prev != 0 {
-				return errVersion{0}
+				return errVaultMissing
 			}
 			v.AuthSHA256 = authHash
 		}
@@ -134,10 +137,24 @@ func (s *Store) putVault(id, authHash, blob string, prev, now int64, day string)
 	return updated, err
 }
 
-// deleteVault removes the vault and every passkey tied to it.
-func (s *Store) deleteVault(id string) error {
+// deleteVault removes the vault and every passkey tied to it, if the
+// stored vault satisfies cond, checked in the same transaction. It
+// returns errVaultMissing when there is no such vault or cond is false.
+func (s *Store) deleteVault(id string, cond func(vaultRecord) bool) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		if err := tx.Bucket(vaultsBucket).Delete([]byte(id)); err != nil {
+		vb := tx.Bucket(vaultsBucket)
+		raw := vb.Get([]byte(id))
+		if raw == nil {
+			return errVaultMissing
+		}
+		var v vaultRecord
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		if !cond(v) {
+			return errVaultMissing
+		}
+		if err := vb.Delete([]byte(id)); err != nil {
 			return err
 		}
 		pk := tx.Bucket(passkeysBucket)
@@ -301,7 +318,14 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request, id string) 
 			s.vaultNotFound(w)
 			return
 		}
-		if err := s.Store.deleteVault(id); err != nil {
+		err := s.Store.deleteVault(id, func(v vaultRecord) bool {
+			return subtle.ConstantTimeCompare([]byte(v.AuthSHA256), []byte(auth)) == 1
+		})
+		if errors.Is(err, errVaultMissing) {
+			s.vaultNotFound(w)
+			return
+		}
+		if err != nil {
 			s.Log.Error("vault: delete", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
@@ -312,15 +336,22 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request, id string) 
 	}
 }
 
+// afterIdleList runs between listing idle vaults and deleting them
+// (tests only).
+var afterIdleList = func() {}
+
 func (s *Server) cleanupVaults(now time.Time) int {
-	ids, err := s.Store.idleVaults(dayOf(now.Add(-vaultIdleRemove)))
+	cutoff := dayOf(now.Add(-vaultIdleRemove))
+	ids, err := s.Store.idleVaults(cutoff)
 	if err != nil {
 		s.Log.Warn("cleanup: vaults", "err", err)
 		return 0
 	}
+	afterIdleList()
 	n := 0
 	for _, id := range ids {
-		if s.Store.deleteVault(id) == nil {
+		// Read or written since the list was taken: keep it.
+		if s.Store.deleteVault(id, func(v vaultRecord) bool { return v.Touched < cutoff }) == nil {
 			n++
 		}
 	}

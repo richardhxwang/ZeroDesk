@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
+<meta name="zd-domain" content="zerodesk.cc">
 <title>ZeroDesk</title>
 <link rel="icon" type="image/png" href="/assets/favicon.png">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
@@ -40,7 +41,7 @@
         </div>
         <p class="note" id="dev-connect-note" data-t="dev_connect_note" hidden>Devices at home can open your servers. Servers can't open devices at home.</p>
         <p class="status hidden" id="dev-status" role="status" aria-live="polite">&nbsp;</p>
-        <p class="note" id="dev-store"><span id="dev-store-text"></span> <a class="text-link" href="/account" data-route="account" id="dev-store-link" data-t="dev_local_link">Keep them on every browser</a></p>
+        <p class="note" id="dev-store"><span id="dev-store-text"></span> <a class="text-link" href="/account" data-route="account" id="dev-store-link" data-t="dev_local_link">Keep them on every browser</a><button class="text-link" type="button" id="dev-store-retry" data-t="dev_retry" hidden>Try again</button></p>
       </div>
       <div class="art">
         <svg class="motif" viewBox="0 0 240 240" aria-hidden="true">
@@ -93,6 +94,7 @@
                 <label class="field"><span data-t="opt_tailscale">Tailscale auth key</span><input id="opt-ts" type="password" autocomplete="off" spellcheck="false" placeholder="tskey-auth-…"><small data-t="opt_tailscale_hint">To reach it from anywhere.</small></label>
                 <label class="field"><span data-t="opt_cf">Cloudflare Tunnel token</span><input id="opt-cf" type="password" autocomplete="off" spellcheck="false" placeholder="eyJ…"><small data-t="opt_cf_hint">To publish it under your own domain.</small></label>
                 <p class="note" data-t="opt_private">These stay in this browser and on the device.</p>
+                <p class="status error hidden" id="opt-status" role="status" aria-live="polite" hidden>&nbsp;</p>
               </div>
             </details>
           </div>

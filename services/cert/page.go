@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"html"
 	"net"
 	"net/http"
 	"path"
@@ -74,9 +75,18 @@ var assetTypes = map[string]string{
 	".png":   "image/png",
 }
 
-type staticPage struct{}
+type staticPage struct{ html []byte }
 
-func loadPage() staticPage { return staticPage{} }
+// domainMeta carries the deployment's domain to app.js, which builds the
+// install command and the Raspberry Pi file from it: a deployment under
+// another domain than zerodesk.cc is someone's own issuing server, and
+// its devices must be told to use it (--https=server).
+var domainMeta = regexp.MustCompile(`<meta name="zd-domain" content="[^"]*">`)
+
+func loadPage(domain string) staticPage {
+	tag := `<meta name="zd-domain" content="` + html.EscapeString(domain) + `">`
+	return staticPage{html: domainMeta.ReplaceAllLiteral(indexHTML, []byte(tag))}
+}
 
 func securityHeaders(h http.Header) {
 	h.Set("Content-Security-Policy", pageCSP)
@@ -88,7 +98,7 @@ func securityHeaders(h http.Header) {
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), publickey-credentials-get=(self), publickey-credentials-create=(self)")
 }
 
-func (staticPage) serve(w http.ResponseWriter) {
+func (p staticPage) serve(w http.ResponseWriter) {
 	h := w.Header()
 	securityHeaders(h)
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -96,7 +106,7 @@ func (staticPage) serve(w http.ResponseWriter) {
 	// (the page loads no third-party script) and from rewriting the HTML.
 	h.Set("Cache-Control", "no-cache, no-transform")
 	w.WriteHeader(http.StatusOK)
-	w.Write(indexHTML)
+	w.Write(p.html)
 }
 
 // serveWebFile serves /assets/* and /fonts/* from the embedded files.

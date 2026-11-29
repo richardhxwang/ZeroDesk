@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -14,6 +15,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +49,7 @@ type Server struct {
 	Log          *slog.Logger
 	Now          func() time.Time
 	InstallURL   string // target of GET /install; "" answers 404
+	IssuerID     string // the CA directory; a stored chain is re-delivered only from the same one
 	// Probe reports whether a TLS server answers at addr (3 s). It
 	// sends nothing beyond a TLS ClientHello and logs nothing.
 	Probe func(ctx context.Context, addr netip.AddrPort, serverName string) bool
@@ -103,7 +107,7 @@ func (s *Server) init() {
 	s.relayPostLimit = newLimiter(relayPostPerHour, time.Hour)
 	s.relayPutLimit = newLimiter(relayPutPerHour, time.Hour)
 	s.relayGetLimit = newLimiter(relayGetPerHour, time.Hour)
-	s.page = loadPage()
+	s.page = loadPage(s.Namer.Domain)
 	s.acmeSem = make(chan struct{}, maxConcurrentACME)
 	s.inFlight = map[string]bool{}
 	s.dummyHash = sha256.Sum256([]byte("zerodesk-cert: no such device"))
@@ -464,7 +468,9 @@ func (s *Server) putAddresses(w http.ResponseWriter, r *http.Request, d Device) 
 		want = append(want, Record{Type: recordType(a), Name: name, Content: a.String()})
 		// The apex points at the source address only when the device
 		// itself reported it, i.e. the device holds that public address.
-		if a == src {
+		// A private or shared source (a self-hosted service on the same
+		// LAN or tailnet) is not proof of a public address.
+		if a == src && publicAddr(a) {
 			resp.Public = s.Namer.Apex(d.ID)
 			want = append(want, Record{Type: recordType(a), Name: resp.Public, Content: a.String()})
 		}
@@ -478,6 +484,13 @@ func (s *Server) putAddresses(w http.ResponseWriter, r *http.Request, d Device) 
 			mu.Unlock()
 		}
 	}()
+	// Authentication ran before the lock. A DELETE (or the idle cleanup)
+	// that won the lock meanwhile has removed the device and its records;
+	// writing records now would leave them with no owner.
+	if !s.stillRegistered(d) {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 	final, err := s.replaceRecords(ctx, d.ID, want)
@@ -498,6 +511,22 @@ func (s *Server) putAddresses(w http.ResponseWriter, r *http.Request, d Device) 
 		resp.Reachable = &ok
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// stillRegistered reports whether d is still stored with the same
+// secret. Call it with the device's lock held.
+func (s *Server) stillRegistered(d Device) bool {
+	cur, err := s.Store.Get(d.ID)
+	return err == nil && subtle.ConstantTimeCompare([]byte(cur.SecretSHA256), []byte(d.SecretSHA256)) == 1
+}
+
+// cgnat is the shared address space of RFC 6598 (carrier-grade NAT and
+// Tailscale); like private ranges, it is not reachable from the internet.
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// publicAddr reports whether a can be a public internet address.
+func publicAddr(a netip.Addr) bool {
+	return a.IsGlobalUnicast() && !a.IsPrivate() && !cgnat.Contains(a)
 }
 
 // replaceRecords makes the A/AAAA records under id exactly want: missing
@@ -645,6 +674,65 @@ type issueJob struct {
 	gaveUp   bool
 	recorded bool
 	done     chan issueResult
+	cancel   chan struct{} // closed when the request gives up
+}
+
+// giveUp marks the request as gone unless the certificate was already
+// recorded; it reports whether it did. A job still waiting for an ACME
+// slot is then dropped without calling the CA.
+func (j *issueJob) giveUp() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.recorded {
+		return false
+	}
+	if !j.gaveUp {
+		j.gaveUp = true
+		close(j.cancel)
+	}
+	return true
+}
+
+// csrNames returns the CSR's names (DNS SANs and CN), sorted, without
+// duplicates.
+func csrNames(csr *x509.CertificateRequest) []string {
+	return sortedNames(csr.DNSNames, csr.Subject.CommonName)
+}
+
+func sortedNames(list []string, cn string) []string {
+	set := map[string]bool{}
+	for _, n := range list {
+		set[strings.ToLower(n)] = true
+	}
+	if cn != "" {
+		set[strings.ToLower(cn)] = true
+	}
+	out := make([]string, 0, len(set))
+	for n := range set {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// reusableChain returns d's stored chain when it was issued by the
+// current CA for the CSR's public key and exactly its names, and is not
+// yet due for renewal.
+func (s *Server) reusableChain(d Device, csr *x509.CertificateRequest) (string, time.Time, bool) {
+	if d.Chain == "" || d.ChainCA != s.IssuerID {
+		return "", time.Time{}, false
+	}
+	block, _ := pem.Decode([]byte(d.Chain))
+	if block == nil || block.Type != "CERTIFICATE" {
+		return "", time.Time{}, false
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || !bytes.Equal(leaf.RawSubjectPublicKeyInfo, csr.RawSubjectPublicKeyInfo) ||
+		!slices.Equal(sortedNames(leaf.DNSNames, leaf.Subject.CommonName), csrNames(csr)) ||
+		leaf.NotAfter.Sub(s.Now()) <= reissueMinLeft {
+		return "", time.Time{}, false
+	}
+	return d.Chain, leaf.NotAfter, true
 }
 
 func (s *Server) postCertificate(w http.ResponseWriter, r *http.Request, d Device) {
@@ -661,6 +749,25 @@ func (s *Server) postCertificate(w http.ResponseWriter, r *http.Request, d Devic
 		writeError(w, http.StatusServiceUnavailable, "not configured: no DNS API token")
 		return
 	}
+	// The same key asking for the same names gets the chain it was
+	// issued again: the device may have lost the answer (timeout, dropped
+	// connection), and its CSR is new each time, so bytes cannot match.
+	if chain, notAfter, ok := s.reusableChain(d, csr); ok {
+		if !d.NotAfter.Equal(notAfter) {
+			// Finished after its request gave up: it counts from now on.
+			now := s.Now().UTC()
+			if _, err := s.Store.Update(d.ID, func(d *Device) { d.LastCert, d.NotAfter = now, notAfter }); err != nil {
+				s.Log.Error("certificate: store", "id", d.ID, "err", err)
+				writeError(w, http.StatusInternalServerError, "internal error")
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]string{
+			"certificate": chain,
+			"not_after":   notAfter.UTC().Format(time.RFC3339),
+		})
+		return
+	}
 	if wait := reissueBlockedFor(d, s.Now()); wait > 0 {
 		writeRetry(w, "a recent certificate is still valid", wait)
 		return
@@ -674,7 +781,7 @@ func (s *Server) postCertificate(w http.ResponseWriter, r *http.Request, d Devic
 	s.inFlight[d.ID] = true
 	s.inFlightMu.Unlock()
 
-	job := &issueJob{done: make(chan issueResult, 1)}
+	job := &issueJob{done: make(chan issueResult, 1), cancel: make(chan struct{})}
 	go s.runIssue(d.ID, csr, job)
 
 	timer := time.NewTimer(s.IssueTimeout)
@@ -683,15 +790,16 @@ func (s *Server) postCertificate(w http.ResponseWriter, r *http.Request, d Devic
 	select {
 	case res = <-job.done:
 	case <-timer.C:
-		job.mu.Lock()
-		if !job.recorded {
-			job.gaveUp = true
-			job.mu.Unlock()
+		if job.giveUp() {
 			s.Log.Warn("certificate: timed out", "id", d.ID)
 			writeError(w, http.StatusBadGateway, "certificate authority did not answer in time; try again later")
 			return
 		}
-		job.mu.Unlock()
+		res = <-job.done
+	case <-r.Context().Done():
+		if job.giveUp() {
+			return // the device has gone; nobody reads an answer
+		}
 		res = <-job.done
 	}
 	if res.err != nil {
@@ -711,7 +819,22 @@ func (s *Server) runIssue(id string, csr *x509.CertificateRequest, job *issueJob
 		delete(s.inFlight, id)
 		s.inFlightMu.Unlock()
 	}()
-	s.acmeSem <- struct{}{}
+	// Wait for an ACME slot, unless the request gives up first: a queued
+	// job nobody waits for must not reach the CA.
+	select {
+	case s.acmeSem <- struct{}{}:
+	case <-job.cancel:
+		s.Log.Warn("certificate: request gave up while queued; not sent to the CA", "id", id)
+		job.done <- issueResult{err: errors.New("cancelled")}
+		return
+	}
+	select {
+	case <-job.cancel:
+		<-s.acmeSem
+		job.done <- issueResult{err: errors.New("cancelled")}
+		return
+	default:
+	}
 	chain, err := s.Issuer.Issue(csr)
 	<-s.acmeSem
 
@@ -720,18 +843,27 @@ func (s *Server) runIssue(id string, csr *x509.CertificateRequest, job *issueJob
 		notAfter, err = leafNotAfter(chain)
 	}
 	job.mu.Lock()
-	if err == nil && !job.gaveUp {
+	if err == nil {
 		now := s.Now().UTC()
-		if _, uerr := s.Store.Update(id, func(d *Device) { d.LastCert, d.NotAfter = now, notAfter }); uerr != nil {
+		gaveUp := job.gaveUp
+		// A late certificate is kept for re-delivery to the same key but
+		// does not count for the 7-day rule until it is handed out.
+		_, uerr := s.Store.Update(id, func(d *Device) {
+			d.Chain, d.ChainCA = string(chain), s.IssuerID
+			if !gaveUp {
+				d.LastCert, d.NotAfter = now, notAfter
+			}
+		})
+		if uerr != nil {
 			err = fmt.Errorf("store: %w", uerr)
-		} else {
+		} else if !gaveUp {
 			job.recorded = true
 		}
 	}
 	late := job.gaveUp
 	job.mu.Unlock()
 	if late {
-		s.Log.Warn("certificate: finished after the request gave up; discarded", "id", id, "ok", err == nil)
+		s.Log.Warn("certificate: finished after the request gave up; kept for the same key", "id", id, "ok", err == nil)
 	}
 	job.done <- issueResult{chain: chain, notAfter: notAfter, err: err}
 }

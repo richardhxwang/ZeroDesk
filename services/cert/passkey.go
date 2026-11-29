@@ -123,9 +123,30 @@ func (s *Store) putPasskey(id []byte, p passkeyRecord) error {
 		if tx.Bucket(vaultsBucket).Get([]byte(p.VaultID)) == nil {
 			return errVaultMissing
 		}
-		return tx.Bucket(passkeysBucket).Put(id, raw)
+		pk := tx.Bucket(passkeysBucket)
+		if pk.Get(id) == nil {
+			// A new credential: count in this transaction, so two
+			// registrations finishing together cannot pass the limit.
+			n := 0
+			err := pk.ForEach(func(_, raw []byte) error {
+				var o passkeyRecord
+				if json.Unmarshal(raw, &o) == nil && o.VaultID == p.VaultID {
+					n++
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			if n >= maxPasskeys {
+				return errTooManyPasskeys
+			}
+		}
+		return pk.Put(id, raw)
 	})
 }
+
+var errTooManyPasskeys = errors.New("too many passkeys")
 
 func (s *Store) getPasskey(id []byte) (passkeyRecord, error) {
 	var p passkeyRecord
@@ -270,6 +291,10 @@ func (s *Server) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 	})
 	if errors.Is(err, errVaultMissing) {
 		s.vaultNotFound(w)
+		return
+	}
+	if errors.Is(err, errTooManyPasskeys) {
+		writeError(w, http.StatusConflict, "this vault already has the maximum number of passkeys")
 		return
 	}
 	if err != nil {

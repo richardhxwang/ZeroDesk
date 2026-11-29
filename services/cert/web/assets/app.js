@@ -19,6 +19,14 @@
       dev_connecting: "Connecting {name}…",
       dev_local: "Saved in this browser only.", dev_local_link: "Keep them on every browser",
       dev_synced: "Saved with your account key.", dev_synced_link: "Account",
+      dev_saving: "Saving to your account…", dev_unsynced: "Not saved to your account yet.", dev_retry: "Try again",
+      dev_nostore: "This browser can't save anything. Your devices are gone when you close this tab.",
+      dev_vault_gone: "Your saved devices were deleted from your account. This list is now kept in this browser only.",
+      dev_update_title: "Update {name}?",
+      dev_link_title: "Connect {peer} to {name}?", dev_link_text: "{name} will be able to open {peer}.", dev_link_go: "Connect",
+      dev_link_missing_title: "Add the other device first",
+      dev_link_missing_text: "It isn't in Your devices on this browser. Enter the sign-in code shown on it; once it's added, the two connect.",
+      dev_link_missing_go: "Enter its sign-in code",
       dev_added: "Added {name}.", dev_confirm_title: "Add this device?", dev_confirm_text: "{name} at {host}",
       dev_remove_title: "Remove {name}?", dev_remove_text: "It stays on the device; only this list forgets it.",
       add_title: "Add a device", add_guide: "Guide", step1: "Choose", step2: "Set up", step3: "Sign in",
@@ -27,6 +35,9 @@
       agent_host: "Device SSH address", agent_host_example: "root@<device IP>",
       linux_curl: "No curl on the device (Kali and other minimal images)? Install it first: sudo apt install -y curl, or dnf, apk, pacman, zypper.", agent_copy: "Copy prompt for an AI agent",
       agent_prompt: "Install ZeroDesk on the server {host} for me. First run `curl -fsSL {base}/install/agent.md` and follow what it prints exactly. Log in to that server over SSH to install; do not install on the computer you are running on. The claim key is {claim}. When done, tell me ZERODESK_SIGNIN_URL and whether the port is reachable from the internet.",
+      agent_mode: " This ZeroDesk uses its own issuing server: also pass --https=server --cert-server {server}.",
+      agent_secret: " I also chose {what}: ask me for it right before you run the install, pass it with {flag}, and never repeat it.",
+      agent_ts: "a Tailscale auth key", agent_cf: "a Cloudflare Tunnel token",
       options: "Options", opt_tailscale: "Tailscale auth key",
       opt_tailscale_hint: "To reach it from anywhere. Create a one-off, pre-approved key in the Tailscale admin console.",
       opt_cf: "Cloudflare Tunnel token", opt_cf_hint: "To publish it under your own domain.",
@@ -64,8 +75,9 @@
       acc_passkey_fail: "The passkey didn't work.", acc_passkey_unsupported: "This browser doesn't support passkeys.",
       acc_signout: "Sign out of this browser", acc_signout_title: "Sign out of this browser?",
       acc_signout_text: "Your devices are removed from this browser. They stay saved with your account key.",
+      acc_signout_unsynced: "Some changes aren't saved to your account yet. Signing out removes them from this browser.",
       acc_delete: "Delete saved devices", acc_delete_title: "Delete saved devices?",
-      acc_delete_text: "Your saved devices and passkeys are deleted from zerodesk.cc. This can't be undone.",
+      acc_delete_text: "Your saved devices and passkeys are deleted from {site}. This can't be undone.",
       acc_delete_go: "Delete", acc_deleted: "Deleted.", acc_signed_in: "Signed in.",
       acc_retention: "Saved devices untouched for 2 years may be deleted.",
       send_title: "Send your account key?",
@@ -87,6 +99,14 @@
       dev_connecting: "正在连接 {name}…",
       dev_local: "只保存在这个浏览器里。", dev_local_link: "在所有浏览器上使用",
       dev_synced: "已用账户密钥保存。", dev_synced_link: "账户",
+      dev_saving: "正在保存到账户…", dev_unsynced: "尚未保存到账户。", dev_retry: "重试",
+      dev_nostore: "这个浏览器无法保存数据，关闭此页面后设备列表就会消失。",
+      dev_vault_gone: "账户中保存的设备已被删除，此列表现在只保存在这个浏览器里。",
+      dev_update_title: "更新 {name}？",
+      dev_link_title: "把 {peer} 连接到 {name}？", dev_link_text: "{name} 将可以打开 {peer}。", dev_link_go: "连接",
+      dev_link_missing_title: "请先添加另一台设备",
+      dev_link_missing_text: "这个浏览器的“你的设备”里还没有它。输入它显示的登录码，添加后两台设备就会连接。",
+      dev_link_missing_go: "输入它的登录码",
       dev_added: "已添加 {name}。", dev_confirm_title: "添加这台设备？", dev_confirm_text: "{name}，地址 {host}",
       dev_remove_title: "移除 {name}？", dev_remove_text: "设备本身不受影响，只是这个列表不再记住它。",
       add_title: "添加设备", add_guide: "引导", step1: "选择", step2: "设置", step3: "登录",
@@ -95,6 +115,9 @@
       agent_host: "设备的 SSH 地址", agent_host_example: "root@<设备 IP>",
       linux_curl: "设备上没有 curl（Kali 等精简系统）？先安装：sudo apt install -y curl，或用 dnf、apk、pacman、zypper。", agent_copy: "复制给 AI 助手的提示",
       agent_prompt: "帮我在服务器 {host} 上安装 ZeroDesk。先运行 `curl -fsSL {base}/install/agent.md`，严格按输出的内容操作。通过 SSH 登录那台服务器来安装，不要安装在你正在运行的这台电脑上。认领钥匙是 {claim}。完成后告诉我 ZERODESK_SIGNIN_URL，以及端口能否从互联网访问。",
+      agent_mode: "这个 ZeroDesk 使用自己的签发服务器：同时加上 --https=server --cert-server {server}。",
+      agent_secret: "我还选择了{what}：运行安装前再向我索取，用 {flag} 传入，不要复述。",
+      agent_ts: " Tailscale 身份验证密钥", agent_cf: " Cloudflare Tunnel 令牌",
       options: "选项", opt_tailscale: "Tailscale 身份验证密钥",
       opt_tailscale_hint: "用于在任何地方访问。在 Tailscale 管理后台创建一次性、预批准的密钥。",
       opt_cf: "Cloudflare Tunnel 令牌", opt_cf_hint: "用于以你自己的域名发布。",
@@ -131,8 +154,9 @@
       acc_passkey_fail: "通行密钥未成功。", acc_passkey_unsupported: "这个浏览器不支持通行密钥。",
       acc_signout: "在此浏览器退出", acc_signout_title: "在此浏览器退出？",
       acc_signout_text: "你的设备会从这个浏览器移除，仍保存在账户密钥下。",
+      acc_signout_unsynced: "有些更改尚未保存到账户，退出后它们会从这个浏览器中移除。",
       acc_delete: "删除已保存的设备", acc_delete_title: "删除已保存的设备？",
-      acc_delete_text: "你保存的设备和通行密钥将从 zerodesk.cc 删除，无法撤销。",
+      acc_delete_text: "你保存的设备和通行密钥将从 {site} 删除，无法撤销。",
       acc_delete_go: "删除", acc_deleted: "已删除。", acc_signed_in: "已登录。",
       acc_retention: "2 年未使用的保存内容可能会被删除。",
       send_title: "发送你的账户密钥？",
@@ -154,6 +178,14 @@
       dev_connecting: "{name} を接続しています…",
       dev_local: "このブラウザにだけ保存されています。", dev_local_link: "すべてのブラウザで使う",
       dev_synced: "アカウントキーで保存されています。", dev_synced_link: "アカウント",
+      dev_saving: "アカウントに保存しています…", dev_unsynced: "まだアカウントに保存されていません。", dev_retry: "再試行",
+      dev_nostore: "このブラウザは何も保存できません。このタブを閉じるとデバイスの一覧は消えます。",
+      dev_vault_gone: "アカウントに保存したデバイスは削除されました。この一覧はこのブラウザにだけ残ります。",
+      dev_update_title: "{name} を更新しますか？",
+      dev_link_title: "{peer} を {name} に接続しますか？", dev_link_text: "{name} から {peer} を開けるようになります。", dev_link_go: "接続",
+      dev_link_missing_title: "先にもう一方のデバイスを追加してください",
+      dev_link_missing_text: "このブラウザの「あなたのデバイス」にまだありません。そのデバイスに表示されたサインインコードを入力すると、追加されて 2 台が接続されます。",
+      dev_link_missing_go: "サインインコードを入力",
       dev_added: "{name} を追加しました。", dev_confirm_title: "このデバイスを追加しますか？", dev_confirm_text: "{name}（{host}）",
       dev_remove_title: "{name} を削除しますか？", dev_remove_text: "デバイス自体はそのままで、この一覧から外れるだけです。",
       add_title: "デバイスを追加", add_guide: "ガイド", step1: "選ぶ", step2: "設定", step3: "サインイン",
@@ -162,6 +194,9 @@
       agent_host: "デバイスの SSH アドレス", agent_host_example: "root@<デバイスの IP>",
       linux_curl: "デバイスに curl がない場合（Kali などの最小構成）は先にインストールします：sudo apt install -y curl、または dnf、apk、pacman、zypper。", agent_copy: "AI エージェント用のプロンプトをコピー",
       agent_prompt: "サーバー {host} に ZeroDesk をインストールしてください。まず `curl -fsSL {base}/install/agent.md` を実行し、表示された手順にそのまま従ってください。インストールは SSH でそのサーバーにログインして行い、あなたが動いているこのコンピューターにはインストールしないでください。登録キーは {claim} です。終わったら ZERODESK_SIGNIN_URL と、ポートにインターネットから届くかどうかを教えてください。",
+      agent_mode: "この ZeroDesk は独自の発行サーバーを使います。--https=server --cert-server {server} も付けてください。",
+      agent_secret: "{what}も使います。インストールを実行する直前に私に尋ね、{flag} で渡し、繰り返し表示しないでください。",
+      agent_ts: "Tailscale 認証キー", agent_cf: "Cloudflare Tunnel トークン",
       options: "オプション", opt_tailscale: "Tailscale 認証キー",
       opt_tailscale_hint: "どこからでも接続するため。Tailscale 管理コンソールで、1 回限り・事前承認済みのキーを作成します。",
       opt_cf: "Cloudflare Tunnel トークン", opt_cf_hint: "独自ドメインで公開する場合。",
@@ -199,8 +234,9 @@
       acc_passkey_fail: "パスキーを使えませんでした。", acc_passkey_unsupported: "このブラウザはパスキーに対応していません。",
       acc_signout: "このブラウザからサインアウト", acc_signout_title: "このブラウザからサインアウトしますか？",
       acc_signout_text: "このブラウザからデバイスが消えます。アカウントキーには保存されたままです。",
+      acc_signout_unsynced: "まだアカウントに保存されていない変更があります。サインアウトすると、このブラウザから消えます。",
       acc_delete: "保存したデバイスを削除", acc_delete_title: "保存したデバイスを削除しますか？",
-      acc_delete_text: "保存したデバイスとパスキーが zerodesk.cc から削除されます。元に戻せません。",
+      acc_delete_text: "保存したデバイスとパスキーが {site} から削除されます。元に戻せません。",
       acc_delete_go: "削除", acc_deleted: "削除しました。", acc_signed_in: "サインインしました。",
       acc_retention: "2 年間使われていない保存内容は削除されることがあります。",
       send_title: "アカウントキーを送りますか？",
@@ -241,16 +277,41 @@
   // ------------------------------------------------------------- storage
   // localStorage keys. Values are this browser's own; the service never
   // receives them in clear.
-  var K = { vault: "zd.vault", account: "zd.account", version: "zd.version", claim: "zd.claim", guide: "zd.guide.add" };
+  var K = { vault: "zd.vault", account: "zd.account", version: "zd.version", claim: "zd.claim", guide: "zd.guide.add", pending: "zd.pending" };
+  // When localStorage is disabled or full, everything continues in memory
+  // for this tab (and the page says so), instead of losing each write.
+  var mem = {};
+  var storageBroken = false;
+  function breakStorage() {
+    if (storageBroken) return;
+    storageBroken = true;
+    Object.keys(K).forEach(function (n) {
+      var k = K[n];
+      if (!(k in mem)) { try { mem[k] = localStorage.getItem(k); } catch (e) { mem[k] = null; } }
+    });
+  }
+  function rawGet(key) {
+    if (!storageBroken) {
+      try { return localStorage.getItem(key); } catch (e) { breakStorage(); }
+    }
+    return key in mem ? mem[key] : null;
+  }
   function load(key, fallback) {
-    try { var v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch (e) { return fallback; }
+    var v = rawGet(key);
+    if (v === null || v === undefined) return fallback;
+    try { return JSON.parse(v); } catch (e) { return fallback; }
   }
   function save(key, value) {
-    try {
-      if (value === null || value === undefined) localStorage.removeItem(key);
-      else localStorage.setItem(key, JSON.stringify(value));
-    } catch (e) { /* storage unavailable: work in memory only */ }
+    var str = value === null || value === undefined ? null : JSON.stringify(value);
+    if (!storageBroken) {
+      try {
+        if (str === null) localStorage.removeItem(key); else localStorage.setItem(key, str);
+        return;
+      } catch (e) { breakStorage(); }
+    }
+    mem[key] = str;
   }
+  try { localStorage.setItem("zd.probe", "1"); localStorage.removeItem("zd.probe"); } catch (e) { breakStorage(); }
   function session(key, value) {
     try {
       if (arguments.length === 1) { var v = sessionStorage.getItem(key); return v === null ? null : JSON.parse(v); }
@@ -407,10 +468,65 @@
     return order.map(function (id) { return byId[id]; });
   }
 
+  // Changes made in this browser that the vault does not have yet: the
+  // devices added or replaced here, and the ids removed here. Only these
+  // go into the vault; everything else comes from it. So a browser with
+  // an old list cannot bring back a device removed elsewhere or put an old
+  // token over a new one, and a vault deleted elsewhere is not rebuilt.
+  function pending() {
+    var p = load(K.pending, null);
+    return {
+      put: p && p.put && typeof p.put === "object" ? p.put : {},
+      del: p && Array.isArray(p.del) ? p.del : []
+    };
+  }
+  function setPending(p) { save(K.pending, Object.keys(p.put).length || p.del.length ? p : null); }
+  function hasPending() { var p = pending(); return Object.keys(p.put).length > 0 || p.del.length > 0; }
+  function applyPending(base, p) {
+    var seen = {}, out = [];
+    base.forEach(function (d) {
+      if (!validDevice(d) || seen[d.id] || p.del.indexOf(d.id) >= 0) return;
+      seen[d.id] = true;
+      out.push(cleanDevice(validDevice(p.put[d.id]) ? p.put[d.id] : d));
+    });
+    Object.keys(p.put).forEach(function (id) {
+      var d = p.put[id];
+      if (seen[id] || !validDevice(d) || d.id !== id || p.del.indexOf(id) >= 0) return;
+      seen[id] = true;
+      out.push(cleanDevice(d));
+    });
+    return out;
+  }
+  // Called when the user puts this browser's list into an account.
+  function markAllPending() {
+    var p = pending();
+    localDevices().forEach(function (d) { if (validDevice(d)) p.put[d.id] = cleanDevice(d); });
+    setPending(p);
+  }
+
+  // Each sign-in, sign-out, deletion or account change starts a new
+  // generation; a sync from an older one commits nothing.
+  var generation = 0;
+  // Until the first sync of this page load answers, a signed-in list is
+  // not known to match the vault.
+  var syncState = load(K.account, null) ? "saving" : "saved"; // "saving" | "saved" | "failed"
+  var syncSeq = 0;
   var syncing = Promise.resolve();
-  function sync(removedIds) {
-    syncing = syncing.then(function () { return doSync(removedIds || []); }).catch(function () {});
-    return syncing;
+  function sync(opts) {
+    var seq = ++syncSeq;
+    if (load(K.account, null)) { syncState = "saving"; renderDevices(); }
+    var run = syncing.then(function () { return doSync(opts || {}); });
+    syncing = run.then(function () {}, function () {});
+    run.then(function (r) {
+      if (seq !== syncSeq) return;
+      syncState = r === "failed" ? "failed" : "saved";
+      renderDevices();
+    }, function () {
+      if (seq !== syncSeq) return;
+      syncState = "failed";
+      renderDevices();
+    });
+    return run;
   }
   async function readRemote(v) {
     var r = await api("GET", "/v1/vaults/" + v.id, undefined, vaultHeaders(v));
@@ -424,35 +540,80 @@
     var blob = b64url(await seal(v.key, enc.encode(JSON.stringify({ v: 1, devices: devices })), enc.encode(v.id)));
     return api("PUT", "/v1/vaults/" + v.id, { blob: blob, prev_updated: prev }, vaultHeaders(v));
   }
-  async function doSync(removedIds) {
+  // Returns "none" (no account), "ok", "stale" (superseded), "gone" (the
+  // vault was deleted elsewhere); throws when the vault can't be reached.
+  // opts.create: the user is creating this vault (the only time a missing
+  // vault may be written).
+  async function doSync(opts) {
     var key = load(K.account, null);
-    if (!key) return;
+    if (!key) return "none";
+    var gen = generation;
+    var live = function () { return gen === generation && load(K.account, null) === key; };
     var v = await deriveVault(key);
     for (var attempt = 0; attempt < 4; attempt++) {
+      var snap = pending();
       var remote = await readRemote(v);
-      var merged = mergeDevices(remote.devices, localDevices()).filter(function (d) { return removedIds.indexOf(d.id) < 0; });
-      setLocalDevices(merged);
-      if (remote.found && JSON.stringify(merged) === JSON.stringify(mergeDevices(remote.devices, []))) {
-        save(K.version, remote.updated);
-        renderDevices();
-        return;
+      if (!live()) return "stale";
+      if (!remote.found && !opts.create) { vaultGone(); return "gone"; }
+      var merged = applyPending(remote.devices, snap);
+      if (remote.found && JSON.stringify(merged) === JSON.stringify(applyPending(remote.devices, { put: {}, del: [] }))) {
+        commitSync(merged, remote.updated, snap);
+        return "ok";
       }
-      var w = await writeRemote(v, merged, remote.updated);
-      if (w.status === 200) { save(K.version, w.data.updated); renderDevices(); return; }
+      var w = await writeRemote(v, merged, remote.found ? remote.updated : 0);
+      if (!live()) return "stale";
+      if (w.status === 200) { commitSync(merged, w.data.updated, snap); return "ok"; }
+      if (w.status === 404 && !opts.create) { vaultGone(); return "gone"; }
       if (w.status !== 409) throw new Error("vault write " + w.status);
     }
+    throw new Error("vault keeps changing");
+  }
+  // The vault now holds merged: drop the changes it includes, keep any
+  // made while the request was out, and show the result.
+  function commitSync(merged, version, snap) {
+    var p = pending();
+    Object.keys(snap.put).forEach(function (id) {
+      if (p.put[id] && JSON.stringify(p.put[id]) === JSON.stringify(snap.put[id])) delete p.put[id];
+    });
+    p.del = p.del.filter(function (id) { return snap.del.indexOf(id) < 0; });
+    setPending(p);
+    setLocalDevices(applyPending(merged, p));
+    save(K.version, version);
+  }
+  function signOutLocally(keepDevices) {
+    generation++;
+    save(K.account, null); save(K.version, null); save(K.pending, null);
+    if (!keepDevices) save(K.vault, null);
+    syncState = "saved";
+  }
+  function vaultGone() {
+    signOutLocally(true);
+    renderAccount(); renderDevices();
+    say("dev-status", t.dev_vault_gone, true);
   }
 
   function addDevice(d) {
     if (!validDevice(d)) return false;
     setLocalDevices(mergeDevices(localDevices(), [d]));
-    sync();
+    if (load(K.account, null)) {
+      var p = pending();
+      p.put[d.id] = cleanDevice(d);
+      p.del = p.del.filter(function (id) { return id !== d.id; });
+      setPending(p);
+      sync();
+    }
     renderDevices();
     return true;
   }
   function removeDevice(id) {
     setLocalDevices(localDevices().filter(function (d) { return d.id !== id; }));
-    sync([id]);
+    if (load(K.account, null)) {
+      var p = pending();
+      delete p.put[id];
+      if (p.del.indexOf(id) < 0) p.del.push(id);
+      setPending(p);
+      sync();
+    }
     renderDevices();
   }
 
@@ -545,16 +706,32 @@
   window.addEventListener("popstate", function () { show(ROUTES[location.pathname] || "devices", false); });
 
   // ----------------------------------------------- going to a device
-  // Before leaving for a device, remember its origin, so the "#add="
-  // that comes back from it is accepted without asking.
-  function expect(url) {
-    var list = (session("zd.expect") || []).filter(function (e) { return Date.now() - e.at < 30 * 60 * 1000; });
-    list.push({ origin: new URL(url).origin, at: Date.now() });
-    session("zd.expect", list);
+  // Before leaving for a device after a code or claim sign-in, remember
+  // that one visit: the device's origin and its id (from the name). The
+  // "#add=" that comes back is accepted without asking only if it matches
+  // a remembered visit, within 10 minutes, once; the record is then gone.
+  // Anything else asks first.
+  var EXPECT_FOR = 10 * 60 * 1000;
+  function deviceIdOf(url) {
+    // <label>.<id>.<domain> or <id>.<domain>; a dashed address label is
+    // never 12 base32 characters.
+    var labels = new URL(url).hostname.split(".");
+    for (var i = 0; i < Math.min(2, labels.length); i++) if (/^[a-z2-7]{12}$/.test(labels[i])) return labels[i];
+    return "";
   }
-  function expected(url) {
-    var o = new URL(url).origin;
-    return (session("zd.expect") || []).some(function (e) { return e.origin === o && Date.now() - e.at < 30 * 60 * 1000; });
+  function expect(url) {
+    var list = (session("zd.expect") || []).filter(function (e) { return Date.now() - e.at < EXPECT_FOR; });
+    list.push({ origin: new URL(url).origin, id: deviceIdOf(url), at: Date.now() });
+    session("zd.expect", list.slice(-8));
+  }
+  function takeExpected(d) {
+    var o = new URL(d.url).origin, id = deviceIdOf(d.url);
+    var list = (session("zd.expect") || []).filter(function (e) { return Date.now() - e.at < EXPECT_FOR; });
+    var i = -1;
+    if (id && id === d.id) list.forEach(function (e, n) { if (i < 0 && e.origin === o && e.id === id) i = n; });
+    if (i >= 0) list.splice(i, 1);
+    session("zd.expect", list);
+    return i >= 0;
   }
   function decryptTarget(encKey, blob) {
     return open(encKey, unb64url(blob)).then(function (plain) {
@@ -603,38 +780,120 @@
     $("dev-connect").hidden = list.length < 2;
     $("dev-connect-note").hidden = list.length < 2;
     var signed = !!load(K.account, null);
-    $("dev-store-text").textContent = signed ? t.dev_synced : t.dev_local;
+    var state = !signed ? "local" : syncState === "saving" ? "saving" : syncState === "failed" || hasPending() ? "failed" : "saved";
+    var text = { local: t.dev_local, saving: t.dev_saving, failed: t.dev_unsynced, saved: t.dev_synced }[state];
+    $("dev-store-text").textContent = storageBroken ? t.dev_nostore : text;
     $("dev-store-link").textContent = signed ? t.dev_synced_link : t.dev_local_link;
-    $("dev-store").hidden = list.length === 0 && !signed;
+    $("dev-store-link").hidden = state === "failed";
+    $("dev-store-retry").hidden = state !== "failed";
+    $("dev-store").hidden = list.length === 0 && !signed && !storageBroken;
+    $("dev-store").setAttribute("data-state", storageBroken ? "nostore" : state);
   }
+  $("dev-store-retry").addEventListener("click", function () { sync(); });
   onShow.devices = renderDevices;
 
-  // Connect them: visit each device in turn with the others as peers.
+  // Connect them: visit each device with the others as peers. A device
+  // takes at most 16 peers per link and at most 16 KiB of JSON, and
+  // tokens of at most 256 characters (agent/https_api.go), so the peers
+  // go in batches; each batch is one visit and its results are kept.
+  var LINK_MAX_PEERS = 16, LINK_MAX_JSON = 16000, LINK_MAX_TOKEN = 256;
+  function peerEntry(d) { return { id: d.id, name: d.name, url: d.url, token: d.token, public: !!d.public }; }
+  function linkJSON(a, peers) {
+    return JSON.stringify({ v: 1, token: a.token, peers: peers.map(peerEntry), return: location.origin + "/" });
+  }
+  function linkBytes(a, peers) { return enc.encode(linkJSON(a, peers)).length; }
+  // planLinks returns {jobs: [{target, peers: [ids]}], skipped}.
+  function planLinks(targets, peersOf) {
+    var jobs = [], skipped = 0;
+    targets.forEach(function (a) {
+      var peers = peersOf(a);
+      if (a.token.length > LINK_MAX_TOKEN) { skipped += peers.length; return; }
+      var batch = [];
+      var flush = function () { if (batch.length) jobs.push({ target: a.id, peers: batch.map(function (p) { return p.id; }) }); batch = []; };
+      peers.forEach(function (p) {
+        if (p.token.length > LINK_MAX_TOKEN || linkBytes(a, [p]) > LINK_MAX_JSON) { skipped++; return; }
+        var next = batch.concat([p]);
+        if (next.length > LINK_MAX_PEERS || linkBytes(a, next) > LINK_MAX_JSON) { flush(); batch = [p]; } else batch = next;
+      });
+      flush();
+    });
+    return { jobs: jobs, skipped: skipped };
+  }
+  function startLinks(plan) {
+    session("zd.connect", { jobs: plan.jobs, current: null, added: 0, skipped: plan.skipped, results: [] });
+    connectNext();
+  }
   $("dev-connect").addEventListener("click", function () {
     var list = localDevices();
     if (list.length < 2) return;
-    session("zd.connect", { queue: list.map(function (d) { return d.id; }), added: 0, skipped: 0 });
-    connectNext();
+    startLinks(planLinks(list, function (a) { return list.filter(function (d) { return d.id !== a.id; }); }));
   });
   function connectNext() {
     var st = session("zd.connect");
-    if (!st) return;
+    if (!st || !Array.isArray(st.jobs)) return;
     var list = localDevices();
-    var id = st.queue.shift();
-    var a = list.filter(function (d) { return d.id === id; })[0];
-    if (!a) {
-      session("zd.connect", null);
-      if (st.added === 0) say("dev-status", t.dev_connect_none, true);
-      else say("dev-status", st.skipped ? fmt(t.dev_connect_partial, { n: st.skipped }) : t.dev_connect_done);
+    var byId = {};
+    list.forEach(function (d) { byId[d.id] = d; });
+    while (st.jobs.length) {
+      var job = st.jobs.shift();
+      var a = byId[job.target];
+      var peers = (job.peers || []).map(function (id) { return byId[id]; }).filter(Boolean);
+      st.skipped += (job.peers || []).length - peers.length;
+      if (!a) { st.skipped += peers.length; continue; }
+      if (!peers.length) continue;
+      st.current = { target: a.id, peers: peers.map(function (p) { return p.id; }) };
+      session("zd.connect", st);
+      say("dev-status", fmt(t.dev_connecting, { name: a.name }));
+      location.assign(a.url + "q/connect#c=" + b64url(enc.encode(linkJSON(a, peers))));
       return;
     }
-    session("zd.connect", st);
-    var peers = list.filter(function (d) { return d.id !== a.id; }).map(function (d) {
-      return { id: d.id, name: d.name, url: d.url, token: d.token, public: !!d.public };
+    session("zd.connect", null);
+    if (st.added === 0) say("dev-status", t.dev_connect_none, true);
+    else say("dev-status", st.skipped ? fmt(t.dev_connect_partial, { n: st.skipped }) : t.dev_connect_done);
+  }
+  function linkedBack(res) {
+    var st = session("zd.connect");
+    if (!st || !st.current) return; // not a visit this tab started
+    var cur = st.current;
+    st.current = null;
+    var got = res && res.id === cur.target && Array.isArray(res.results) ? res.results : null;
+    var seen = {};
+    if (got) got.forEach(function (x) {
+      if (!x || cur.peers.indexOf(x.id) < 0 || seen[x.id]) return;
+      seen[x.id] = true;
+      if (x.added) st.added++; else st.skipped++;
     });
-    var c = { v: 1, token: a.token, peers: peers, return: location.origin + "/" };
-    say("dev-status", fmt(t.dev_connecting, { name: a.name }));
-    location.assign(a.url + "q/connect#c=" + b64url(enc.encode(JSON.stringify(c))));
+    st.skipped += cur.peers.filter(function (id) { return !seen[id]; }).length;
+    st.results.push({ target: cur.target, results: got || [] });
+    session("zd.connect", st);
+    connectNext();
+  }
+
+  // A device's Settings › Devices › Found on this network › Connect, opened
+  // from here, sends "#connect=" with its own id and the found device's.
+  // This browser holds both tokens; with either missing, the user adds
+  // that device first with its sign-in code, and the link follows.
+  var PENDING_LINK_FOR = 30 * 60 * 1000;
+  async function connectPair(aId, peerId) {
+    var list = localDevices();
+    var a = list.filter(function (d) { return d.id === aId; })[0];
+    var b = list.filter(function (d) { return d.id === peerId; })[0];
+    if (!a || !b) {
+      session("zd.link", { id: aId, peer: peerId, at: Date.now() });
+      var go = await ask({ title: t.dev_link_missing_title, text: t.dev_link_missing_text, ok: t.dev_link_missing_go, cancel: t.not_now });
+      if (go) show("code", true);
+      return;
+    }
+    session("zd.link", null);
+    // The fragment is not authenticated: any page can send it, so ask.
+    if (!(await ask({ title: fmt(t.dev_link_title, { name: a.name, peer: b.name }), text: fmt(t.dev_link_text, { name: a.name, peer: b.name }), ok: t.dev_link_go, cancel: t.not_now }))) return;
+    startLinks(planLinks([a], function () { return [b]; }));
+  }
+  function resumePendingLink() {
+    var p = session("zd.link");
+    if (!p || Date.now() - p.at > PENDING_LINK_FOR) { session("zd.link", null); return; }
+    var ids = localDevices().map(function (d) { return d.id; });
+    if (ids.indexOf(p.id) >= 0 && ids.indexOf(p.peer) >= 0) connectPair(p.id, p.peer);
   }
 
   // ------------------------------------------------------ add a device
@@ -663,55 +922,88 @@
     return c;
   }
   function shellQuote(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
+  // The issuing service of this deployment. Under zerodesk.cc devices use
+  // it by default; any other domain is someone's own issuing server, and
+  // every device set up from here must be told to use it.
+  var DEPLOY_DOMAIN = (document.querySelector('meta[name="zd-domain"]') || {}).content || "zerodesk.cc";
+  var OWN_SERVER = DEPLOY_DOMAIN !== "zerodesk.cc";
+  function options() { return { ts: $("opt-ts").value.trim(), cf: $("opt-cf").value.trim() }; }
   function installCommand(claim) {
     var cmd = "curl -fsSL https://" + location.host + "/install | sudo sh -s -- --claim " + group(claim.code);
-    var ts = $("opt-ts").value.trim(), cf = $("opt-cf").value.trim();
-    if (ts) cmd += " --tailscale-authkey " + shellQuote(ts);
-    if (cf) cmd += " --cloudflare-tunnel-token " + shellQuote(cf);
+    if (OWN_SERVER) cmd += " --https=server --cert-server " + shellQuote(location.origin);
+    var o = options();
+    if (o.ts) cmd += " --tailscale-authkey " + shellQuote(o.ts);
+    if (o.cf) cmd += " --cloudflare-tunnel-token " + shellQuote(o.cf);
     return cmd;
   }
-  function optionsValid() {
-    var ts = $("opt-ts").value.trim(), cf = $("opt-cf").value.trim();
-    if (ts && !/^tskey-[A-Za-z0-9_-]+$/.test(ts)) return t.opt_bad_ts;
-    if (cf && !/^[A-Za-z0-9._=+\/-]{20,4096}$/.test(cf)) return t.opt_bad_cf;
-    return "";
+  function piFile(claim) {
+    var lines = ["# ZeroDesk first boot. Read once, then deleted.", "claim=" + group(claim.code)];
+    if (OWN_SERVER) lines.push("https=server", "cert_server=" + location.origin);
+    var o = options();
+    if (o.ts) lines.push("tailscale_authkey=" + o.ts);
+    if (o.cf) lines.push("cloudflare_tunnel_token=" + o.cf);
+    return lines.join("\n") + "\n";
+  }
+  // Each filled-in option is checked on its own; nothing is dropped
+  // silently: a wrong one blocks the command, the prompt and the file.
+  function optionProblems() {
+    var o = options(), out = [];
+    var tsBad = !!o.ts && !/^tskey-[A-Za-z0-9_-]+$/.test(o.ts);
+    var cfBad = !!o.cf && !/^[A-Za-z0-9._=+\/-]{20,4096}$/.test(o.cf);
+    $("opt-ts").setAttribute("aria-invalid", String(tsBad));
+    $("opt-cf").setAttribute("aria-invalid", String(cfBad));
+    if (tsBad) out.push(t.opt_bad_ts);
+    if (cfBad) out.push(t.opt_bad_cf);
+    return out.join(" ");
   }
   function renderCommand() {
+    var problem = optionProblems();
+    var st = $("opt-status");
+    st.textContent = problem || " ";
+    st.hidden = addType !== "pi"; // the Linux command shows the problem itself
+    st.classList.toggle("hidden", !problem);
+    $("pi-download").disabled = !!problem;
+    renderPromptButton();
     var c = currentClaim();
     if (!c) return;
-    var problem = optionsValid();
     $("install-cmd").textContent = problem ? problem : installCommand(c);
     $("copy-cmd").disabled = !!problem;
   }
   ["opt-ts", "opt-cf"].forEach(function (id) { $(id).addEventListener("input", renderCommand); });
-  $("copy-cmd").addEventListener("click", function () { copyText(installCommand(currentClaim()), this); });
+  $("copy-cmd").addEventListener("click", function () { var c = currentClaim(); if (c && !optionProblems()) copyText(installCommand(c), this); });
   // The prompt needs the device's SSH address: the agent runs on the
   // user's computer and must install on the device, never locally.
   var SSH_ADDRESS = /^([A-Za-z0-9._-]+@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?$/;
   $("agent-host").placeholder = t.agent_host_example;
-  function renderPromptButton() { $("copy-prompt").disabled = !SSH_ADDRESS.test($("agent-host").value.trim()); }
+  function renderPromptButton() { $("copy-prompt").disabled = !SSH_ADDRESS.test($("agent-host").value.trim()) || !!optionProblems(); }
   $("agent-host").addEventListener("input", renderPromptButton);
-  renderPromptButton();
+  function agentPrompt(host, claim) {
+    var text = fmt(t.agent_prompt, { host: host, base: location.origin, claim: group(claim.code) });
+    if (OWN_SERVER) text += fmt(t.agent_mode, { server: location.origin });
+    // The secrets themselves stay out of the prompt; the agent asks for
+    // them when it runs the one install command.
+    var o = options();
+    if (o.ts) text += fmt(t.agent_secret, { what: t.agent_ts, flag: "--tailscale-authkey" });
+    if (o.cf) text += fmt(t.agent_secret, { what: t.agent_cf, flag: "--cloudflare-tunnel-token" });
+    return text;
+  }
   $("copy-prompt").addEventListener("click", function () {
     var c = currentClaim();
     var host = $("agent-host").value.trim();
-    if (!c || !SSH_ADDRESS.test(host)) return;
-    copyText(fmt(t.agent_prompt, { host: host, base: location.origin, claim: group(c.code) }), this);
+    if (!c || !SSH_ADDRESS.test(host) || optionProblems()) return;
+    copyText(agentPrompt(host, c), this);
   });
   $("pi-download").addEventListener("click", function () {
     var c = currentClaim();
-    if (!c) return;
-    var lines = ["# ZeroDesk first boot. Read once, then deleted.", "claim=" + group(c.code)];
-    var ts = $("opt-ts").value.trim(), cf = $("opt-cf").value.trim();
-    if (ts && !optionsValid()) lines.push("tailscale_authkey=" + ts);
-    if (cf && !optionsValid()) lines.push("cloudflare_tunnel_token=" + cf);
-    var url = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/plain" }));
+    if (!c || optionProblems()) return;
+    var url = URL.createObjectURL(new Blob([piFile(c)], { type: "text/plain" }));
     var a = document.createElement("a");
     a.href = url; a.download = "zerodesk.txt";
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   });
 
+  renderPromptButton();
   function chooseType(type, keepClaim) {
     addType = type;
     document.querySelectorAll(".type").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-type") === type)); });
@@ -871,19 +1163,25 @@
     var v = await deriveVault(key);
     var remote = await readRemote(v);
     if (requireExisting && !remote.found) return "empty";
-    save(K.account, normalize(key));
-    await sync();
-    return "ok";
+    // This browser's list goes into the account: the user asked for it.
+    generation++;
+    save(K.account, normalize(key)); save(K.version, null);
+    markAllPending();
+    var r;
+    try { r = await sync(); } catch (e) { return "failed"; }
+    return r === "ok" ? "ok" : r === "gone" ? "empty" : "failed";
   }
 
   $("acc-create").addEventListener("click", async function () {
     var key = crockford(randomBytes(15));
     try {
-      save(K.account, key);
-      await sync();
-      if (!load(K.version, 0)) throw new Error("not saved");
+      generation++;
+      save(K.account, key); save(K.version, null);
+      markAllPending();
+      if ((await sync({ create: true })) !== "ok" || !load(K.version, 0)) throw new Error("not saved");
     } catch (e) {
-      save(K.account, null);
+      signOutLocally(true);
+      renderDevices();
       say("acc-status", t.error, true);
       return;
     }
@@ -901,25 +1199,28 @@
       if (r === "empty") { say("acc-status", t.acc_key_empty, true); return; }
       $("acc-key").value = "";
       renderAccount();
-      say("acc-status", t.acc_signed_in);
+      say("acc-status", r === "ok" ? t.acc_signed_in : t.error, r !== "ok");
     } catch (e) {
       say("acc-status", t.acc_key_bad, true);
     }
   });
 
   $("acc-signout").addEventListener("click", async function () {
-    if (!(await ask({ title: t.acc_signout_title, text: t.acc_signout_text, ok: t.acc_signout }))) return;
-    save(K.account, null); save(K.version, null); save(K.vault, null);
+    var unsaved = hasPending() || syncState !== "saved";
+    if (!(await ask({ title: t.acc_signout_title, text: unsaved ? t.acc_signout_unsynced : t.acc_signout_text, ok: t.acc_signout }))) return;
+    signOutLocally(false);
     renderAccount(); renderDevices();
   });
   $("acc-delete").addEventListener("click", async function () {
-    if (!(await ask({ title: t.acc_delete_title, text: t.acc_delete_text, ok: t.acc_delete_go }))) return;
+    if (!(await ask({ title: t.acc_delete_title, text: fmt(t.acc_delete_text, { site: location.host }), ok: t.acc_delete_go }))) return;
     var key = load(K.account, null);
     if (!key) return;
+    generation++; // a sync still under way must not write the vault back
     var v = await deriveVault(key);
-    var r = await api("DELETE", "/v1/vaults/" + v.id, undefined, vaultHeaders(v));
-    if (r.status !== 204 && r.status !== 404) { say("acc-status", t.error, true); return; }
-    save(K.account, null); save(K.version, null); save(K.vault, null);
+    var r;
+    try { r = await api("DELETE", "/v1/vaults/" + v.id, undefined, vaultHeaders(v)); } catch (e) { r = { status: 0 }; }
+    if (r.status !== 204 && r.status !== 404) { say("acc-status", t.error, true); sync(); return; }
+    signOutLocally(false);
     renderAccount(); renderDevices();
     say("acc-status", t.acc_deleted);
   });
@@ -1014,9 +1315,9 @@
       var wk = await hkdf(out, "zerodesk.cc/v1/wrap", 32);
       var key = dec.decode(await open(wk, unb64url(f.data.wrapped)));
       if ((await deriveVault(key)).id !== f.data.vault_id) throw new Error("vault mismatch");
-      await signInWithKey(key, false);
+      var signed = await signInWithKey(key, false);
       renderAccount();
-      say("acc-status", t.acc_signed_in);
+      say("acc-status", signed === "ok" ? t.acc_signed_in : signed === "empty" ? t.acc_key_empty : t.error, signed !== "ok");
     } catch (e) {
       say("acc-status", t.acc_passkey_fail, true);
     }
@@ -1045,9 +1346,9 @@
           if (g.status === 200) {
             var key = await linkOpen(kp.privateKey, slot, g.data.blob);
             $("acc-link-panel").hidden = true;
-            await signInWithKey(key, false);
+            var signed = await signInWithKey(key, false);
             renderAccount();
-            say("acc-status", t.acc_link_done);
+            say("acc-status", signed === "ok" ? t.acc_link_done : signed === "empty" ? t.acc_key_empty : t.error, signed !== "ok");
             return;
           }
         } catch (e) { /* keep waiting */ }
@@ -1111,28 +1412,40 @@
       try { d = JSON.parse(dec.decode(unb64url(h.slice(5)))); } catch (e) { return; }
       if (!d || d.v !== 1 || !validDevice(d)) return;
       var host = new URL(d.url).host;
-      if (!expected(d.url)) {
-        var yes = await ask({ title: t.dev_confirm_title, text: fmt(t.dev_confirm_text, { name: d.name || d.id, host: host }), ok: t.add, cancel: t.not_now });
+      var old = localDevices().filter(function (x) { return x.id === d.id; })[0];
+      var changes = old && (old.token !== d.token || old.url !== cleanDevice(d).url);
+      // Consume the remembered visit either way, so it is never reused.
+      var wanted = takeExpected(d);
+      if (!wanted || changes) {
+        var title = old ? fmt(t.dev_update_title, { name: old.name }) : t.dev_confirm_title;
+        var yes = await ask({ title: title, text: fmt(t.dev_confirm_text, { name: d.name || d.id, host: host }), ok: old ? t.ok : t.add, cancel: t.not_now });
         if (!yes) return;
       }
       if (addDevice(d)) say("dev-status", fmt(t.dev_added, { name: d.name || d.id }));
+      resumePendingLink();
       return;
     }
     if (h.indexOf("#linked=") === 0) {
       history.replaceState(null, "", location.pathname);
       var res;
       try { res = JSON.parse(dec.decode(unb64url(h.slice(8)))); } catch (e) { res = null; }
-      var st = session("zd.connect");
-      if (st && res && Array.isArray(res.results)) {
-        res.results.forEach(function (x) { if (x && x.added) st.added++; else st.skipped++; });
-        session("zd.connect", st);
-      }
-      connectNext();
+      linkedBack(res);
+      return;
+    }
+    if (h.indexOf("#connect=") === 0) {
+      history.replaceState(null, "", location.pathname);
+      var c;
+      try { c = JSON.parse(dec.decode(unb64url(h.slice(9)))); } catch (e) { return; }
+      var idRe = /^[a-z2-7]{12}$/;
+      if (!c || c.v !== 1 || !idRe.test(String(c.id)) || !idRe.test(String(c.peer)) || c.id === c.peer) return;
+      connectPair(c.id, c.peer);
     }
   }
 
   // ------------------------------------------------------------- start
   show(ROUTES[location.pathname] || "devices", false);
   handleIncoming();
+  // A device can also send the fragment to a zerodesk.cc tab already open.
+  window.addEventListener("hashchange", handleIncoming);
   sync();
 })();

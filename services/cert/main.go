@@ -148,6 +148,7 @@ func run(configPath string, log *slog.Logger) error {
 		IPHeader:     cfg.IPHeader,
 		IssueTimeout: cfg.IssueTimeout,
 		InstallURL:   cfg.InstallURL,
+		IssuerID:     cfg.ACMEDirectory,
 		Log:          log,
 	}
 	srv.init()
