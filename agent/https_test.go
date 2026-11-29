@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -722,10 +723,12 @@ type fakeService struct {
 	certErr   error
 	deleteErr error
 	reachable *bool
-	public    bool                 // answer with the apex name, as for a device holding a public address
-	probe     func(puts int) *bool // the reachability answer to the n-th report, when set
-	seen      string               // the source address the service says it saw
-	ports     []int                // the port of every report, in order
+	public    bool                  // answer with the apex name, as for a device holding a public address
+	probe     func(puts int) *bool  // the reachability answer to the n-th report, when set
+	seen      string                // the source address the service says it saw
+	seenAt    func(puts int) string // the source address of the n-th report, when set
+	ports     []int                 // the port of every report, in order
+	onDelete  func()                // runs at every Delete
 }
 
 func (f *fakeService) Register(context.Context) (string, string, error) {
@@ -747,6 +750,9 @@ func (f *fakeService) PutAddresses(_ context.Context, id, _ string, addrs []stri
 		names[a] = addrLabel(netip.MustParseAddr(a)) + "." + id + ".zerodesk.test"
 	}
 	ans := addressReply{Names: names, Reachable: f.reachable, Seen: f.seen}
+	if f.seenAt != nil {
+		ans.Seen = f.seenAt(f.puts)
+	}
 	if f.public {
 		ans.Public = id + ".zerodesk.test"
 	}
@@ -771,6 +777,9 @@ func (f *fakeService) Delete(context.Context, string, string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deletes++
+	if f.onDelete != nil {
+		f.onDelete()
+	}
 	return f.deleteErr
 }
 
@@ -981,10 +990,22 @@ type fakeDomain struct {
 	last   []dnsRecord
 }
 
-func (f *fakeDomain) SyncRecords(_ context.Context, _, _ string, want []dnsRecord) error {
+func (f *fakeDomain) SyncRecords(_ context.Context, _, domain string, want []dnsRecord) (dnsZone, error) {
 	f.syncs++
 	f.last = want
-	return nil
+	return fakeZone(domain), nil
+}
+
+func (f *fakeDomain) RemoveRecords(_ context.Context, zone, _, domain string) (dnsZone, int, error) {
+	f.syncs++
+	n := len(f.last)
+	f.last = nil
+	return fakeZone(domain), n, nil
+}
+
+// fakeZone is the zone a fake domain service keeps domain's records in.
+func fakeZone(domain string) dnsZone {
+	return dnsZone{ID: fmt.Sprintf("%032x", len(domain)), Name: domain}
 }
 
 func (f *fakeDomain) Issue(_ context.Context, csr string) ([]byte, error) {
@@ -994,11 +1015,11 @@ func (f *fakeDomain) Issue(_ context.Context, csr string) ([]byte, error) {
 }
 
 func TestDomainRecordsApexOnlyForPublic(t *testing.T) {
-	names, pub, _, recs := domainRecords("abcdefghijkl", "home.example.com", []netip.Addr{netip.MustParseAddr("192.168.1.2"), netip.MustParseAddr("203.0.113.9")}, netip.Addr{})
+	names, pub, _, recs := domainRecords("abcdefghijkl", "home.example.com", []netip.Addr{netip.MustParseAddr("192.168.1.2"), netip.MustParseAddr("203.0.113.9")}, netip.Addr{}, 8686, 0)
 	if pub != "abcdefghijkl.home.example.com" || names["192.168.1.2"] != "192-168-1-2.abcdefghijkl.home.example.com" || len(recs) != 3 {
 		t.Fatalf("%v %s %v", names, pub, recs)
 	}
-	_, pub, _, recs = domainRecords("abcdefghijkl", "home.example.com", []netip.Addr{netip.MustParseAddr("192.168.1.2")}, netip.Addr{})
+	_, pub, _, recs = domainRecords("abcdefghijkl", "home.example.com", []netip.Addr{netip.MustParseAddr("192.168.1.2")}, netip.Addr{}, 8686, 0)
 	if pub != "" || len(recs) != 1 {
 		t.Fatal("apex for a private-only device")
 	}

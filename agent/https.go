@@ -89,6 +89,9 @@ type httpsIdentity struct {
 	// domain uses it, whatever replaced the token file since (the
 	// installer writes the file directly).
 	Token string `json:"token,omitempty"`
+	// Zone (own domain mode) is the ID of the DNS zone the device's records
+	// were last written to; their removal checks that zone and no other.
+	Zone string `json:"zone,omitempty"`
 }
 
 // httpsReport is state.json: the last address report and its answer.
@@ -719,6 +722,12 @@ func (m *httpsManager) step(ctx context.Context) time.Duration {
 	}
 	_, _, _ = m.runCleanups(ctx, m.now(), false)
 	m.answerApplyRequest(ctx)
+	if loadHTTPSSettings(m.dir) != set {
+		// a newer change was saved (and perhaps applied, removing this
+		// round's identity): this round ends, the next one starts from it
+		m.wake()
+		return addrPollEvery
+	}
 	now := m.now()
 	if set.Mode == httpsModeOff {
 		m.setErr(nil)
@@ -734,6 +743,10 @@ func (m *httpsManager) step(ctx context.Context) time.Duration {
 		err = m.stepDomain(ctx, set, now)
 	} else {
 		err = m.stepService(ctx, set, now)
+	}
+	if errors.Is(err, errSuperseded) {
+		m.wake()
+		return addrPollEvery
 	}
 	m.setErr(err)
 	if err != nil {
@@ -802,17 +815,25 @@ func (m *httpsManager) stepService(ctx context.Context, set httpsSettings, now t
 	svc := m.newService(base)
 	id, ok := m.identity()
 	if !ok || id.Server != base || id.Secret == "" {
-		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		devID, secret, err := svc.Register(rctx)
-		cancel()
+		// registered only while set is still the saved setting, and stored
+		// before a change can look for the identity to remove (https_round.go)
+		err := m.whileCurrent(set, func() error {
+			rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			devID, secret, err := svc.Register(rctx)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("register: %w", err)
+			}
+			id = httpsIdentity{ID: devID, Secret: secret, Server: base}
+			if err := saveJSON(filepath.Join(m.dir, "device.json"), id); err != nil {
+				return err
+			}
+			_ = os.Remove(filepath.Join(m.dir, "cert.pem")) // for the old id
+			return nil
+		})
 		if err != nil {
-			return fmt.Errorf("register: %w", err)
-		}
-		id = httpsIdentity{ID: devID, Secret: secret, Server: base}
-		if err := saveJSON(filepath.Join(m.dir, "device.json"), id); err != nil {
 			return err
 		}
-		_ = os.Remove(filepath.Join(m.dir, "cert.pem")) // for the old id
 		log.Printf("https: registered with %s", base)
 	}
 	list, port, publicPort, wan := m.reportPlan()
@@ -829,7 +850,7 @@ func (m *httpsManager) stepService(ctx context.Context, set httpsSettings, now t
 		return nil // no names yet: nothing to certify
 	}
 	before := m.cert.Load()
-	err := m.ensureCert(now, id.ID, rep.Domain, func(csr string) ([]byte, error) {
+	err := m.ensureCert(set, now, id.ID, rep.Domain, func(csr string) ([]byte, error) {
 		cctx, cancel := context.WithTimeout(ctx, 150*time.Second)
 		defer cancel()
 		chain, _, err := svc.Certificate(cctx, id.ID, id.Secret, csr)
@@ -846,11 +867,16 @@ func (m *httpsManager) stepService(ctx context.Context, set httpsSettings, now t
 
 // putAddresses reports addrs and stores the answer in state.json. The
 // service checks the public name's port at the address the request came
-// from: the router's external port for the forwarded address (mapped),
-// ZeroDesk's own for the device's own addresses. Which one the request
-// comes from is known once the service said so (Seen): the last answer's
-// guides the first try, and an answer that shows the check ran at the other
-// address's port is asked again with the right one.
+// from (Seen): the router's external port for the forwarded address
+// (mapped), ZeroDesk's own for the device's own addresses. Which one the
+// request comes from is known once the service said so: the last answer's
+// guides the first try, and an answer that shows the check ran at the
+// other address's port is asked again with the right one, a few times
+// while the device's way out keeps changing. A check that still ran at
+// the wrong port is not kept: reachability stays unknown, it is never
+// recorded for the URL of the address that was seen.
+//
+// It reports only while set is still the saved setting (https_round.go).
 func (m *httpsManager) putAddresses(ctx context.Context, svc certService, set httpsSettings, id httpsIdentity, addrs []string, port, publicPort int, mapped string, prev httpsReport, now time.Time) (httpsReport, error) {
 	plan := httpsReport{Port: port, PublicPort: publicPort, Mapped: mapped}
 	checked := port
@@ -860,54 +886,77 @@ func (m *httpsManager) putAddresses(ctx context.Context, svc certService, set ht
 	if prev.Seen != "" && slices.Contains(addrs, prev.Seen) {
 		checked = plan.portOf(prev.Seen)
 	}
-	rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	ans, err := svc.PutAddresses(rctx, id.ID, id.Secret, addrs, checked)
-	if err == nil && ans.Public != "" && slices.Contains(addrs, ans.Seen) && plan.portOf(ans.Seen) != checked {
-		checked = plan.portOf(ans.Seen)
-		ans, err = svc.PutAddresses(rctx, id.ID, id.Secret, addrs, checked)
-	}
-	cancel()
-	if apiStatus(err) == 401 {
-		// the service no longer knows this device (removed after 180
-		// days, or its data was reset): register again next time
-		_ = os.Remove(filepath.Join(m.dir, "device.json"))
-		return prev, errors.New("the issuing service no longer knows this device; registering again")
-	}
+	var rep httpsReport
+	err := m.whileCurrent(set, func() error {
+		rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		var ans addressReply
+		var err error
+		for try := 1; ; try++ {
+			ans, err = svc.PutAddresses(rctx, id.ID, id.Secret, addrs, checked)
+			if err != nil || !seenKnown(ans, addrs) || plan.portOf(ans.Seen) == checked || try == maxPortTries {
+				break // checked stays the port this answer was checked at
+			}
+			checked = plan.portOf(ans.Seen)
+		}
+		if apiStatus(err) == 401 {
+			// the service no longer knows this device (removed after 180
+			// days, or its data was reset): register again next time
+			_ = os.Remove(filepath.Join(m.dir, "device.json"))
+			return errors.New("the issuing service no longer knows this device; registering again")
+		}
+		if err != nil {
+			return fmt.Errorf("addresses: %w", err)
+		}
+		names := make([]string, 0, len(ans.Names)+1)
+		for _, n := range ans.Names {
+			names = append(names, n)
+		}
+		names = append(names, ans.Public)
+		domain := domainFromNames(id.ID, names...)
+		if domain == "" && set.Mode == httpsModeZeroDesk && set.apiBase() == defaultCertServer {
+			domain = defaultDomain
+		}
+		if domain == "" {
+			domain = prev.Domain
+		}
+		reachable := ans.Reachable
+		switch {
+		case m.cert.Load() == nil:
+			// without a certificate the check cannot tell an open port from
+			// a closed one: unknown until it runs again with TLS served
+			reachable = nil
+		case seenKnown(ans, addrs) && plan.portOf(ans.Seen) != checked:
+			// checked at another address's port: says nothing about this one
+			reachable = nil
+		}
+		publicAt := ""
+		if seenKnown(ans, addrs) {
+			publicAt = ans.Seen // the service points the public name at the address it saw
+		}
+		rep = httpsReport{ID: id.ID, Domain: domain, Names: ans.Names, Public: ans.Public, Reachable: reachable, Seen: ans.Seen, Addresses: addrs, Port: port, PublicPort: publicPort, Mapped: mapped, PublicAt: publicAt, ReportedAt: now}
+		return saveJSON(filepath.Join(m.dir, "state.json"), rep)
+	})
 	if err != nil {
-		return prev, fmt.Errorf("addresses: %w", err)
-	}
-	names := make([]string, 0, len(ans.Names)+1)
-	for _, n := range ans.Names {
-		names = append(names, n)
-	}
-	names = append(names, ans.Public)
-	domain := domainFromNames(id.ID, names...)
-	if domain == "" && set.Mode == httpsModeZeroDesk && set.apiBase() == defaultCertServer {
-		domain = defaultDomain
-	}
-	if domain == "" {
-		domain = prev.Domain
-	}
-	reachable := ans.Reachable
-	if m.cert.Load() == nil {
-		// without a certificate the check cannot tell an open port from a
-		// closed one: unknown until it runs again with TLS served
-		reachable = nil
-	}
-	publicAt := ""
-	if ans.Public != "" && slices.Contains(addrs, ans.Seen) {
-		publicAt = ans.Seen // the service points the public name at the address it saw
-	}
-	rep := httpsReport{ID: id.ID, Domain: domain, Names: ans.Names, Public: ans.Public, Reachable: reachable, Seen: ans.Seen, Addresses: addrs, Port: port, PublicPort: publicPort, Mapped: mapped, PublicAt: publicAt, ReportedAt: now}
-	if err := saveJSON(filepath.Join(m.dir, "state.json"), rep); err != nil {
 		return prev, err
 	}
 	m.changed()
 	return rep, nil
 }
 
-// ensureCert asks for a certificate when needCert says so, through issue.
-func (m *httpsManager) ensureCert(now time.Time, id, domain string, issue func(csrPEM string) ([]byte, error)) error {
+// maxPortTries: reports in one go while the service keeps seeing an
+// address other than the one whose port was checked.
+const maxPortTries = 3
+
+// seenKnown: the answer names the public name and the reported address the
+// service saw (and checked).
+func seenKnown(ans addressReply, addrs []string) bool {
+	return ans.Public != "" && ans.Seen != "" && slices.Contains(addrs, ans.Seen)
+}
+
+// ensureCert asks for a certificate when needCert says so, through issue,
+// and stores it while set is still the saved setting.
+func (m *httpsManager) ensureCert(set httpsSettings, now time.Time, id, domain string, issue func(csrPEM string) ([]byte, error)) error {
 	want := certNames(id, domain)
 	if !needCert(loadDiskCert(m.dir).leaf(), id, domain, now) {
 		if m.cert.Load() == nil {
@@ -943,7 +992,12 @@ func (m *httpsManager) ensureCert(now time.Time, id, domain string, issue func(c
 	if _, err := checkChain(chain, keyPEM, id, domain, m.now()); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(m.dir, "cert.pem"), chain); err != nil {
+	if err := m.whileCurrent(set, func() error {
+		if cur, ok := m.identity(); !ok || cur.ID != id {
+			return errSuperseded // the identity was removed or replaced meanwhile
+		}
+		return writeFileAtomic(filepath.Join(m.dir, "cert.pem"), chain)
+	}); err != nil {
 		return err
 	}
 	log.Printf("https: certificate for *.%s.%s", id, domain)

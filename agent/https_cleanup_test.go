@@ -33,17 +33,18 @@ type tokenDomainFor struct {
 	domain, token string
 }
 
-func (t *tokenDomainFor) SyncRecords(ctx context.Context, id, domain string, want []dnsRecord) error {
-	if want == nil {
-		t.td.mu.Lock()
-		defer t.td.mu.Unlock()
-		if t.td.fail {
-			return errors.New("Cloudflare is unreachable")
-		}
-		t.td.cleared[domain] = t.token
-		return nil
-	}
+func (t *tokenDomainFor) SyncRecords(ctx context.Context, id, domain string, want []dnsRecord) (dnsZone, error) {
 	return t.td.fd.SyncRecords(ctx, id, domain, want)
+}
+
+func (t *tokenDomainFor) RemoveRecords(_ context.Context, zone, _, domain string) (dnsZone, int, error) {
+	t.td.mu.Lock()
+	defer t.td.mu.Unlock()
+	if t.td.fail {
+		return dnsZone{}, 0, errors.New("Cloudflare is unreachable")
+	}
+	t.td.cleared[domain] = t.token
+	return fakeZone(domain), 1, nil
 }
 
 func (t *tokenDomainFor) Issue(ctx context.Context, csr string) ([]byte, error) {

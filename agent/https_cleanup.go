@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -44,7 +45,11 @@ type cleanupTask struct {
 	Server string `json:"server,omitempty"`
 	Secret string `json:"secret,omitempty"`
 	Domain string `json:"domain,omitempty"`
-	Token  string `json:"token,omitempty"`
+	// Zone: the ID of the zone the records were published in ("" in a
+	// record from before zones were kept); they are removed from that zone
+	// only, and a lookup in another zone never confirms their removal
+	Zone  string `json:"zone,omitempty"`
+	Token string `json:"token,omitempty"`
 	// AltToken: the token file's when it differs from the one the identity
 	// last used with the zone (another path may have replaced the file)
 	AltToken string    `json:"alt_token,omitempty"`
@@ -55,6 +60,42 @@ type cleanupTask struct {
 	// Stopped: not retried in the background any more (cannot be
 	// confirmed, or failed for a week); still listed until removed
 	Stopped bool `json:"stopped,omitempty"`
+
+	// raw and bad are set for a task this version cannot use (an unknown
+	// kind, or a field missing or damaged): bad says why, and the task is
+	// written back as it was read (raw) and only ever listed
+	raw json.RawMessage
+	bad string
+}
+
+// problem is why the task cannot be used as it is read, "" when it can.
+func (t cleanupTask) problem() string {
+	switch t.Kind {
+	case "service":
+		if !validHTTPSID(t.ID) {
+			return "a removal at an issuing service has no usable device ID"
+		}
+		// any http(s) address: a test bed's ZERODESK_CERT_SERVER is recorded too
+		if u, err := url.Parse(t.Server); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return "a removal at an issuing service has no usable server address"
+		}
+		if t.Secret == "" {
+			return "a removal at " + t.what() + " has no device secret"
+		}
+	case "domain":
+		if !validHTTPSID(t.ID) {
+			return "a removal of DNS records has no usable device ID"
+		}
+		if !validDomain(t.Domain) || strings.ToLower(t.Domain) != t.Domain {
+			return "a removal of DNS records has no usable domain"
+		}
+		if t.Zone != "" && !validZoneID(t.Zone) {
+			return "a removal of DNS records under " + t.Domain + " has a damaged zone ID"
+		}
+	default:
+		return fmt.Sprintf("%s lists a removal of a kind this version of ZeroDesk does not know (%q)", cleanupFile, t.Kind)
+	}
+	return ""
 }
 
 // what names the place the names are removed from: the service's host or
@@ -70,10 +111,17 @@ func (t cleanupTask) what() string {
 }
 
 func (t cleanupTask) same(o cleanupTask) bool {
-	return t.Kind == o.Kind && t.ID == o.ID && t.Server == o.Server && t.Domain == o.Domain
+	return t.bad == "" && o.bad == "" && t.Kind == o.Kind && t.ID == o.ID && t.Server == o.Server && t.Domain == o.Domain
 }
 
 func (t cleanupTask) view() cleanupView {
+	if t.bad != "" {
+		what := t.what()
+		if what == "" {
+			what = cleanupFile
+		}
+		return cleanupView{What: what, Error: t.bad + "; it is kept, and this device's old names may still be there", Stopped: true}
+	}
 	return cleanupView{What: t.what(), Error: t.Error, Stopped: t.Stopped}
 }
 
@@ -118,9 +166,22 @@ func readCleanups(dir string) ([]cleanupTask, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s cannot be read (%v); it holds what is needed to remove this device's old names, so the mode does not change until it can be read", cleanupFile, err)
 	}
-	var list []cleanupTask
-	if err := json.Unmarshal(b, &list); err != nil {
+	var raws []json.RawMessage
+	if err := json.Unmarshal(b, &raws); err != nil {
 		return nil, fmt.Errorf("%s is damaged; it holds what is needed to remove this device's old names, so the mode does not change until it is repaired or removed", cleanupFile)
+	}
+	list := make([]cleanupTask, 0, len(raws))
+	for _, r := range raws {
+		var t cleanupTask
+		if err := json.Unmarshal(r, &t); err != nil {
+			t = cleanupTask{bad: cleanupFile + " lists a removal that is damaged"}
+		} else {
+			t.bad = t.problem()
+		}
+		if t.bad != "" {
+			t.raw = slices.Clone(r)
+		}
+		list = append(list, t)
 	}
 	return list, nil
 }
@@ -133,7 +194,19 @@ func writeCleanups(dir string, list []cleanupTask) error {
 		}
 		return err
 	}
-	return saveJSON(filepath.Join(dir, cleanupFile), list)
+	out := make([]json.RawMessage, 0, len(list))
+	for _, t := range list {
+		if t.bad != "" {
+			out = append(out, t.raw) // as it was read
+			continue
+		}
+		b, err := json.Marshal(t)
+		if err != nil {
+			return err
+		}
+		out = append(out, b)
+	}
+	return saveJSON(filepath.Join(dir, cleanupFile), out)
 }
 
 // pendingCleanups is what is still to be removed; a cleanup.json that
@@ -188,7 +261,7 @@ func queueStaleLocked(dir string, set httpsSettings, now time.Time) (bool, error
 		// was applied): nothing of this identity is to be removed
 		keep := list[:0:0]
 		for _, t := range list {
-			if t.ID != id.ID {
+			if t.bad != "" || t.ID != id.ID {
 				keep = append(keep, t)
 			}
 		}
@@ -210,7 +283,7 @@ func queueStaleLocked(dir string, set httpsSettings, now time.Time) (bool, error
 		case !errors.Is(err, os.ErrNotExist):
 			return false, fmt.Errorf("the Cloudflare token cannot be read (%v); it is needed to remove this device's records under %s", err, id.Domain)
 		}
-		t := cleanupTask{Kind: "domain", ID: id.ID, Domain: id.Domain, Token: id.Token, Since: now}
+		t := cleanupTask{Kind: "domain", ID: id.ID, Domain: id.Domain, Zone: id.Zone, Token: id.Token, Since: now}
 		if t.Token == "" {
 			t.Token = file
 		} else if file != t.Token {
@@ -317,8 +390,9 @@ func (m *httpsManager) runCleanupsLocked(ctx context.Context, now time.Time, for
 	cur, _, _ := readIdentity(m.dir)
 	var keep []cleanupTask
 	for _, t := range list {
-		// still this device's identity: reconcile removes it first
-		if t.ID == cur.ID || !force && (t.Stopped || now.Before(t.NextTry)) {
+		// a task this version cannot use is only listed; one for this
+		// device's identity waits until reconcile removes the identity
+		if t.bad != "" || t.ID == cur.ID || !force && (t.Stopped || now.Before(t.NextTry)) {
 			keep = append(keep, t)
 			continue
 		}
@@ -372,29 +446,16 @@ func (m *httpsManager) cleanupOne(ctx context.Context, t cleanupTask) error {
 		return err
 	case "domain":
 		if t.Token == "" && t.AltToken == "" {
+			if t.Error == "" {
+				return errors.New("no Cloudflare API token for " + t.Domain)
+			}
 			return errors.New(t.Error)
 		}
-		var first error
-		for _, tok := range []string{t.Token, t.AltToken} {
-			if tok == "" {
-				continue
-			}
-			ds, err := m.newDomain(t.Domain, tok)
-			if err == nil {
-				dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				err = ds.SyncRecords(dctx, t.ID, t.Domain, nil)
-				cancel()
-			}
-			if err == nil {
-				return nil
-			}
-			if first == nil {
-				first = err
-			}
-		}
-		return first
+		// in the zone the records were published in, with either token
+		return m.removeFromZone(ctx, t.Domain, t.Zone, t.ID, []string{t.Token, t.AltToken})
 	}
-	return nil // unknown: nothing this version can do
+	// never done: readCleanups marks such a task, this is a second guard
+	return fmt.Errorf("%s: a removal of a kind this version does not know (%q)", cleanupFile, t.Kind)
 }
 
 // ---- `zerodesk -https` and the running service ----
