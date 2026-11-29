@@ -103,11 +103,10 @@ func (m *httpsManager) stepDomain(ctx context.Context, set httpsSettings, now ti
 		}
 		return ds, nil
 	}
-	list := m.addrs()
+	list, port, publicPort := m.reportedAddrs()
 	addrs := addrStrings(list)
-	port := m.port()
 	rep := m.report()
-	if needReport(rep, id.ID, addrs, port, now) {
+	if needReport(rep, id.ID, addrs, port, publicPort, now) {
 		d, err := getDS()
 		if err != nil {
 			return err
@@ -119,7 +118,7 @@ func (m *httpsManager) stepDomain(ctx context.Context, set httpsSettings, now ti
 		if err != nil {
 			return fmt.Errorf("DNS records: %w", err)
 		}
-		rep = httpsReport{ID: id.ID, Domain: set.Domain, Names: names, Public: public, Addresses: addrs, Port: port, ReportedAt: now}
+		rep = httpsReport{ID: id.ID, Domain: set.Domain, Names: names, Public: public, Addresses: addrs, Port: port, PublicPort: publicPort, ReportedAt: now}
 		if err := saveJSON(filepath.Join(m.dir, "state.json"), rep); err != nil {
 			return err
 		}

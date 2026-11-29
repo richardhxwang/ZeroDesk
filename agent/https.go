@@ -83,15 +83,19 @@ type httpsIdentity struct {
 
 // httpsReport is state.json: the last address report and its answer.
 type httpsReport struct {
-	ID         string            `json:"id"`
-	Domain     string            `json:"domain"`
-	Names      map[string]string `json:"names"`
-	Public     string            `json:"public"`
-	Reachable  *bool             `json:"reachable"`
-	Seen       string            `json:"seen,omitempty"` // the source address the service saw (connectors read it)
-	Addresses  []string          `json:"addresses"`
-	Port       int               `json:"port"`
-	ReportedAt time.Time         `json:"reported_at"`
+	ID        string            `json:"id"`
+	Domain    string            `json:"domain"`
+	Names     map[string]string `json:"names"`
+	Public    string            `json:"public"`
+	Reachable *bool             `json:"reachable"`
+	Seen      string            `json:"seen,omitempty"` // the source address the service saw (connectors read it)
+	Addresses []string          `json:"addresses"`
+	Port      int               `json:"port"`
+	// PublicPort is the router's external port while it forwards ZeroDesk's
+	// port to this device (portmap.go), 0 otherwise: the public name is
+	// reached there, the others at Port.
+	PublicPort int       `json:"public_port,omitempty"`
+	ReportedAt time.Time `json:"reported_at"`
 }
 
 func readJSON(path string, v any) bool {
@@ -200,7 +204,7 @@ type httpsView struct {
 	Domain      string            `json:"domain"`
 	Host        string            `json:"host"` // preferred name
 	URL         string            `json:"url"`  // https://<host>:<port>/
-	Port        int               `json:"port"`
+	Port        int               `json:"port"` // the port of URL
 	Public      string            `json:"public"`
 	Reachable   *bool             `json:"reachable"`
 	Names       map[string]string `json:"names"`
@@ -295,6 +299,9 @@ func loadHTTPSView(dir string, now time.Time) httpsView {
 	}
 	v.ID, v.Domain, v.Names, v.Public, v.Reachable, v.Port = id.ID, rep.Domain, rep.Names, rep.Public, rep.Reachable, rep.Port
 	v.Host = preferredHost(rep)
+	if v.Host != "" && v.Host == rep.Public && rep.PublicPort != 0 {
+		v.Port = rep.PublicPort // the router's port for the public name
+	}
 	dc := loadDiskCert(dir)
 	leaf := dc.leaf()
 	v.CertProblem = dc.problem
@@ -419,6 +426,7 @@ type httpsManager struct {
 	now        func() time.Time
 	addrs      func() []netip.Addr
 	port       func() int
+	mapped     func() (netip.Addr, int) // the router's forwarded address and port (portmap.go)
 	newService func(base string) certService
 	newDomain  func(domain, token string) (domainService, error)
 	onChange   func()
@@ -445,6 +453,7 @@ func newHTTPSManager(dir string) *httpsManager {
 		now:        time.Now,
 		addrs:      func() []netip.Addr { return listenedAddrs(mainListenAddr(), reportAddrs(interfaceAddrs())) },
 		port:       mainListenPort,
+		mapped:     mappedAddrPort,
 		newService: func(base string) certService { return newCertClient(base) },
 		newDomain:  newCloudflareDomain,
 		kick:       make(chan struct{}, 1),
@@ -453,6 +462,54 @@ func newHTTPSManager(dir string) *httpsManager {
 	m.set = loadHTTPSSettings(dir)
 	m.loadCert()
 	return m
+}
+
+// mappedAddrPort is portMappedAddress as a netip.Addr.
+func mappedAddrPort() (netip.Addr, int) {
+	ip, port := portMappedAddress()
+	a, ok := netip.AddrFromSlice(ip)
+	if !ok || port <= 0 {
+		return netip.Addr{}, 0
+	}
+	return a.Unmap(), port
+}
+
+// reportedAddrs is what the device reports: its own addresses, plus the
+// router's internet address while the router forwards ZeroDesk's port here
+// (in the same order, at most 8). publicPort is the router's external port
+// then (0 otherwise); it is also the port the service checks.
+func (m *httpsManager) reportedAddrs() (list []netip.Addr, port, publicPort int) {
+	list, port = m.addrs(), m.port()
+	if m.mapped == nil {
+		return list, port, 0
+	}
+	wan, ext := m.mapped()
+	if !wan.IsValid() || ext <= 0 || reportClass(wan) != 2 {
+		return list, port, 0
+	}
+	var out []netip.Addr
+	placed := slices.Contains(list, wan)
+	for _, a := range list {
+		if !placed && reportClass(a) > 2 {
+			out, placed = append(out, wan), true
+		}
+		out = append(out, a)
+	}
+	if !placed {
+		out = append(out, wan)
+	}
+	if len(out) > maxReportedAddrs {
+		// the forwarded address is what makes the device reachable from
+		// the internet: it stays
+		keep := out[:0:0]
+		for _, a := range out {
+			if len(keep) < maxReportedAddrs-1 || a == wan {
+				keep = append(keep, a)
+			}
+		}
+		out = keep
+	}
+	return out, port, ext
 }
 
 // listenedAddrs keeps the addresses the listener at addr takes
@@ -613,9 +670,9 @@ func addrStrings(list []netip.Addr) []string {
 	return out
 }
 
-// needReport: a new id, other addresses or port, or 6 h since the last one.
-func needReport(prev httpsReport, id string, addrs []string, port int, now time.Time) bool {
-	return prev.ID != id || !slices.Equal(prev.Addresses, addrs) || prev.Port != port || now.Sub(prev.ReportedAt) >= reportEvery || now.Before(prev.ReportedAt)
+// needReport: a new id, other addresses or ports, or 6 h since the last one.
+func needReport(prev httpsReport, id string, addrs []string, port, publicPort int, now time.Time) bool {
+	return prev.ID != id || !slices.Equal(prev.Addresses, addrs) || prev.Port != port || prev.PublicPort != publicPort || now.Sub(prev.ReportedAt) >= reportEvery || now.Before(prev.ReportedAt)
 }
 
 func (m *httpsManager) identity() (httpsIdentity, bool) {
@@ -648,12 +705,12 @@ func (m *httpsManager) stepService(ctx context.Context, set httpsSettings, now t
 		_ = os.Remove(filepath.Join(m.dir, "cert.pem")) // for the old id
 		log.Printf("https: registered with %s", base)
 	}
-	addrs := addrStrings(m.addrs())
-	port := m.port()
+	list, port, publicPort := m.reportedAddrs()
+	addrs := addrStrings(list)
 	rep := m.report()
-	if needReport(rep, id.ID, addrs, port, now) {
+	if needReport(rep, id.ID, addrs, port, publicPort, now) {
 		var err error
-		if rep, err = m.putAddresses(ctx, svc, set, id, addrs, port, rep, now); err != nil {
+		if rep, err = m.putAddresses(ctx, svc, set, id, addrs, port, publicPort, rep, now); err != nil {
 			return err
 		}
 	}
@@ -671,15 +728,21 @@ func (m *httpsManager) stepService(ctx context.Context, set httpsSettings, now t
 		// the service's reachability check ran before there was a
 		// certificate to answer it: report again so it checks the port
 		// with TLS being served
-		_, err = m.putAddresses(ctx, svc, set, id, addrs, port, rep, now)
+		_, err = m.putAddresses(ctx, svc, set, id, addrs, port, publicPort, rep, now)
 	}
 	return err
 }
 
-// putAddresses reports addrs and stores the answer in state.json.
-func (m *httpsManager) putAddresses(ctx context.Context, svc certService, set httpsSettings, id httpsIdentity, addrs []string, port int, prev httpsReport, now time.Time) (httpsReport, error) {
+// putAddresses reports addrs and stores the answer in state.json. The
+// service checks the public name's port: the router's external port when
+// it forwards one (publicPort), else ZeroDesk's own.
+func (m *httpsManager) putAddresses(ctx context.Context, svc certService, set httpsSettings, id httpsIdentity, addrs []string, port, publicPort int, prev httpsReport, now time.Time) (httpsReport, error) {
+	checked := port
+	if publicPort != 0 {
+		checked = publicPort
+	}
 	rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	ans, err := svc.PutAddresses(rctx, id.ID, id.Secret, addrs, port)
+	ans, err := svc.PutAddresses(rctx, id.ID, id.Secret, addrs, checked)
 	cancel()
 	if apiStatus(err) == 401 {
 		// the service no longer knows this device (removed after 180
@@ -708,7 +771,7 @@ func (m *httpsManager) putAddresses(ctx context.Context, svc certService, set ht
 		// closed one: unknown until it runs again with TLS served
 		reachable = nil
 	}
-	rep := httpsReport{ID: id.ID, Domain: domain, Names: ans.Names, Public: ans.Public, Reachable: reachable, Seen: ans.Seen, Addresses: addrs, Port: port, ReportedAt: now}
+	rep := httpsReport{ID: id.ID, Domain: domain, Names: ans.Names, Public: ans.Public, Reachable: reachable, Seen: ans.Seen, Addresses: addrs, Port: port, PublicPort: publicPort, ReportedAt: now}
 	if err := saveJSON(filepath.Join(m.dir, "state.json"), rep); err != nil {
 		return prev, err
 	}

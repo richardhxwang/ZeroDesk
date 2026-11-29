@@ -22,7 +22,8 @@ import (
 // origin. ZeroDesk therefore answers only to its own names: localhost and
 // loopback addresses, the device's current IP addresses, its hostname and
 // <hostname>.local, zagent.local, zerodesk.local while this device holds it
-// (lanname.go), its Tailscale name as tailscaled reports it, its own
+// (lanname.go), the router's internet address while it forwards the port
+// here (portmap.go), its Tailscale name as tailscaled reports it, its own
 // secure-address names (<id>.<domain> and
 // <label>.<id>.<domain>, https_names.go), and names the owner adds in Settings (for a reverse proxy or
 // a custom domain).
@@ -120,6 +121,11 @@ func (hp *hostPolicy) allowed(host string) bool {
 		if ip.IsLoopback() || hp.localIPsLocked()[ip.String()] {
 			return true
 		}
+		// the router's internet address while it forwards ZeroDesk's port
+		// here (portmap.go): http://<that address>:<port> reaches this device
+		if wan, _ := mappedAddress(); wan != nil && wan.Equal(ip) {
+			return true
+		}
 		host = ip.String() // also matched against addresses added in Settings
 	}
 	if hp.name != "" && (host == hp.name || host == hp.name+".local") {
@@ -132,6 +138,9 @@ func (hp *hostPolicy) allowed(host string) bool {
 	}
 	return false
 }
+
+// mappedAddress is portMappedAddress (a variable for tests).
+var mappedAddress = portMappedAddress
 
 // ---- the device's Tailscale name ----
 //

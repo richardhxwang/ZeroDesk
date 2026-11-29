@@ -668,6 +668,7 @@ func newTestManager(t *testing.T, svc *fakeService, clock *time.Time) *httpsMana
 	m.now = func() time.Time { return *clock }
 	m.addrs = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("192.168.1.23")} }
 	m.port = func() int { return 8686 }
+	m.mapped = func() (netip.Addr, int) { return netip.Addr{}, 0 }
 	m.newService = func(string) certService { return svc }
 	t.Cleanup(func() { httpsNames.set("", "") })
 	return m
