@@ -89,6 +89,13 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	if *signinCode || *claim || *signinLinkFlag || *httpsMode != "" {
+		// these work on the service account's files, also under sudo
+		if err := becomeServiceAccount(); err != nil {
+			fmt.Fprintln(os.Stderr, "zerodesk:", err)
+			os.Exit(1)
+		}
+	}
 	if *signinCode {
 		os.Exit(runSigninCodeMachine(os.Stdout, *signinWait, *machine))
 	}
