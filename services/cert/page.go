@@ -1,0 +1,114 @@
+package main
+
+import (
+	"embed"
+	"net"
+	"net/http"
+	"path"
+	"strings"
+)
+
+// The zerodesk.cc web app: one HTML page for every app route, plus its
+// own scripts, styles and font. Everything is served from this origin;
+// the CSP allows nothing else, and no inline script or style.
+//
+//go:embed web/index.html
+var indexHTML []byte
+
+// web/assets holds app.js and app.css, plus two bundled MIT libraries
+// (driver.js for the guide, qrcode-generator for the optional link QR).
+// web/fonts holds Sora under the SIL Open Font License (OFL-Sora.txt).
+//
+//go:embed web/assets web/fonts
+var webFiles embed.FS
+
+// Instructions for AI agents, served at /install/agent.md, and the short
+// /llms.txt index that points to them.
+//
+//go:embed web/install-agent.md
+var agentMD []byte
+
+//go:embed web/llms.txt
+var llmsTxt []byte
+
+// pageRoutes are the app paths that all serve the same page.
+var pageRoutes = map[string]bool{"/": true, "/add": true, "/code": true, "/account": true, "/link": true}
+
+const pageCSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; " +
+	"connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+var assetTypes = map[string]string{
+	".js":    "text/javascript; charset=utf-8",
+	".css":   "text/css; charset=utf-8",
+	".woff2": "font/woff2",
+	".txt":   "text/plain; charset=utf-8",
+}
+
+type staticPage struct{}
+
+func loadPage() staticPage { return staticPage{} }
+
+func securityHeaders(h http.Header) {
+	h.Set("Content-Security-Policy", pageCSP)
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), publickey-credentials-get=(self), publickey-credentials-create=(self)")
+}
+
+func (staticPage) serve(w http.ResponseWriter) {
+	h := w.Header()
+	securityHeaders(h)
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	// no-transform stops Cloudflare from injecting its Web Analytics beacon
+	// (the page loads no third-party script) and from rewriting the HTML.
+	h.Set("Cache-Control", "no-cache, no-transform")
+	w.WriteHeader(http.StatusOK)
+	w.Write(indexHTML)
+}
+
+// serveWebFile serves /assets/* and /fonts/* from the embedded files.
+// It reports false when the path is not one of them.
+func serveWebFile(w http.ResponseWriter, urlPath string) bool {
+	var name string
+	switch {
+	case strings.HasPrefix(urlPath, "/assets/"), strings.HasPrefix(urlPath, "/fonts/"):
+		name = "web" + path.Clean(urlPath)
+	default:
+		return false
+	}
+	ctype, ok := assetTypes[path.Ext(name)]
+	if !ok {
+		return false
+	}
+	body, err := webFiles.ReadFile(name)
+	if err != nil {
+		return false
+	}
+	h := w.Header()
+	securityHeaders(h)
+	h.Set("Content-Type", ctype)
+	// Short cache: Cloudflare may stretch it, and app.js changes with releases.
+	h.Set("Cache-Control", "public, max-age=300")
+	w.WriteHeader(http.StatusOK)
+	w.Write(body)
+	return true
+}
+
+func serveText(w http.ResponseWriter, ctype string, body []byte) {
+	h := w.Header()
+	securityHeaders(h)
+	h.Set("Content-Type", ctype)
+	h.Set("Cache-Control", "public, max-age=300")
+	w.WriteHeader(http.StatusOK)
+	w.Write(body)
+}
+
+func stripPort(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		return h
+	}
+	return hostport
+}

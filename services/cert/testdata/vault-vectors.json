@@ -1,0 +1,36 @@
+{
+  "comment": "zerodesk.cc identity: account key (120 random bits, Crockford base32, normalised like codes); m = HKDF-SHA256(ikm=UTF-8 key, salt=empty, info=\"zerodesk.cc/v1/vault\", 64): vault_id=hex(m[0:16]), vault_key=m[16:48], auth=m[48:64] (sent base64url as 'Authorization: Vault \u003cauth\u003e'). vault blob = base64url(nonce12 || AES-256-GCM(vault_key, nonce, JSON, aad=UTF-8 vault_id)). passkey: PRF salt = UTF-8 \"zerodesk.cc/v1/vault\"; wrap_key = HKDF-SHA256(prf, salt=empty, info=\"zerodesk.cc/v1/wrap\", 32); wrapped = base64url(nonce12 || AES-GCM(wrap_key, nonce, UTF-8 key)). link: receiver X25519 key in the link; shared = HKDF-SHA256(X25519(sender, receiver), salt=empty, info=\"zerodesk.cc/v1/link\", 32); blob = base64url(sender_pub32 || nonce12 || AES-GCM(shared, nonce, UTF-8 key, aad=UTF-8 slot)). All base64url without padding.",
+  "account": {
+    "random_bytes": "0123456789abcdeffedcba98765432",
+    "key": "04HMASW9NF6YZZPWQAC7CN1J",
+    "display": "04HM-ASW9-NF6Y-ZZPW-QAC7-CN1J",
+    "inputs": [
+      "04HM-ASW9-NF6Y-ZZPW-QAC7-CN1J",
+      "04hm-asw9-nf6y-zzpw-qac7-cn1j",
+      "04HM ASW9 NF6Y ZZPW QAC7 CN1J"
+    ],
+    "vault_id": "d6b8b29ab73070c3491b37aff5ce5e0b",
+    "vault_key": "c165c044253df1e93171dc886bce028ffa3410a9013222d43ae820d2fda85ff1",
+    "auth": "x_EOYOQ8blCKWUQxyx-w_A"
+  },
+  "vault": {
+    "nonce": "7661756c746e6f6e63653132",
+    "plaintext": "{\"v\":1,\"devices\":[{\"id\":\"abcdefghijkl\",\"name\":\"office\",\"url\":\"https://192-168-1-23.abcdefghijkl.zerodesk.cc:8686/\",\"token\":\"example-token\",\"public\":false}]}",
+    "blob": "dmF1bHRub25jZTEyMYRFv9FBTClZ0mdal77zgH5qktrHESguK_19LTJY4rMKKYdvTN9KlqrhOHYHeKd6xeDVk0tS-fPFS4UewnoEfj5O0DGH5upd5_bSglqcu0PuQ_GmorCUO59bC7P2f7V4hGF-FthRV7ObwKVkGYKm68MH6_jA44B3H-W_9QOpXak8GCS0IpJJHAoSBPQw1jVEa-XG39ND6NAZGeyZTH6qhfXGTGK2_2Xq_bmrBA"
+  },
+  "wrap": {
+    "prf_output": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    "wrap_key": "3f5eb8bd872d91564ff359b78309326d178304f63bef4a5303eebc757a4859be",
+    "nonce": "777261706e6f6e63652d3132",
+    "wrapped": "d3JhcG5vbmNlLTEyF3PGYsoOGjUt0ax0RGu-DxphHMFALZGUhtRlrE8VsfLpXJqHCE34yQ"
+  },
+  "link": {
+    "slot": "00112233445566778899aabbccddeeff",
+    "receiver_private": "1111111111111111111111111111111111111111111111111111111111111111",
+    "receiver_public": "e06Qm75__kTEZaIgA31gjuNYl9Me-XLwf3SJLLD3PxM",
+    "sender_private": "2222222222222222222222222222222222222222222222222222222222222222",
+    "shared_key": "7b99f8c9799f71e0d0e92e72a54c2419df51afb6b8a7e682410878a255033825",
+    "nonce": "6c696e6b6e6f6e63652d3132",
+    "blob": "D6poTtKIZ7l_Smot7l34zpdOdrcBjj8iocTPJnhXDyBsaW5rbm9uY2UtMTJr21Fn0jZu_Pvjdpb6MSrfU8w9fOUhxz5x4I3IdXbyKtc19Ji47n3N"
+  }
+}

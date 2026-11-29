@@ -1,0 +1,7 @@
+# zerodesk.cc
+
+> Entry point for ZeroDesk, a desktop for Linux computers and the CardputerZero that is used from a web browser.
+
+- [Install ZeroDesk (instructions for AI agents)](https://zerodesk.cc/install/agent.md): install command, flags, verification, result lines and safety rules.
+- [Install script](https://zerodesk.cc/install): redirects to install.sh in the latest GitHub release.
+- [Documentation](https://zerodesk.dev/)

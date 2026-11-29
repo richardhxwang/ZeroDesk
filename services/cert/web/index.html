@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>ZeroDesk</title>
+<link rel="preload" href="/fonts/sora-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/driver.css">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="brand" href="/" data-route="devices">ZeroDesk</a>
+    <nav class="nav" aria-label="Main">
+      <a href="/" data-route="devices" data-t="nav_devices">Devices</a>
+      <a href="/add" data-route="add"><span class="long" data-t="nav_add">Add a device</span><span class="short" data-t="nav_add_short">Add</span></a>
+      <a class="wide" href="/code" data-route="code" data-t="nav_code">Enter code</a>
+      <a href="/account" data-route="account" data-t="nav_account">Account</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- Your devices -->
+  <section class="screen" data-screen="devices" aria-labelledby="dev-h" hidden>
+    <div class="wrap">
+      <div class="copy">
+        <h1 id="dev-h" data-t="dev_title">Your devices</h1>
+        <p class="lead" id="dev-empty" data-t="dev_empty">Nothing here yet.</p>
+        <ul class="rows" id="dev-list" hidden></ul>
+        <div class="actions">
+          <a class="btn btn-dark" href="/add" data-route="add" data-t="dev_add">Add a device</a>
+          <a class="btn btn-line" href="/code" data-route="code" id="dev-code" data-t="dev_code">Enter a code</a>
+          <button class="btn btn-line" type="button" id="dev-connect" data-t="dev_connect" hidden>Connect them</button>
+        </div>
+        <p class="note" id="dev-connect-note" data-t="dev_connect_note" hidden>Devices at home can open your servers. Servers can't open devices at home.</p>
+        <p class="status hidden" id="dev-status" role="status" aria-live="polite">&nbsp;</p>
+        <p class="note" id="dev-store"><span id="dev-store-text"></span> <a class="text-link" href="/account" data-route="account" id="dev-store-link" data-t="dev_local_link">Keep them on every browser</a></p>
+      </div>
+      <div class="art">
+        <svg class="motif" viewBox="0 0 240 240" aria-hidden="true">
+          <line class="mf k0" x1="40" y1="0" x2="40" y2="240" pathLength="1"/>
+          <line class="mf k1" x1="120" y1="0" x2="120" y2="240" pathLength="1"/>
+          <line class="mf k2" x1="200" y1="0" x2="200" y2="240" pathLength="1"/>
+          <line class="mf mf-blue k3" x1="0" y1="40" x2="240" y2="40" pathLength="1"/>
+          <line class="mf k4" x1="0" y1="120" x2="240" y2="120" pathLength="1"/>
+          <line class="mf k5" x1="0" y1="200" x2="240" y2="200" pathLength="1"/>
+          <circle class="mf k6" cx="120" cy="120" r="56" pathLength="1"/>
+          <circle class="mf-ball k7" cx="200" cy="40" r="11"/>
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  <!-- Add a device -->
+  <section class="screen screen-wide" data-screen="add" aria-labelledby="add-h" hidden>
+    <div class="wrap">
+      <div class="copy">
+        <div class="title-row">
+          <h1 id="add-h" data-t="add_title">Add a device</h1>
+          <button class="text-link" type="button" id="guide" data-t="add_guide">Guide</button>
+        </div>
+        <ol class="steps" id="steps">
+          <li id="step-1" class="on"><span class="num">1</span><span data-t="step1">Choose</span></li>
+          <li id="step-2"><span class="num">2</span><span data-t="step2">Set up</span></li>
+          <li id="step-3"><span class="num">3</span><span data-t="step3">Sign in</span></li>
+        </ol>
+
+        <div class="types" id="add-types" role="group" aria-labelledby="step-1">
+          <button class="type" type="button" data-type="linux"><span class="type-t">Linux / VPS</span><span class="type-s" data-t="type_linux_sub">Any Linux computer or cloud server</span></button>
+          <button class="type" type="button" data-type="pi"><span class="type-t">Raspberry Pi</span><span class="type-s" data-t="type_pi_sub">A new card with Raspberry Pi OS</span></button>
+          <button class="type" type="button" data-type="cp0"><span class="type-t">CardputerZero</span><span class="type-s" data-t="type_cp0_sub">From its Store</span></button>
+        </div>
+
+        <div class="panel" id="add-setup" hidden>
+          <div class="stack" data-for="linux" hidden>
+            <p data-t="linux_run">Run this on the device, once.</p>
+            <div class="cmd"><code id="install-cmd"></code><button class="btn btn-line btn-small" id="copy-cmd" type="button" data-t="copy">Copy</button></div>
+            <p class="note" data-t="linux_note">It holds a one-time claim that expires in 24 hours. Don't share it.</p>
+            <p class="note" data-t="linux_curl">No curl on the device (Kali and other minimal images)? Install it first, e.g. sudo apt install -y curl.</p>
+            <div class="agent-row">
+              <label class="field"><span data-t="agent_host">Device SSH address</span><input id="agent-host" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+              <button class="btn btn-line" type="button" id="copy-prompt" data-t="agent_copy">Copy prompt for an AI agent</button>
+            </div>
+            <details class="opts">
+              <summary data-t="options">Options</summary>
+              <div class="stack">
+                <label class="field"><span data-t="opt_tailscale">Tailscale auth key</span><input id="opt-ts" type="password" autocomplete="off" spellcheck="false" placeholder="tskey-auth-…"><small data-t="opt_tailscale_hint">To reach it from anywhere.</small></label>
+                <label class="field"><span data-t="opt_cf">Cloudflare Tunnel token</span><input id="opt-cf" type="password" autocomplete="off" spellcheck="false" placeholder="eyJ…"><small data-t="opt_cf_hint">To publish it under your own domain.</small></label>
+                <p class="note" data-t="opt_private">These stay in this browser and on the device.</p>
+              </div>
+            </details>
+          </div>
+          <div class="stack" data-for="pi" hidden>
+            <ol class="howto">
+              <li data-t="pi_1">Write Raspberry Pi OS Lite to the card with Raspberry Pi Imager.</li>
+              <li data-t="pi_2">Copy zerodesk.txt to the card's boot partition.</li>
+              <li data-t="pi_3">Put the card in the Pi and switch it on.</li>
+            </ol>
+            <div class="actions"><button class="btn btn-dark" type="button" id="pi-download" data-t="pi_download">Download zerodesk.txt</button></div>
+          </div>
+          <div class="stack" data-for="cp0" hidden>
+            <ol class="howto">
+              <li data-t="cp0_1">Install ZeroDesk from its Store and open it.</li>
+              <li data-t="cp0_2">Enter the code on its screen.</li>
+            </ol>
+            <div class="actions"><a class="btn btn-dark" href="/code" data-route="code" data-t="cp0_go">Enter the code</a></div>
+          </div>
+        </div>
+
+        <div class="panel wait" id="add-wait" hidden>
+          <div class="wait-row"><span class="pulse" aria-hidden="true"></span><span class="wait-t" id="wait-title" data-t="wait_title">Waiting for your device</span></div>
+          <p class="note" id="wait-note" data-t="wait_note">This tab signs you in by itself. Keep it open.</p>
+          <div class="actions">
+            <button class="btn btn-line btn-small" type="button" id="wait-again" data-t="wait_again" hidden>Check again</button>
+            <button class="text-link" type="button" id="start-over" data-t="start_over">Start again</button>
+          </div>
+        </div>
+      </div>
+      <div class="art">
+        <svg class="motif" viewBox="0 0 240 240" aria-hidden="true">
+          <rect class="mf k0" x="20" y="20" width="200" height="200" pathLength="1"/>
+          <rect class="mf k1" x="50" y="50" width="140" height="140" pathLength="1"/>
+          <rect class="mf k2" x="80" y="80" width="80" height="80" pathLength="1"/>
+          <line class="mf mf-blue k3" x1="120" y1="0" x2="120" y2="240" pathLength="1"/>
+          <circle class="mf-ball k4" cx="120" cy="80" r="10"/>
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  <!-- Enter a code -->
+  <section class="screen" data-screen="code" aria-labelledby="code-h" hidden>
+    <div class="wrap">
+      <div class="copy">
+        <h1 id="code-h" data-t="code_title">Enter the code</h1>
+        <p class="lead" data-t="code_lead">It's on your device's screen or in its install message.</p>
+        <form class="code-form" id="code-form" autocomplete="off" novalidate>
+          <input class="code-input" id="code" name="code" maxlength="9" placeholder="XXXX-XXXX" autocapitalize="characters" autocorrect="off" spellcheck="false" inputmode="text" aria-labelledby="code-h">
+          <button class="btn btn-dark" id="code-go" type="submit" data-t="code_go">Continue</button>
+        </form>
+        <p class="status hidden" id="code-status" role="status" aria-live="polite">&nbsp;</p>
+        <p class="note" data-t="code_note">Your device checks the code. This site only passes along an encrypted address.</p>
+      </div>
+      <div class="art">
+        <svg class="motif" viewBox="0 0 240 240" aria-hidden="true">
+          <line class="mf k0" x1="0" y1="200" x2="240" y2="200" pathLength="1"/>
+          <path class="mf k1" d="M80 200 A40 40 0 0 1 160 200" pathLength="1"/>
+          <path class="mf k2" d="M40 200 A80 80 0 0 1 200 200" pathLength="1"/>
+          <path class="mf k3" d="M0 200 A120 120 0 0 1 240 200" pathLength="1"/>
+          <line class="mf mf-blue k4" x1="120" y1="200" x2="120" y2="40" pathLength="1"/>
+          <circle class="mf-ball k5" cx="120" cy="120" r="11"/>
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  <!-- Account -->
+  <section class="screen" data-screen="account" aria-labelledby="acc-h" hidden>
+    <div class="wrap">
+      <div class="copy">
+        <h1 id="acc-h" data-t="acc_title">Account</h1>
+
+        <div class="stack" id="acc-out">
+          <p class="lead" data-t="acc_lead_none">Optional. Keep your devices on every browser, with no email or name.</p>
+          <div class="actions">
+            <button class="btn btn-dark" type="button" id="acc-create" data-t="acc_create">Create an account key</button>
+            <button class="btn btn-line" type="button" id="acc-passkey" data-t="acc_use_passkey">Use a passkey</button>
+          </div>
+          <form class="key-form" id="acc-key-form" autocomplete="off" novalidate>
+            <label class="field"><span data-t="acc_use_key">Use my account key</span>
+              <input id="acc-key" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" autocomplete="off"></label>
+            <button class="btn btn-line" type="submit" data-t="acc_key_go">Continue</button>
+          </form>
+          <button class="text-link" type="button" id="acc-link" data-t="acc_link">Link from another browser</button>
+          <div class="panel stack" id="acc-link-panel" hidden>
+            <p class="note" data-t="acc_link_note">Open this link in a browser where you're signed in, or scan it with your phone.</p>
+            <div class="qr" id="acc-qr" aria-hidden="true"></div>
+            <div class="cmd"><code id="acc-link-url"></code><button class="btn btn-line btn-small" type="button" id="acc-link-copy" data-t="copy">Copy</button></div>
+            <div class="wait-row"><span class="pulse" aria-hidden="true"></span><span data-t="acc_link_wait">Waiting…</span></div>
+          </div>
+        </div>
+
+        <div class="stack" id="acc-in" hidden>
+          <p class="lead" data-t="acc_signed">Your devices are saved with your account key.</p>
+          <div class="actions">
+            <button class="btn btn-dark" type="button" id="acc-add-passkey" data-t="acc_add_passkey">Add a passkey</button>
+            <button class="btn btn-line" type="button" id="acc-signout" data-t="acc_signout">Sign out of this browser</button>
+          </div>
+          <button class="text-link danger" type="button" id="acc-delete" data-t="acc_delete">Delete saved devices</button>
+        </div>
+
+        <p class="status hidden" id="acc-status" role="status" aria-live="polite">&nbsp;</p>
+        <p class="note" data-t="acc_retention">Saved devices untouched for 2 years may be deleted.</p>
+      </div>
+      <div class="art">
+        <svg class="motif" viewBox="0 0 240 240" aria-hidden="true">
+          <path class="mf k0" d="M120 8 L232 120 L120 232 L8 120 Z" pathLength="1"/>
+          <path class="mf k1" d="M120 56 L184 120 L120 184 L56 120 Z" pathLength="1"/>
+          <line class="mf k2" x1="120" y1="8" x2="120" y2="232" pathLength="1"/>
+          <line class="mf mf-blue k3" x1="8" y1="120" x2="232" y2="120" pathLength="1"/>
+          <circle class="mf-ball k4" cx="120" cy="120" r="11"/>
+        </svg>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog class="dialog" id="dialog" aria-labelledby="dialog-title">
+  <form method="dialog" class="dialog-body">
+    <h2 id="dialog-title"></h2>
+    <p id="dialog-text"></p>
+    <div class="cmd" id="dialog-key" hidden><code id="dialog-key-text"></code><button class="btn btn-line btn-small" type="button" id="dialog-key-copy" data-t="copy">Copy</button></div>
+    <div class="actions">
+      <button class="btn btn-dark" value="ok" id="dialog-ok">OK</button>
+      <button class="btn btn-line" value="cancel" id="dialog-cancel">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<footer>
+  <div class="wrap">
+    <span data-t="foot_privacy">No accounts, no tracking.</span>
+    <a class="text-link" href="https://zerodesk.dev/" data-t="foot_docs">Help &amp; docs</a>
+  </div>
+</footer>
+
+<script src="/assets/driver.js"></script>
+<script src="/assets/qrcode.js"></script>
+<script src="/assets/app.js"></script>
+</body>
+</html>

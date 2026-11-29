@@ -1,0 +1,105 @@
+# Installing ZeroDesk: instructions for AI agents
+
+ZeroDesk is a desktop for Linux computers and the M5Stack CardputerZero that the user opens in a web browser.
+It is installed on a **device** (a server, VPS, Raspberry Pi or PC); the user opens it from **their computer**, which only runs the browser.
+
+Follow these steps exactly. Ask the user before doing anything this page does not cover.
+
+## Where to install: never on the machine you run on
+
+- You run on the user's computer. **Never install ZeroDesk on the machine you are running on**, even if it is Linux.
+- Install on the device the user names, by logging in to it over SSH.
+- The SSH address has the form `root@<device IP>` (or another user name). If the user did not give one, ask for it. Do not guess.
+- **SSH key:** if `ssh -o BatchMode=yes root@<device IP> true` succeeds, a key works; go ahead.
+- **SSH password:** if SSH asks for a password, stop. Do not ask for the password and do not try to type it. Give the user the install command from below and ask them to run it themselves, either in their own SSH session or in their provider's **web console** (the browser terminal most cloud providers offer). Then continue with "Verify" once they paste the output.
+
+## What you need from the user
+
+- **The device's SSH address**, as above.
+- **A claim:** a one-time code that zerodesk.cc generated in the user's browser on the "Add a device" page (https://zerodesk.cc/add). It is 16 characters, shown as four groups of four. Use only the claim the user gives you. It works once and expires 24 hours after it was made. If the user has none, ask them to open https://zerodesk.cc/add, choose "Linux / VPS", and copy the prompt or command from there.
+- **Optional secrets**, only if the user gives them: a Tailscale auth key, a Cloudflare Tunnel token, or a Cloudflare DNS token.
+
+## Install
+
+The installer runs on the device, as root (or with `sudo`). Replace `root@<device IP>` with the device's SSH address and `<claim>` with the user's claim:
+
+```sh
+ssh -t root@<device IP> 'curl -fsSL https://zerodesk.cc/install | sudo sh -s -- --claim <claim> --yes'
+```
+
+Type it directly; do not save it in a script or file. When logged in as root, `sudo` can be left out.
+
+`https://zerodesk.cc/install` redirects to the installer in ZeroDesk's latest GitHub release. If zerodesk.cc cannot be reached, use that URL directly:
+
+```sh
+ssh -t root@<device IP> 'curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/latest/download/install.sh | sudo sh -s -- --claim <claim> --yes'
+```
+
+Minimal images (Kali, Alpine, many VPS images) may have neither `curl` nor `wget`, and the command then fails with `curl: command not found`. Check first with `ssh root@<device IP> 'command -v curl'`; if it prints nothing, install curl with the device's package manager, then run the install command:
+
+```sh
+sudo apt install -y curl            # Debian, Ubuntu, Kali, Raspberry Pi OS
+sudo dnf install -y curl            # Fedora, RHEL, Rocky, Alma
+sudo apk add curl                   # Alpine
+sudo pacman -S --noconfirm curl     # Arch
+sudo zypper -n install curl         # openSUSE
+```
+
+### Flags
+
+| Flag | Meaning |
+|---|---|
+| `--claim <claim>` | The one-time claim from the user's "Add a device" page. The browser tab that made it signs the user in when the install finishes. |
+| `--yes` | Do not ask questions; use the defaults. |
+| `--https=zerodesk` | Default. The device gets an HTTPS name under zerodesk.cc. |
+| `--https=off` | HTTP only. The device never contacts any ZeroDesk service. |
+| `--https=domain --domain <zone> --cloudflare-dns-token <token>` | HTTPS names under the user's own Cloudflare zone. The token must be limited to that zone (Zone › DNS › Edit). |
+| `--https=server --cert-server <https url>` | Use the user's own issuing server instead of zerodesk.cc. |
+| `--tailscale-authkey <key>` | Join the user's tailnet during the install, so the device can be reached from anywhere. |
+| `--cloudflare-tunnel-token <token>` | Run the user's Cloudflare Tunnel, to publish ZeroDesk under their own hostname. |
+
+## Verify
+
+On the device (over the same SSH connection):
+
+```sh
+systemctl is-active zerodesk        # systemd hosts
+rc-service zerodesk status          # OpenRC hosts (Alpine)
+curl -fsS http://127.0.0.1:8686/api/hello
+```
+
+`/api/hello` answers with a small JSON document when ZeroDesk is running.
+
+## Result lines
+
+At the end the installer prints machine-readable lines, one per line, each starting with `ZERODESK_`:
+
+```text
+ZERODESK_STATUS=ok
+ZERODESK_SIGNIN_URL=https://<name>:8686/q/<key>
+ZERODESK_REACHABLE=yes
+```
+
+- `ZERODESK_STATUS` is `ok` or `error`.
+- `ZERODESK_SIGNIN_URL` is a one-time sign-in link to the device. It is valid for 10 minutes and works once.
+- `ZERODESK_REACHABLE` is `yes`, `no` or `unknown`: whether port 8686 answers from the internet. It is `unknown` for hosts without a public address (home networks).
+- On failure: `ZERODESK_STATUS=error` and `ZERODESK_ERROR=<code>`, with a human-readable message above it.
+
+The values in angle brackets above are placeholders. Read the real values from the installer's output.
+
+## Report back to the user
+
+Tell the user, in a few lines:
+
+1. Whether the install worked (`ZERODESK_STATUS`).
+2. The sign-in link (`ZERODESK_SIGNIN_URL`), and that it works once within 10 minutes. If they used a claim, the zerodesk.cc tab they left open signs them in by itself.
+3. Reachability. If `ZERODESK_REACHABLE=no` on a cloud server, the provider's firewall (security group) blocks the port. Tell the user to allow **inbound TCP 8686** in their provider's console. You cannot do this from inside the server.
+4. Any `ZERODESK_ERROR` code and the message above it.
+
+## Safety rules
+
+- Never print, log, echo back or store the claim, auth keys or tokens anywhere except in the single install command. Do not put them in files, scripts, commit messages or your summary.
+- Do not disable a firewall. The installer opens only TCP 8686 in ufw or firewalld when they are active; do not open anything else.
+- Do not reboot the host, and do not stop or remove other services, without asking the user first.
+- Do not change SSH settings, users or passwords.
+- If something fails, report the error; do not retry more than once without asking.

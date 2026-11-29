@@ -1,0 +1,57 @@
+{
+  "comment": "Sign-in code derivation shared by the service tests, the zerodesk.cc page (testdata/browser-check.mjs) and the device. m = PBKDF2-HMAC-SHA256(code, salt, iterations, 64); lookup = hex(m[0:16]); enc_key = m[16:48]; proof = base64url(m[48:64]) without padding. blob = base64url(nonce || AES-256-GCM(enc_key, nonce, plaintext)) without padding.",
+  "salt": "zerodesk.cc/v1/code",
+  "iterations": 600000,
+  "length": 64,
+  "vectors": [
+    {
+      "input": "7K3M-Q2PX",
+      "code": "7K3MQ2PX",
+      "lookup": "5f52f3562863960363e19db7ba9f9e99",
+      "enc_key": "c63c914a9b2b5474286c03eaaa53fe8ef5709877efcaa74aca2b266146f3dba9",
+      "proof": "HlEffHsYxa0bruJSAC0XoQ"
+    },
+    {
+      "input": "7k3m q2px",
+      "code": "7K3MQ2PX",
+      "lookup": "5f52f3562863960363e19db7ba9f9e99",
+      "enc_key": "c63c914a9b2b5474286c03eaaa53fe8ef5709877efcaa74aca2b266146f3dba9",
+      "proof": "HlEffHsYxa0bruJSAC0XoQ"
+    },
+    {
+      "input": "0000-0000",
+      "code": "00000000",
+      "lookup": "db9b2113114d52364fb112125bac0ce1",
+      "enc_key": "3fcfc8d72a59ea5cf3069bbc592ecfbd8db1e16bc8ad38de73e86d1c5e1294be",
+      "proof": "VgyGTt3UMs_e0FIHSbTEqg"
+    },
+    {
+      "input": "ZZZZ-ZZZZ",
+      "code": "ZZZZZZZZ",
+      "lookup": "182c43ac9fd6cc368e0674f1574d0bb6",
+      "enc_key": "44e78fd1931bdc86b58b7f31c1f2aece56ca5912be6ed6ebd34e5851bf16c7f3",
+      "proof": "MJHFESVs_ROEHU83Mnf9UQ"
+    },
+    {
+      "input": "ilo1-LOI0",
+      "code": "11011010",
+      "lookup": "57c2069bc6f49029d6fee127a2e0f876",
+      "enc_key": "84f651273c5d0fe4013d42ed9e96c9bb243ddf523d8bb8010aac14b93a82475b",
+      "proof": "C4m0xm-l0X9uGRnPnk_9Mg"
+    },
+    {
+      "input": "7K3M-Q2PX-4ABC-DEFG",
+      "code": "7K3MQ2PX4ABCDEFG",
+      "lookup": "4c8418c8a1344f50f1d63686026a17b2",
+      "enc_key": "6b4092c1a06311b3233de0d69cc177ad1392d72948cf3a7b7054a2ed26002377",
+      "proof": "bharJrG3t57XLVfnHjtJDg"
+    }
+  ],
+  "blob": {
+    "input": "7K3M-Q2PX",
+    "nonce": "000102030405060708090a0b",
+    "plaintext": "{\"v\":1,\"url\":\"https://192-168-1-23.abcdefghijkl.zerodesk.cc:8686/\"}",
+    "blob": "AAECAwQFBgcICQoL3HYRJSKDCoTKxuWKLwDcQJnkQEd3u8Eio9YeXghNhj0aTlZso-I4FvSjXF9E7eH_Cffal8mLYKAZadMvqM8Mlu03IVFEQcLuI6Mysh1csXDFBYo",
+    "target": "https://192-168-1-23.abcdefghijkl.zerodesk.cc:8686/q/code#p=HlEffHsYxa0bruJSAC0XoQ"
+  }
+}
