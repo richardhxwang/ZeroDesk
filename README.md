@@ -227,7 +227,7 @@ Do these steps on your computer. The claim keys, sign-in codes, device IDs and I
 
 The Raspberry Pi looks for the network for about 20 minutes after it starts. If the page is still waiting after that, check the Wi-Fi name and password, and that the Raspberry Pi and your computer are on the same network. Connect a display, or log in with `ssh <user>@<pi-address>`, and look at `/var/log/zerodesk-firstboot.log`. Once the Pi has network, run `sudo sh /var/lib/zerodesk-firstboot/zerodesk-firstboot.sh` on it. It does only what is left of the install (with a Cloudflare Tunnel token, that includes `cloudflared` until it is installed, also without GitHub) and never stores a claim key a second time; if the waiting page then does not open the desktop by itself, run `sudo zerodesk -signin-link` on the Pi and open the link it prints.
 
-#### CardputerZero
+#### CardputerZero device
 
 On <https://zerodesk.cc/add>, the **CardputerZero** choice shows its two steps: install ZeroDesk from the device's Store, then enter the sign-in code on its screen. They are described in [Install on the CardputerZero](#install-on-the-cardputerzero).
 
