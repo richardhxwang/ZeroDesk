@@ -4,6 +4,11 @@
 //   (cd agent && go run . -addr 127.0.0.1:18791 -also '' -no-auth -platform cp0)
 //   node tests/e2e/desk.mjs 18791 [test name prefix]
 import { chromium } from 'playwright-core';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const port = process.argv[2] || 18700;
 const only = process.argv[3] || '';
@@ -15,18 +20,93 @@ const expect = (cond, msg) => {
 	if (!cond) fails++;
 };
 
-const b = await chromium.launch({ channel: 'chrome', headless: true });
+// The device's HTTPS name (the tour and probe tests): a local HTTPS server under a name
+// Chrome resolves to 127.0.0.1, with a throwaway self-signed certificate. It answers the
+// probe (/api/hello) as a test says, signs in at /q/<key> by sending the browser on to /
+// as the agent does (handleQRLogin: a real redirect, which keeps the URL fragment), and
+// with app: true passes everything else on to this agent.
+const name_state = { hello: () => true, app: false, seen: { hello: 0, q: 0 } };
+const cert_dir = mkdtempSync(join(tmpdir(), 'zd-e2e-'));
+execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=zd-name.test', '-keyout', join(cert_dir, 'k.pem'), '-out', join(cert_dir, 'c.pem')], { stdio: 'ignore' });
+const name_server = createServer({ key: readFileSync(join(cert_dir, 'k.pem')), cert: readFileSync(join(cert_dir, 'c.pem')) }, async (req, res) => {
+	const u = new URL(req.url, 'https://x');
+	if (u.pathname === '/api/hello') {
+		name_state.seen.hello++;
+		if (!name_state.hello(name_state.seen.hello)) return req.socket.destroy();
+		res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
+		return res.end('{"ok":true}');
+	}
+	if (u.pathname.startsWith('/q/')) {
+		name_state.seen.q++;
+		res.writeHead(303, { location: '/' });
+		return res.end();
+	}
+	if (!name_state.app) {
+		res.writeHead(200, { 'content-type': 'text/html' });
+		return res.end('<!doctype html><title>moved</title>');
+	}
+	const chunks = [];
+	for await (const c of req) chunks.push(c);
+	const headers = { ...req.headers };
+	delete headers.host;
+	delete headers['accept-encoding'];
+	try {
+		const up = await fetch(BASE + u.pathname + u.search, { method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined, redirect: 'manual' });
+		const out = {};
+		up.headers.forEach((v, k) => {
+			if (k !== 'content-encoding' && k !== 'content-length' && k !== 'transfer-encoding') out[k] = v;
+		});
+		res.writeHead(up.status, out);
+		res.end(Buffer.from(await up.arrayBuffer()));
+	} catch {
+		res.writeHead(502);
+		res.end();
+	}
+});
+await new Promise((r) => name_server.listen(0, '127.0.0.1', r));
+const HTTPS_NAME = `https://zd-name.test:${name_server.address().port}`;
 
-async function page(prefs = {}, extra = {}) {
-	const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+// no proxy: a system proxy would be asked for the made-up name and close the connection
+const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--host-resolver-rules=MAP zd-name.test 127.0.0.1', '--no-proxy-server'] });
+
+// The first-sign-in tour would cover the desktop (and block clicks on the Dock) in a
+// fresh browser: it is marked seen at the device's address unless a test is about it
+// (tour: false). Other origins (the HTTPS name in the tour tests) get nothing preset.
+async function page(prefs = {}, extra = {}, { tour = true } = {}) {
+	const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, ignoreHTTPSErrors: true });
 	await ctx.addInitScript(
-		([p, x]) => {
+		([p, x, base]) => {
 			localStorage.setItem('zerodesk:preferences', JSON.stringify({ lang: 'en', seen_terminal_settings: true, open_cardputer: false, ...p }));
-			for (const [k, v] of Object.entries(x)) localStorage.setItem(k, JSON.stringify(v));
+			if (location.origin === base) for (const [k, v] of Object.entries(x)) localStorage.setItem(k, JSON.stringify(v));
 		},
-		[prefs, extra],
+		[prefs, tour ? { [TOUR]: true, ...extra } : extra, new URL(BASE).origin],
 	);
 	return { ctx, p: await ctx.newPage() };
+}
+
+const TOUR = 'zerodesk:tour:v1';
+const tour_popover = (p) => p.locator('.driver-popover.zd-tour');
+async function until(cond, ms) {
+	const end = Date.now() + ms;
+	while (Date.now() < end) {
+		if (await cond().catch(() => false)) return true;
+		await sleep(250);
+	}
+	return false;
+}
+
+// The secure address as /api/https reports it (agent/https.go).
+const https_status = (over = {}) => ({
+	mode: 'zerodesk', state: 'ready', ready: true, id: 'abc', domain: 'zerodesk.cc', host: 'zd-name.test', url: `${HTTPS_NAME}/`, port: name_server.address().port,
+	public: '', reachable: true, names: null, not_after: '', entry: '', server: '', own_domain: '', has_token: false, cleanup: null, ...over,
+});
+
+// The device at its HTTPS name (name_server) for one test; this browser's hand-off key
+// from the device at its plain address.
+async function https_name(ctx, { app = false, hello = () => true } = {}) {
+	Object.assign(name_state, { app, hello, seen: { hello: 0, q: 0 } });
+	await ctx.route(`${BASE}/api/https/handoff`, (r) => r.fulfill({ json: { url: `${HTTPS_NAME}/q/onetimekey`, check: `${HTTPS_NAME}/api/hello` } }));
+	return name_state.seen;
 }
 
 async function close_windows(p) {
@@ -73,6 +153,159 @@ async function flathub_window() {
 }
 
 const tests = {
+	// The first sign-in in a browser shows the tour once; closed, it does not come back.
+	async tour_first_signin() {
+		const { ctx, p } = await page({}, {}, { tour: false });
+		await ctx.route(`${BASE}/api/https`, (r) => r.fulfill({ json: https_status({ mode: 'off', state: 'off', ready: false, url: '' }) }));
+		await p.goto(BASE, { waitUntil: 'networkidle' });
+		expect(await until(() => tour_popover(p).isVisible(), 15000), 'a fresh browser sees the tour');
+		await p.getByRole('button', { name: 'Close Tour' }).click();
+		await sleep(500);
+		expect((await p.evaluate((k) => localStorage.getItem(k), TOUR)) === 'true', 'closing the tour marks it seen');
+		await p.reload({ waitUntil: 'networkidle' });
+		expect(!(await until(() => tour_popover(p).isVisible(), 9000)), 'a seen tour does not show again');
+		await ctx.close();
+	},
+
+	// While the certificate is on its way the page may still move to HTTPS: the tour waits,
+	// and starts once the page is known to stay (here: HTTPS turned off).
+	async tour_waits_for_https_move() {
+		const { ctx, p } = await page({}, {}, { tour: false });
+		let st = https_status({ state: 'working', ready: false, url: '' });
+		await ctx.route(`${BASE}/api/https`, (r) => r.fulfill({ json: st }));
+		await p.goto(BASE, { waitUntil: 'networkidle' });
+		expect(!(await until(() => tour_popover(p).isVisible(), 10000)), 'no tour while the move to HTTPS is pending');
+		st = https_status({ mode: 'off', state: 'off', ready: false, url: '' });
+		expect(await until(() => tour_popover(p).isVisible(), 45000), 'the tour starts once the page stays on HTTP');
+		await ctx.close();
+	},
+
+	// The tour played while the move is still pending (here from the menu): once the name is
+	// ready, the page does not move in the middle of it, and moves on when it is closed,
+	// carrying the tour's mark (no second tour at the HTTPS name).
+	async tour_holds_https_move() {
+		const { ctx, p } = await page();
+		let st = https_status({ state: 'working', ready: false, url: '' });
+		await ctx.route('**/api/https', (r) => r.fulfill({ json: st }));
+		const seen = await https_name(ctx, { app: true });
+		await p.goto(BASE, { waitUntil: 'networkidle' });
+		await close_windows(p);
+		await p.evaluate(() => {
+			localStorage.removeItem('zerodesk:tour:v1');
+			window.dispatchEvent(new Event('zerodesk-tour'));
+		});
+		expect(await until(() => tour_popover(p).isVisible(), 5000), 'the tour is playing');
+		st = https_status();
+		expect(await until(async () => seen.hello >= 1, 45000), `the name was checked once ready (${seen.hello})`);
+		await sleep(3000);
+		expect(p.url().startsWith(BASE) && (await tour_popover(p).isVisible()), `no move in the middle of the tour (${p.url()})`);
+		await p.getByRole('button', { name: 'Close Tour' }).click();
+		expect(await until(async () => p.url().startsWith(HTTPS_NAME), 15000), `moved on once the tour ended (${p.url()})`);
+		await p.waitForLoadState('networkidle').catch(() => {});
+		expect(!(await until(() => tour_popover(p).isVisible(), 9000)), 'the tour does not show again at the HTTPS name');
+		expect((await p.evaluate(() => localStorage.getItem('zerodesk:tour:v1'))) === 'true', 'the HTTPS name keeps it as seen');
+		await ctx.close();
+	},
+
+	// A tour finished at the plain address is not shown again at the HTTPS name the browser
+	// moves to (and one not finished yet is shown there, not before the move).
+	async tour_carried_to_https() {
+		for (const seen of [true, false]) {
+			const { ctx, p } = await page({}, {}, { tour: seen });
+			await ctx.route('**/api/https', (r) => r.fulfill({ json: https_status() }));
+			await https_name(ctx, { app: true });
+			await p.goto(BASE);
+			expect(await until(async () => p.url().startsWith(HTTPS_NAME), 15000), `moved to the HTTPS name (${p.url()})`);
+			await p.waitForLoadState('networkidle').catch(() => {});
+			if (seen) {
+				expect(!(await until(() => tour_popover(p).isVisible(), 9000)), 'a tour seen over HTTP does not show again over HTTPS');
+				expect((await p.evaluate((k) => localStorage.getItem(k), TOUR)) === 'true', 'the HTTPS name keeps it as seen');
+				expect(!p.url().includes('#'), `the mark is taken out of the address (${p.url()})`);
+			} else {
+				expect(await until(() => tour_popover(p).isVisible(), 15000), 'a tour not seen yet shows at the HTTPS name');
+			}
+			await ctx.close();
+		}
+	},
+
+	// The HTTPS name just got its certificate and does not answer at first (DNS on its way):
+	// the check is repeated and the page moves once it answers. A name that keeps not
+	// answering leaves the page on HTTP, and a reload checks again.
+	async t14_probe_retried() {
+		const a = await page();
+		await a.ctx.route('**/api/https', (r) => r.fulfill({ json: https_status() }));
+		const seen = await https_name(a.ctx, { hello: (n) => n > 2 });
+		await a.p.goto(BASE);
+		expect(await until(async () => a.p.url().startsWith(HTTPS_NAME), 40000), `moved after two failed checks (${seen.hello} checks, ${a.p.url()})`);
+		await a.ctx.close();
+
+		const b2 = await page();
+		await b2.ctx.route('**/api/https', (r) => r.fulfill({ json: https_status() }));
+		const never = await https_name(b2.ctx, { hello: () => false });
+		await b2.p.goto(BASE);
+		await until(async () => never.hello >= 5, 150000);
+		await sleep(20000);
+		const before = never.hello;
+		expect(before === 5 && b2.p.url().startsWith(BASE), `a name that keeps not answering: checked ${before} times (5), stays (${b2.p.url()})`);
+		await b2.p.reload({ waitUntil: 'networkidle' });
+		await until(async () => never.hello > before, 10000);
+		expect(never.hello > before, `a reload checks again (${before} → ${never.hello})`);
+		await b2.ctx.close();
+	},
+
+	// Settings › General › Secure Address: unknown until a read works (not "ZeroDesk"); a
+	// failed read with an older setting in memory does not count as read; a later good read
+	// fills the form.
+	async t50_secure_address_unknown() {
+		const { ctx, p } = await page();
+		let reply = 'fail';
+		let domain = 'a.example';
+		await ctx.route(`${BASE}/api/https`, (r) =>
+			reply === 'fail' ? r.abort('connectionreset') : r.fulfill({ json: https_status({ mode: 'domain', own_domain: domain, domain, url: '', has_token: true }) }),
+		);
+		await p.goto(BASE, { waitUntil: 'networkidle' });
+		await close_windows(p);
+		const open = async () => {
+			await p.locator('[aria-label="Settings"]').first().click();
+			await sleep(1000);
+			const win = p.locator('section.window.active');
+			await win.getByText('General', { exact: true }).first().click();
+			await sleep(1200);
+			return win;
+		};
+		const form = async (win) => {
+			const sel = win.locator('select[aria-label="Certificate"]');
+			await sel.scrollIntoViewIfNeeded();
+			const field = win.locator('input[placeholder="home.example.com"]');
+			return {
+				mode: await sel.inputValue(),
+				shown: (await sel.locator('option:checked').innerText()).trim(),
+				disabled: await sel.isDisabled(),
+				domain: (await field.count()) ? await field.inputValue() : null,
+			};
+		};
+		let win = await open();
+		let f = await form(win);
+		expect(f.mode === '' && f.shown === 'Unknown' && f.disabled, `first read failed: shown as unknown (${JSON.stringify(f)})`);
+		expect((await win.getByText('The secure address setting could not be read.').count()) === 1, 'the failure is said');
+		await shot(p, 'secure-address-unknown');
+		reply = 'ok';
+		expect(await until(async () => (await form(win)).domain === 'a.example', 12000), `a later good read fills the form (${JSON.stringify(await form(win))})`);
+		f = await form(win);
+		expect(f.mode === 'domain' && !f.disabled, `filled from the read (${JSON.stringify(f)})`);
+		await close_windows(p);
+
+		// opened again: the read fails, the setting kept from before is not taken as read
+		reply = 'fail';
+		domain = 'b.example';
+		win = await open();
+		f = await form(win);
+		expect(f.mode === '' && f.shown === 'Unknown', `a failed read with an older setting in memory: unknown (${JSON.stringify(f)})`);
+		reply = 'ok';
+		expect(await until(async () => (await form(win)).domain === 'b.example', 12000), `the next good read corrects it (${JSON.stringify(await form(win))})`);
+		await ctx.close();
+	},
+
 	// Finder: a device app opens its virtual screen only once the device is known to have no
 	// web-app list; a failed request opens nothing and says so, and opening again retries.
 	async t16_finder_fallback() {
@@ -319,8 +552,10 @@ async function shot(p, name) {
 	await p.screenshot({ path: `${SHOTS}/${name}.png` });
 }
 
+let ran = 0;
 for (const [name, fn] of Object.entries(tests)) {
 	if (only && !name.startsWith(only)) continue;
+	ran++;
 	console.log(`== ${name}`);
 	try {
 		await fn();
@@ -329,5 +564,11 @@ for (const [name, fn] of Object.entries(tests)) {
 	}
 }
 await b.close();
-console.log(fails ? `${fails} failed` : 'all passed');
+name_server.close();
+rmSync(cert_dir, { recursive: true, force: true });
+if (!ran) {
+	console.log(`FAIL no test name starts with "${only}"`);
+	process.exit(1);
+}
+console.log(fails ? `${fails} failed` : `all passed (${ran} tests)`);
 process.exit(fails ? 1 : 0);
