@@ -86,7 +86,7 @@ func loadConfig(path string) (Config, error) {
 		Listen:        get("CERT_LISTEN", "127.0.0.1:8740"),
 		DataDir:       get("CERT_DATA_DIR", "/var/lib/zerodesk-cert"),
 		IPHeader:      get("CERT_CLIENT_IP_HEADER", "CF-Connecting-IP"),
-		InstallURL:    get("CERT_INSTALL_URL", "https://github.com/richardhxwang/ZeroDesk/releases/latest/download/install.sh"),
+		InstallURL:    get("CERT_INSTALL_URL", "https://github.com/richardhxwang/ZeroDesk/releases/download/v0.5.0-beta/install.sh"),
 	}
 	if strings.EqualFold(c.InstallURL, "none") {
 		c.InstallURL = ""

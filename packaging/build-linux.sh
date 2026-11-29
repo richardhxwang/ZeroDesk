@@ -78,10 +78,10 @@ for arch in $ARCHES; do
 	chmod 0644 "$stage/zerodesk.service" "$stage/hooks.sh" "$stage/README.md" "$stage/LICENSE" "$stage/THIRD_PARTY_NOTICES.md"
 	COPYFILE_DISABLE=1 tar -C "$build/tar" "${owner[@]}" -czf "dist/$name.tar.gz" "$name"
 	# a name without the version, for the piped installer:
-	# releases/latest/download/zerodesk-linux-<arch>.tar.gz
+	# releases/download/v0.5.0-beta/zerodesk-linux-<arch>.tar.gz
 	cp "dist/$name.tar.gz" "dist/zerodesk-linux-$arch.tar.gz"
 done
-# releases/latest/download/install.sh (curl ... | sudo sh -s -- ...), and the
+# releases/download/v0.5.0-beta/install.sh (curl ... | sudo sh -s -- ...), and the
 # Raspberry Pi first-boot script it is fetched by
 cp "$pkg/install.sh" dist/install.sh
 cp "$root/packaging/raspberrypi/zerodesk-firstboot.sh" dist/zerodesk-firstboot.sh

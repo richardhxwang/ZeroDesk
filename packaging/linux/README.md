@@ -41,7 +41,7 @@ Or in one line, on any of them (it downloads the release tarball for this
 device and runs its `install.sh`; it never asks anything, so a script or an
 AI agent can run it):
 
-    curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/latest/download/install.sh | sudo sh -s -- [options]
+    curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/download/v0.5.0-beta/install.sh | sudo sh -s -- [options]
 
 `https://zerodesk.cc/install` redirects to the same file. Options:
 

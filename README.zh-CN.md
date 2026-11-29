@@ -206,7 +206,7 @@ zerodesk.cc 没有账号，不收集个人信息。对每台设备，它保存�
 4. 等 1 到 2 分钟（主要是等证书签发，通常 30 秒左右）。安装完成时终端的输出形如：
 
    ```text
-   zerodesk: downloading https://github.com/richardhxwang/ZeroDesk/releases/latest/download/zerodesk-linux-amd64.tar.gz
+   zerodesk: downloading https://github.com/richardhxwang/ZeroDesk/releases/download/v0.5.0-beta/zerodesk-linux-amd64.tar.gz
    zerodesk: runs as 'alice' (change it in /etc/systemd/system/zerodesk.service.d/user.conf)
    zerodesk: stored for 'alice': claim
    zerodesk: running as 'alice'
@@ -284,7 +284,7 @@ zerodesk.cc 没有账号，不收集个人信息。对每台设备，它保存�
 安装命令改为直接从 GitHub 下载：
 
 ```bash
-curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/latest/download/install.sh | sudo sh -s -- <参数>
+curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/download/v0.5.0-beta/install.sh | sudo sh -s -- <参数>
 ```
 
 装好后，终端会打印一个一次性登录链接（10 分钟内有效，只能使用一次），在电脑的浏览器里打开即可登录，不用查找访问口令。

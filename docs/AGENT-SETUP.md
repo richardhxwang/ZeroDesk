@@ -34,7 +34,7 @@ The claim and any key or token in this command stay in the shell history whereve
 `https://zerodesk.cc/install` redirects to the installer in ZeroDesk's latest GitHub release. If https://zerodesk.cc cannot be reached, use that URL directly:
 
 ```sh
-ssh -t root@<device IP> 'curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/latest/download/install.sh | sudo sh -s -- --claim <claim> --yes'
+ssh -t root@<device IP> 'curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/download/v0.5.0-beta/install.sh | sudo sh -s -- --claim <claim> --yes'
 ```
 
 Minimal images (Kali, Alpine, many VPS images) may have neither `curl` nor `wget`, and the command then fails with `curl: command not found`. Check first with `ssh root@<device IP> 'command -v curl'`; if it prints nothing, install curl with the device's package manager, then run the install command:

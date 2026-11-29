@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install ZeroDesk on a Linux machine without a package for it.
 #
-#   curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/latest/download/install.sh | sudo sh -s -- [options]
+#   curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/download/v0.5.0-beta/install.sh | sudo sh -s -- [options]
 #   curl -fsSL https://zerodesk.cc/install | sudo sh -s -- [options]   (a redirect to the line above)
 #   sudo ./install.sh [options] [user]                                  (from an unpacked release tarball)
 #
@@ -63,7 +63,7 @@
 #                   signin_failed options_failed tunnel_failed>
 # ZERODESK_STATUS=ok only with exit status 0, which needs the sign-in link.
 set -e
-ZD_RELEASES=${ZD_RELEASE_URL:-https://github.com/richardhxwang/ZeroDesk/releases/latest/download}
+ZD_RELEASES=${ZD_RELEASE_URL:-https://github.com/richardhxwang/ZeroDesk/releases/download/v0.5.0-beta}
 
 # release_dir: the unpacked release this script is the install.sh of, or
 # nothing when it was piped into a shell ($0 is then the shell, and the

@@ -206,7 +206,7 @@ Do these steps on your computer. The claim keys, sign-in codes, device IDs and I
 4. Wait a minute or two (mostly for the certificate, usually about 30 seconds). When the install finishes, the terminal shows something like:
 
    ```text
-   zerodesk: downloading https://github.com/richardhxwang/ZeroDesk/releases/latest/download/zerodesk-linux-amd64.tar.gz
+   zerodesk: downloading https://github.com/richardhxwang/ZeroDesk/releases/download/v0.5.0-beta/zerodesk-linux-amd64.tar.gz
    zerodesk: runs as 'alice' (change it in /etc/systemd/system/zerodesk.service.d/user.conf)
    zerodesk: stored for 'alice': claim
    zerodesk: running as 'alice'
@@ -284,7 +284,7 @@ This browser keeps the list, with each device's name, addresses and access token
 Download the installer from GitHub instead:
 
 ```bash
-curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/latest/download/install.sh | sudo sh -s -- <options>
+curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/download/v0.5.0-beta/install.sh | sudo sh -s -- <options>
 ```
 
 When it finishes, the terminal prints a one-time sign-in link (10 minutes, works once). Open it in your computer's browser to sign in without looking up the access token.

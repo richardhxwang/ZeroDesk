@@ -49,7 +49,7 @@
 # packaging/linux/tests/hooks_test.sh.)
 set -u
 umask 077
-ZD_RELEASES=${ZD_RELEASE_URL:-https://github.com/richardhxwang/ZeroDesk/releases/latest/download}
+ZD_RELEASES=${ZD_RELEASE_URL:-https://github.com/richardhxwang/ZeroDesk/releases/download/v0.5.0-beta}
 LOG=${ZD_FIRSTBOOT_LOG:-/var/log/zerodesk-firstboot.log}
 STATE=${ZD_FIRSTBOOT_STATE:-/var/lib/zerodesk-firstboot}
 TRIES=${ZD_FIRSTBOOT_TRIES:-60}
