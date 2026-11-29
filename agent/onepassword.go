@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log"
@@ -14,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -197,9 +197,10 @@ func (o *onePassword) run(ctx context.Context, token string, stdin []byte, args 
 	cmd.WaitDelay = 2 * time.Second
 	err = cmd.Start()
 	if err == nil {
+		tr := o.reaper.watch(cmd.Process.Pid) // before Wait: the PID is op's
 		tracked := make(chan struct{})
 		stop := make(chan struct{})
-		go func() { o.reaper.track(cmd.Process.Pid, stop); close(tracked) }()
+		go func() { tr.follow(stop); close(tracked) }()
 		err = cmd.Wait()
 		close(stop)
 		<-tracked
@@ -356,22 +357,13 @@ func ownURLsFrom(v httpsView, sv serving, ips []net.IP, mdnsHost string) []strin
 			out = append(out, u)
 		}
 	}
-	if v.Ready && v.Host != "" {
-		// the port always written out: an https:// address without one is
-		// not read as 443 everywhere
-		port := v.Port
-		if port == 0 {
-			port = 443
-		}
-		add("https://" + net.JoinHostPort(v.Host, strconv.Itoa(port)))
-		names := make([]string, 0, len(v.Names))
-		for _, n := range v.Names {
-			names = append(names, n)
-		}
-		slices.Sort(names)
-		for _, n := range names {
-			if n != "" {
-				add("https://" + net.JoinHostPort(n, strconv.Itoa(port)))
+	if v.Ready {
+		// the HTTPS addresses as the secure address computes them: each
+		// with its own port (a public name behind a router's forward has
+		// the router's port, a local name ZeroDesk's own)
+		for _, raw := range v.URLs {
+			if u := opHTTPSURL(raw); u != "" {
+				add(u)
 			}
 		}
 	}
@@ -405,6 +397,21 @@ func ownURLsFrom(v httpsView, sv serving, ips []net.IP, mdnsHost string) []strin
 		add("http://" + strings.TrimSuffix(strings.ToLower(mdnsHost), ".local") + ".local" + portSuffix(port))
 	}
 	return out
+}
+
+// opHTTPSURL: an https:// address of the secure address as an item website,
+// its port always written out (an https:// address without one is not read
+// as 443 everywhere) and without the trailing "/"; "" for anything else.
+func opHTTPSURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	return "https://" + net.JoinHostPort(u.Hostname(), port)
 }
 
 func virtualInterface(name string) bool {
@@ -465,6 +472,16 @@ func itemDeviceTag(it opItem) string {
 	return ""
 }
 
+// isOwnItem: it is this device's item: it carries this device's tag, or it
+// is the one remembered and carries no device tag. A remembered item that
+// carries another device's tag is that device's.
+func isOwnItem(it opItem, c opConfig, mine string) bool {
+	if tag := itemDeviceTag(it); mine != "" && tag != "" {
+		return tag == mine
+	}
+	return it.ID == c.ItemID
+}
+
 func deviceHostname() string {
 	h, _ := os.Hostname()
 	if h == "" {
@@ -497,30 +514,13 @@ func (s *server) saveOwnItem(ctx context.Context) error {
 	}
 	urls := s.ownURLs()
 	body := opItemJSON(host, tok, urls, tags)
-	id := c.ItemID
-	if mine != "" {
-		// connected again: reuse the item saved before instead of a second
-		// one, found by this device's tag (never by its title, which another
-		// device can share); an item that carries another device's tag is not
-		// edited even when remembered
-		if list, err := o.listItems(ctx, c); err == nil {
-			for _, it := range list {
-				if it.ID == id && itemDeviceTag(it) != "" && itemDeviceTag(it) != mine {
-					id = ""
-				}
-			}
-			if id == "" {
-				for _, it := range list {
-					if itemDeviceTag(it) == mine && opIDRe.MatchString(it.ID) {
-						id = it.ID
-						break
-					}
-				}
-			}
-		}
+	id, err := s.ownItemID(ctx, o, c, mine, tok)
+	if err != nil {
+		// whose item the remembered one is cannot be checked: neither an
+		// edit (it may be another device's) nor a second item
+		return o.setSaveErr(err)
 	}
 	var out []byte
-	var err error
 	tagArg := strings.Join(tags, ",")
 	if id != "" {
 		out, err = o.run(ctx, c.Token, body, "item", "edit", id, "--vault", c.VaultID, "--tags", tagArg, "--format", "json", "-")
@@ -551,6 +551,56 @@ func (s *server) saveOwnItem(ctx context.Context) error {
 	s.opLastURLs = strings.Join(urls, " ")
 	s.opURLsMu.Unlock()
 	return o.setSaveErr(nil)
+}
+
+// ownItemID: the item of this device to edit, "" for a new one. An item is
+// edited only when it is shown to be this device's: it carries this
+// device's tag, or (an item saved before items were tagged) it carries no
+// device tag and holds this device's current access token. Titles repeat,
+// and an item ID remembered by two devices of the same name is edited by
+// neither unless it is theirs. A failed list is an error, never a guess.
+func (s *server) ownItemID(ctx context.Context, o *onePassword, c opConfig, mine, tok string) (string, error) {
+	list, err := o.listItems(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	if mine != "" {
+		for _, it := range list {
+			if it.ID == c.ItemID && itemDeviceTag(it) == mine {
+				return it.ID, nil
+			}
+		}
+		for _, it := range list {
+			if itemDeviceTag(it) == mine && opIDRe.MatchString(it.ID) {
+				return it.ID, nil
+			}
+		}
+	}
+	if !opIDRe.MatchString(c.ItemID) {
+		return "", nil
+	}
+	i := slices.IndexFunc(list, func(it opItem) bool { return it.ID == c.ItemID })
+	if i < 0 || itemDeviceTag(list[i]) != "" {
+		return "", nil // gone, or another device's
+	}
+	// untagged: read it, and edit it only if it holds this device's token
+	out, err := o.run(ctx, c.Token, nil, "item", "get", c.ItemID, "--vault", c.VaultID, "--reveal", "--format", "json")
+	if err != nil {
+		if opErrCode(err) == opErrNotFound {
+			return "", nil
+		}
+		return "", err
+	}
+	var it opItem
+	if json.Unmarshal(out, &it) != nil || it.ID != c.ItemID || itemDeviceTag(it) != "" {
+		return "", nil
+	}
+	for _, f := range it.Fields {
+		if (f.Purpose == "PASSWORD" || f.ID == "password") && subtle.ConstantTimeCompare([]byte(f.Value), []byte(tok)) == 1 {
+			return it.ID, nil
+		}
+	}
+	return "", nil
 }
 
 func (o *onePassword) setSaveErr(err error) error {
@@ -835,11 +885,8 @@ func (s *server) handleOPDevices(w http.ResponseWriter, r *http.Request) {
 	out := []opDevice{}
 	mine := s.opDeviceTag()
 	for _, it := range list {
-		if it.ID == c.ItemID || !opIDRe.MatchString(it.ID) || !slices.Contains(it.Tags, opItemTag) {
+		if !opIDRe.MatchString(it.ID) || !slices.Contains(it.Tags, opItemTag) || isOwnItem(it, c, mine) {
 			continue
-		}
-		if mine != "" && itemDeviceTag(it) == mine {
-			continue // this device's own item
 		}
 		urls := deviceURLs(it)
 		if len(urls) == 0 {
@@ -869,10 +916,6 @@ func (s *server) handleOPConnectDevice(w http.ResponseWriter, r *http.Request) {
 		notSetUp(w, "choose a vault in Settings › Connectors")
 		return
 	}
-	if body.ItemID == c.ItemID {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "that is this device", "code": "self"})
-		return
-	}
 	out, err := o.run(r.Context(), c.Token, nil, "item", "get", body.ItemID, "--vault", c.VaultID, "--reveal", "--format", "json")
 	if err != nil {
 		writeOPError(w, err)
@@ -883,7 +926,7 @@ func (s *server) handleOPConnectDevice(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "that is not a ZeroDesk item", "code": opErrNotFound})
 		return
 	}
-	if mine := s.opDeviceTag(); mine != "" && itemDeviceTag(it) == mine {
+	if isOwnItem(it, c, s.opDeviceTag()) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "that is this device", "code": "self"})
 		return
 	}

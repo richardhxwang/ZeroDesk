@@ -66,6 +66,10 @@ func fakeOP(args []string) int {
 		fmt.Fprintln(os.Stderr, "[ERROR] 2026/11/29 10:00:00 Invalid service account token")
 		return 1
 	}
+	if f := os.Getenv("ZD_FAKE_OP_FAIL"); f != "" && len(args) >= 2 && args[0]+" "+args[1] == f {
+		fmt.Fprintln(os.Stderr, "[ERROR] 2026/11/29 10:00:00 connection reset by peer")
+		return 1
+	}
 	flagv := func(name string) string {
 		if i := slices.Index(args, name); i >= 0 && i+1 < len(args) {
 			return args[i+1]
@@ -637,7 +641,8 @@ func TestOnePasswordSavesUsableAddresses(t *testing.T) {
 		t.Fatalf("saved %q", urls)
 	}
 
-	v := httpsView{Ready: true, Host: "a1b2.dev.zerodesk.cloud", Port: 8686, Names: map[string]string{"192.168.1.20": "c0a80114.a1b2.dev.zerodesk.cloud"}}
+	v := httpsView{Ready: true, Host: "a1b2.dev.zerodesk.cloud", Port: 8686, Names: map[string]string{"192.168.1.20": "c0a80114.a1b2.dev.zerodesk.cloud"},
+		URLs: []string{"https://a1b2.dev.zerodesk.cloud:8686/", "https://c0a80114.a1b2.dev.zerodesk.cloud:8686/"}}
 	sv := serving{Main: "192.168.1.20:8686"}
 	got := ownURLsFrom(v, sv, []net.IP{net.ParseIP("192.168.1.20"), net.ParseIP("10.0.0.9")}, "")
 	want := []string{"https://a1b2.dev.zerodesk.cloud:8686", "https://c0a80114.a1b2.dev.zerodesk.cloud:8686", "http://192.168.1.20:8686"}
@@ -717,5 +722,137 @@ func TestOnePasswordAddressesFollowChanges(t *testing.T) {
 			t.Fatalf("the new address was not saved: %+v", it)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// rememberItem makes the connector remember id as this device's item, the
+// way a build before device tags could have (two devices of the same name
+// found the same item by its title).
+func rememberItem(t *testing.T, id string) {
+	t.Helper()
+	o := connector1P()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err := o.storeLocked(opConfig{Token: fakeSAToken, Account: "example.1password.com", VaultID: vaultA.ID, VaultName: vaultA.Name, ItemID: id}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *opTestEnv) addItem(t *testing.T, id, password string, tags ...string) {
+	t.Helper()
+	st := loadFakeOP(e.state)
+	st.Items[id] = &opItem{ID: id, Title: opTitlePrefix + deviceHostname(), Category: "LOGIN", Tags: append([]string{opItemTag}, tags...),
+		URLs:   []opURL{{Label: "website", Primary: true, Href: "http://192.168.1.77:8686"}},
+		Fields: []opField{{ID: "password", Type: "CONCEALED", Purpose: "PASSWORD", Label: "password", Value: password}}}
+	st.Vault[id] = vaultA.ID
+	st.save(e.state)
+}
+
+func (e *opTestEnv) wrote(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	for _, r := range e.runs(t) {
+		if len(r.Args) >= 2 && r.Args[0] == "item" && (r.Args[1] == "edit" || r.Args[1] == "create") {
+			out = append(out, strings.Join(r.Args[:min(3, len(r.Args))], " "))
+		}
+	}
+	return out
+}
+
+// The remembered item ID is another device's (it carries that device's
+// tag): when the list fails, whose it is cannot be checked, and nothing is
+// written; when the list answers, this device saves an item of its own and
+// lists the other device's.
+func TestOnePasswordRememberedItemOfAnotherDeviceIsNotEdited(t *testing.T) {
+	e := newOPTestEnv(t, vaultA)
+	other := fakeOPID(91)
+	e.addItem(t, other, "othertoken", opDeviceTagPrefix+"dev_0123456789abcdef0123")
+	rememberItem(t, other)
+
+	t.Setenv("ZD_FAKE_OP_FAIL", "item list")
+	rec := e.do(t, "POST", "/api/connectors/1password/save", "")
+	var st opStatus
+	_ = json.Unmarshal(rec.Body.Bytes(), &st)
+	if rec.Code != http.StatusOK || st.SaveError == "" {
+		t.Fatalf("save with the list failing: %d %s", rec.Code, rec.Body)
+	}
+	if w := e.wrote(t); len(w) != 0 {
+		t.Fatalf("written without knowing whose the item is: %q", w)
+	}
+	if got := itemPassword(loadFakeOP(e.state).Items[other]); got != "othertoken" {
+		t.Fatalf("the other device's item now holds %q", got)
+	}
+
+	// the remembered item is still the other device's to list and connect
+	t.Setenv("ZD_FAKE_OP_FAIL", "")
+	devs := e.do(t, "GET", "/api/connectors/1password/devices", "")
+	if !strings.Contains(devs.Body.String(), other) {
+		t.Fatalf("the other device is not listed: %s", devs.Body)
+	}
+
+	rec = e.do(t, "POST", "/api/connectors/1password/save", "")
+	st = opStatus{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &st)
+	if st.SaveError != "" {
+		t.Fatalf("save: %s", rec.Body)
+	}
+	fs := loadFakeOP(e.state)
+	if got := itemPassword(fs.Items[other]); got != "othertoken" {
+		t.Fatalf("the other device's item now holds %q", got)
+	}
+	c, _ := connector1P().load()
+	own := fs.Items[c.ItemID]
+	if c.ItemID == other || own == nil || itemPassword(own) != "devicetoken123" || !slices.Contains(own.Tags, e.s.opDeviceTag()) {
+		t.Fatalf("own item %q: %+v", c.ItemID, own)
+	}
+}
+
+// An item saved before items were tagged carries no device tag: it is
+// edited only when it holds this device's token; one that holds another
+// device's token (both devices remembered it) is left as it is.
+func TestOnePasswordUntaggedRememberedItemNeedsThisDevicesToken(t *testing.T) {
+	e := newOPTestEnv(t, vaultA)
+	shared := fakeOPID(92)
+	e.addItem(t, shared, "othertoken")
+	rememberItem(t, shared)
+	rec := e.do(t, "POST", "/api/connectors/1password/save", "")
+	var st opStatus
+	_ = json.Unmarshal(rec.Body.Bytes(), &st)
+	fs := loadFakeOP(e.state)
+	if st.SaveError != "" || itemPassword(fs.Items[shared]) != "othertoken" || len(fs.Items) != 2 {
+		t.Fatalf("another device's untagged item: %s, %d items, it holds %q", rec.Body, len(fs.Items), itemPassword(fs.Items[shared]))
+	}
+
+	e = newOPTestEnv(t, vaultA) // a device that saved its item before items were tagged
+	mineOld := fakeOPID(93)
+	e.addItem(t, mineOld, "devicetoken123")
+	rememberItem(t, mineOld)
+	before := len(loadFakeOP(e.state).Items)
+	e.do(t, "POST", "/api/connectors/1password/save", "")
+	fs = loadFakeOP(e.state)
+	if len(fs.Items) != before || !slices.Contains(fs.Items[mineOld].Tags, e.s.opDeviceTag()) {
+		t.Fatalf("this device's untagged item was not taken over: %d items, tags %q", len(fs.Items), fs.Items[mineOld].Tags)
+	}
+	for _, r := range e.runs(t) {
+		for _, a := range r.Args {
+			if strings.Contains(a, "devicetoken123") || strings.Contains(a, "othertoken") {
+				t.Fatalf("a token on op's command line: %q", r.Args)
+			}
+		}
+	}
+}
+
+// Each HTTPS address is saved with its own port, as the secure address
+// computes them: the public name with the router's forwarded port, local
+// names with ZeroDesk's, 443 written out.
+func TestOnePasswordHTTPSAddressesKeepTheirOwnPorts(t *testing.T) {
+	v := httpsView{Ready: true, Host: "pub.a1b2.zerodesk.cloud", Port: 4443,
+		Names: map[string]string{"192.168.1.20": "c0a80114.a1b2.zerodesk.cloud", "100.101.102.103": "100-101-102-103.a1b2.zerodesk.cloud"},
+		URLs: []string{"https://pub.a1b2.zerodesk.cloud:4443/", "https://c0a80114.a1b2.zerodesk.cloud:8686/",
+			"https://100-101-102-103.a1b2.zerodesk.cloud/", "javascript:alert(1)", "http://plain.example/"}}
+	got := ownURLsFrom(v, serving{}, nil, "")
+	want := []string{"https://pub.a1b2.zerodesk.cloud:4443", "https://c0a80114.a1b2.zerodesk.cloud:8686", "https://100-101-102-103.a1b2.zerodesk.cloud:443"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

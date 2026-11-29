@@ -20,9 +20,11 @@ import (
 //
 // A daemon counts as started by ZeroDesk only when it was seen descending
 // from one of its op processes while that process ran (parent links in
-// /proc/<pid>/stat, which stay readable for setgid processes), recorded with
-// its start time so a reused PID is never hit. A daemon the user starts
-// meanwhile, or one whose parent link was missed, is left alone.
+// /proc/<pid>/stat, which stay readable for setgid processes). Each process
+// of the tree, the op run itself included, is known by its PID and start
+// time, so a PID reused while the run goes on or after it is never taken
+// for the process it named. A daemon the user starts meanwhile, or one
+// whose parent link was missed, is left alone.
 
 var (
 	opReapDelay  = 2 * time.Second
@@ -112,40 +114,71 @@ func (r *opReaper) before() {
 	}
 }
 
-// track watches the op process root until done closes, and records every
-// "op daemon" that descends from it.
-func (r *opReaper) track(root int, done <-chan struct{}) {
-	desc := map[int]bool{root: true}
-	look := func() {
-		procs := opProcs()
-		for grew := true; grew; { // children, their children, …
-			grew = false
-			for pid, p := range procs {
-				if !desc[pid] && desc[p.ppid] {
-					desc[pid], grew = true, true
-				}
-			}
-		}
-		r.mu.Lock()
-		for pid := range desc {
-			if p, ok := procs[pid]; ok && p.daemon && pid != root {
-				if r.ours == nil {
-					r.ours = map[int]uint64{}
-				}
-				r.ours[pid] = p.start
-			}
-		}
-		r.mu.Unlock()
+// opTrack follows one op run's process tree. Every member is known by its
+// PID and start time: a PID that now names another process (the member
+// ended and the PID was reused, even while the run goes on) is not a
+// member, and neither is anything that descends from it.
+type opTrack struct {
+	r    *opReaper
+	root int
+	tree map[int]uint64 // the op run and its descendants → start time
+}
+
+// watch begins following the op process root. It runs before root is
+// waited for, while root's PID can only name that process (an exited child
+// stays a zombie until then), and looks once right away.
+func (r *opReaper) watch(root int) *opTrack {
+	t := &opTrack{r: r, root: root, tree: map[int]uint64{}}
+	if p, ok := opProcs()[root]; ok {
+		t.tree[root] = p.start
+		t.look()
 	}
-	look()
-	t := time.NewTicker(opTrackEvery)
-	defer t.Stop()
+	return t
+}
+
+// follow looks again every opTrackEvery until done closes.
+func (t *opTrack) follow(done <-chan struct{}) {
+	if len(t.tree) == 0 {
+		return // the run could not be found: nothing is counted as its own
+	}
+	tick := time.NewTicker(opTrackEvery)
+	defer tick.Stop()
 	for {
 		select {
 		case <-done:
 			return
-		case <-t.C:
-			look()
+		case <-tick.C:
+			t.look()
+		}
+	}
+}
+
+// look adds the processes whose parent is a member as it runs now, and
+// records the "op daemon"s among the members.
+func (t *opTrack) look() {
+	procs := opProcs()
+	member := func(pid int) bool {
+		start, ok := t.tree[pid]
+		p, live := procs[pid]
+		return ok && live && p.start == start
+	}
+	for grew := true; grew; { // children, their children, …
+		grew = false
+		for pid, p := range procs {
+			if member(pid) || !member(p.ppid) || p.start < t.tree[p.ppid] {
+				continue // a child never starts before its parent
+			}
+			t.tree[pid], grew = p.start, true
+		}
+	}
+	t.r.mu.Lock()
+	defer t.r.mu.Unlock()
+	for pid, start := range t.tree {
+		if p := procs[pid]; pid != t.root && member(pid) && p.daemon {
+			if t.r.ours == nil {
+				t.r.ours = map[int]uint64{}
+			}
+			t.r.ours[pid] = start
 		}
 	}
 }
