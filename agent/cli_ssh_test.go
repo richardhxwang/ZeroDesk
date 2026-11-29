@@ -124,8 +124,11 @@ func grepLines(s, sub string) string {
 // What the CLI prints for a plain link that crosses the internet: one
 // command (with ExitOnForwardFailure and ClearAllForwardings=no), one URL
 // on the bound address with the live key, and, when the port is taken,
-// to close the other tunnel and run the same command again (never
-// another local port: devices on 127.0.0.1 share cookies across ports).
+// to choose Log Out on the other device while its tunnel still runs
+// (closing the tunnel leaves that device's session cookie for 127.0.0.1,
+// which the link would carry here), then close it and run the same
+// command again; or a private window when that device is gone. Never
+// another local port: devices on 127.0.0.1 share cookies across ports.
 func TestPrintedSSHHint(t *testing.T) {
 	cases := []struct {
 		main, arg, url string
@@ -152,7 +155,8 @@ func TestPrintedSSHHint(t *testing.T) {
 		key := link[strings.LastIndex(link, "/q/")+3:]
 		text := out.String()
 		want := "or on your computer run ssh -o ExitOnForwardFailure=yes -o ClearAllForwardings=no -L " + c.arg + " <server>, keep it running, and open " + c.url + key +
-			". If ssh exits because the local port is in use, do not open that link: close the other tunnel and any page opened through it, then run this command again.\n"
+			". If ssh exits because the local port is in use, do not open that link: while the other tunnel still runs, open its page and choose Log Out in the ZeroDesk menu, then close that tunnel and run this command again." +
+			" If that device can no longer be reached, close the tunnel, run this command again and open this link in a private window or another browser profile.\n"
 		if !strings.Contains(text, want) {
 			t.Errorf("%s: missing %q in\n%s", c.main, want, text)
 		}
@@ -167,10 +171,38 @@ func TestPrintedSSHHint(t *testing.T) {
 			t.Errorf("%s:\n%s", c.main, text)
 		}
 	}
+	// every language names the menu item as the desktop shows it, says
+	// to sign out before closing the tunnel, and offers a private window
+	quote := map[string][2]string{"en": {"Log Out", ""}, "zh": {"“", "”"}, "ja": {"「", "」"}}
+	private := map[string]string{"en": "private window", "zh": "无痕窗口", "ja": "プライベートウィンドウ"}
 	for _, lang := range []string{"en", "zh", "ja"} {
 		tl := cliTextFor(lang)
 		if strings.Count(tl.plainPublic, "%s") != 2 || strings.Contains(tl.plainPublic, "-L") {
 			t.Errorf("%s hint: %s", lang, tl.plainPublic)
 		}
+		label := uiLabel(t, lang, "menu.logout")
+		named := label
+		if lang != "en" {
+			named = quote[lang][0] + label + quote[lang][1]
+		}
+		logOut := strings.Index(tl.plainPublic, named)
+		closeAt := strings.LastIndex(tl.plainPublic, map[string]string{"en": "close that tunnel", "zh": "关闭该隧道", "ja": "そのトンネルを閉じて"}[lang])
+		if logOut < 0 || closeAt < logOut || !strings.Contains(tl.plainPublic, "ZeroDesk") || !strings.Contains(tl.plainPublic, private[lang]) {
+			t.Errorf("%s hint (menu item %q): %s", lang, named, tl.plainPublic)
+		}
 	}
+}
+
+// uiLabel is the desktop's text for key in lang (ui/src/state/i18n).
+func uiLabel(t *testing.T, lang, key string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "ui", "src", "state", "i18n", lang+".ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^\s*'` + regexp.QuoteMeta(key) + `':\s*'([^']*)'`).FindSubmatch(b)
+	if m == nil {
+		t.Fatalf("%s: no %s", lang, key)
+	}
+	return string(m[1])
 }
