@@ -19,6 +19,13 @@ type Device struct {
 	LastCert     time.Time `json:"last_cert,omitempty"` // when the newest certificate was issued
 	NotAfter     time.Time `json:"not_after,omitempty"` // expiry of the newest certificate
 	Records      []Record  `json:"records,omitempty"`   // A/AAAA records last written for this device
+	// The newest chain the CA returned (public, like every certificate in
+	// the CT logs) and the CA directory it came from. It is handed out
+	// again when the same key asks for the same names, so a response lost
+	// on the way does not lock the device out for 7 days. No private key
+	// is ever stored.
+	Chain   string `json:"chain,omitempty"`
+	ChainCA string `json:"chain_ca,omitempty"`
 }
 
 var errNotFound = errors.New("not found")

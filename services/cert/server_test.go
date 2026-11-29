@@ -174,6 +174,12 @@ func (f *fakeIssuer) Issue(csr *x509.CertificateRequest) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+func (f *fakeIssuer) setDelay(d time.Duration) {
+	f.mu.Lock()
+	f.delay = d
+	f.mu.Unlock()
+}
+
 func (f *fakeIssuer) callCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -692,7 +698,7 @@ func TestIssuerFailureAndTimeout(t *testing.T) {
 	e.issuer.fail = nil
 
 	e.srv.IssueTimeout = 200 * time.Millisecond
-	e.issuer.delay = 600 * time.Millisecond
+	e.issuer.setDelay(600 * time.Millisecond)
 	if r := e.requestCert(id, secret); r.status != 502 {
 		t.Fatalf("timeout: %d %s", r.status, r.body)
 	}
@@ -703,7 +709,7 @@ func TestIssuerFailureAndTimeout(t *testing.T) {
 	time.Sleep(700 * time.Millisecond)
 	// The late certificate was never delivered, so it does not count.
 	e.srv.IssueTimeout = 5 * time.Second
-	e.issuer.delay = 0
+	e.issuer.setDelay(0)
 	if r := e.requestCert(id, secret); r.status != 200 {
 		t.Fatalf("retry after timeout: %d %s", r.status, r.body)
 	}
