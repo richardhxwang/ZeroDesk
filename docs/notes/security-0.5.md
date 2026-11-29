@@ -14,7 +14,7 @@ Up to 0.4, every browser signed in with the same device access token, kept in a 
 
 ## What changed
 
-- **Each browser has its own sign-in.** Settings › General › Signed-In Browsers lists them. Sign out one, or all of them at once (this also replaces the access token).
+- **Each browser has its own sign-in.** Settings › General › Signed-In Browsers lists them. Sign out one, or click **Sign Out All** to sign out every other browser at once: the browser you use stays signed in, and the access token is replaced.
 - **Pairing asks for the code.** The browser shows four digits; type them on the CardputerZero keyboard and press OK. If you prefer, Settings › General › Confirm Connections › Press OK shows the same four digits on the device instead, to compare before pressing OK. Either way the device shows which browser and system is asking (e.g. Chrome · macOS), plus the address over IPv4. Next to the prompt is a QR code: scan it with a phone to sign that phone in. One request waits at a time, and repeated requests from one address are slowed down.
 - **ZeroDesk answers only to its own names**: the device's address, `<name>.local`, and names you add in Settings › General › Names (for a reverse proxy or your own domain). Requests that change something must come from ZeroDesk's own pages.
 - **Signing out closes what that browser had open**, such as Terminal windows and web apps.
@@ -24,7 +24,7 @@ Up to 0.4, every browser signed in with the same device access token, kept in a 
 
 ## What you need to do
 
-Open ZeroDesk and connect again: type the code shown in the browser on the CardputerZero, then press OK. Or use the access token. Scripts that send the access token in the `X-ZeroDesk-Token` header keep working.
+Open ZeroDesk and connect again: type the code shown in the browser on the CardputerZero, then press OK. Or use the access token. Scripts that send the access token in the `X-ZeroDesk-Token` header keep working, until the token is replaced (**Sign Out All**); give them the new token from Settings › Devices then. Such a script can do what a signed-in browser can, except show the access token, open windows of connected devices, move a browser to the HTTPS address and add the device to zerodesk.cc's Your devices. Without a sign-in or the token, the device answers only its pages' files (the sign-in page among them), `/api/hello` (the kind of device, and whether it offers pairing), the sign-in requests and app windows whose address holds the capability ZeroDesk handed out for them.
 
 Since 0.5, a device can have an HTTPS address that browsers trust, also on a local network: by default a name under zerodesk.cc, or under your own domain, or from your own issuing server (Settings › General › Secure Address; see [the README](../../README.md#install) and [docs/PRIVACY.md](../PRIVACY.md)). Three things are separate here:
 
@@ -50,7 +50,7 @@ ZeroDesk 0.5 改变了浏览器的登录方式。之前登录过的浏览器需�
 
 ### 改了什么
 
-- **每个浏览器单独登录。** 在「设置 › 通用 › 已登录的浏览器」里可以看到全部，可以单独退出，也可以一次全部退出（同时更换访问口令）。
+- **每个浏览器单独登录。** 在「设置 › 通用 › 已登录的浏览器」里可以看到全部，可以单独退出，也可以点 **全部退出**，一次退出其他所有浏览器：你正在使用的浏览器保持登录，访问口令同时更换。
 - **配对需要输入连接码。** 浏览器上显示 4 位数字，在 CardputerZero 的键盘上输入后按 OK。也可以在「设置 › 通用 › 连接确认方式」中改为「按 OK」：设备屏幕上显示同样的 4 位数字，核对一致后按 OK。两种方式下，设备屏幕都会显示发起请求的浏览器和系统（如 Chrome · macOS），用 IPv4 连接时还会显示地址。提示旁边还有一个二维码，用手机扫码即可直接登录这台手机。同一时间只处理一个请求，同一地址反复发起会被限速。
 - **只应答 ZeroDesk 自己的名称**：设备的地址、`<名称>.local`，以及在「设置 › 通用 › 名称」里添加的名称（用于反向代理或自己的域名）。会改动设备的请求必须来自 ZeroDesk 自己的页面。
 - **退出登录会关闭这个浏览器打开的内容**，例如终端窗口和网页应用。
@@ -60,7 +60,7 @@ ZeroDesk 0.5 改变了浏览器的登录方式。之前登录过的浏览器需�
 
 ### 你需要做什么
 
-打开 ZeroDesk 重新连接：把浏览器上显示的连接码输入 CardputerZero，再按 OK；也可以改用访问口令。用 `X-ZeroDesk-Token` 请求头发送访问口令的脚本不受影响。
+打开 ZeroDesk 重新连接：把浏览器上显示的连接码输入 CardputerZero，再按 OK；也可以改用访问口令。用 `X-ZeroDesk-Token` 请求头发送访问口令的脚本不受影响，直到访问口令被更换（**全部退出**）；之后请从「设置 › 设备」取得新的访问口令交给它们。这样的脚本能做已登录浏览器能做的事，但不能显示访问口令、打开已连接设备的窗口、把浏览器转到 HTTPS 地址，也不能把设备添加到 zerodesk.cc 的「你的设备」。既未登录也没有访问口令时，设备只响应它的页面文件（包括登录页面）、`/api/hello`（设备类型以及是否提供配对）、登录请求，以及地址中带有 ZeroDesk 所发凭据的 App 窗口。
 
 从 0.5 起，设备可以获得浏览器信任的 HTTPS 地址，局域网里也一样：默认是 zerodesk.cc 下的名字，也可以使用自有域名或自建签发服务器（设置 › 通用 › 安全地址；见 [README](../../README.zh-CN.md#安装) 和 [docs/PRIVACY.zh-CN.md](../PRIVACY.zh-CN.md)）。这里有三件不同的事：
 
