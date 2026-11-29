@@ -173,6 +173,7 @@
 	onclick={openApp}
 	aria-label={title}
 	class="dock-open-app-button {app_id}"
+	data-dock-app={app_id}
 	draggable="false"
 	oncontextmenu={menu}
 >

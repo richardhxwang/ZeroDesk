@@ -18,6 +18,7 @@
 		<div class="slot">
 			<button
 				class="menu-button"
+				data-menu={menu.id}
 				class:emphasis={menu.emphasis}
 				class:logo={menu.logo}
 				class:open={menubar_state.active === menu.id}

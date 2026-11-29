@@ -13,6 +13,7 @@
 	import PasswordSheet from '../SystemUI/PasswordSheet.svelte';
 	import PowerAlert from '../SystemUI/PowerAlert.svelte';
 	import Login from '../SystemUI/Login.svelte';
+	import Tour from '../SystemUI/Tour.svelte';
 	import TopBar from '../TopBar/TopBar.svelte';
 	import ContextMenu from './ContextMenu.svelte';
 	import ContextMenuHost from './ContextMenuHost.svelte';
@@ -115,6 +116,7 @@
 				<WindowsArea />
 				<Launchpad />
 				<Dock />
+				<Tour />
 			</main>
 		{/if}
 		<Banners />

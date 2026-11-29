@@ -302,6 +302,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="dock-el"
+		data-tour="dock"
 		class:hidden={is_dock_hidden.value}
 		class:drop-target={!!preview && !dragging}
 		class:shake

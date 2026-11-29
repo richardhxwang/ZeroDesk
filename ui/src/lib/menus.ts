@@ -43,7 +43,9 @@ export function build_menus(): MenuDef[] {
 			title: 'ZeroDesk',
 			logo: true,
 			items: [
-				{ label: t('menu.about'), action: () => open_app('about'), break_after: true },
+				{ label: t('menu.about'), action: () => open_app('about') },
+				// the first-sign-in tour again (Tour.svelte)
+				{ label: t('menu.tour'), action: () => window.dispatchEvent(new Event('zerodesk-tour')), break_after: true },
 				{ label: t('menu.settings'), action: () => open_app('settings'), shortcut: '⌘,', break_after: true },
 				{
 					label: preferences.theme.scheme === 'dark' ? t('menu.light') : t('menu.dark'),

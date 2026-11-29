@@ -34,6 +34,9 @@ export const session = $state({
 
 let timer: ReturnType<typeof setInterval> | undefined;
 
+/** Settled once a browser signed in over HTTP has stayed on this address (the tour waits for it). */
+export let https_move: Promise<void> = Promise.resolve();
+
 async function refresh_sys() {
 	try {
 		const res = await fetch(devpath('/api/sys'), { credentials: 'same-origin' });
@@ -70,7 +73,7 @@ export async function check_session() {
 		// signed in on the way to Zagent's page: go on there (fixed path)
 		if (new URLSearchParams(location.search).get('after') === 'zagent') location.replace(devpath('/api/zagent/handoff'));
 		// signed in over HTTP: on to the HTTPS name when it answers (https.svelte.ts)
-		else void import('./https.svelte.ts').then((m) => m.move_to_https());
+		else https_move = import('./https.svelte.ts').then((m) => m.move_to_https());
 	}
 }
 
