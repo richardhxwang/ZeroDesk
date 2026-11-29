@@ -165,8 +165,24 @@ sudo systemctl daemon-reload && sudo systemctl enable --now zerodesk-cert
 curl -s 127.0.0.1:8740/healthz
 ```
 
+While the service uses staging, every device that tests it must accept
+staging certificates as well, which browsers do not trust. Set
+`ZERODESK_ACME_DIRECTORY=staging` in the device service's environment:
+
+```sh
+sudo systemctl edit zerodesk        # on a CardputerZero: zerodesk-cp0
+# add, then save:
+#   [Service]
+#   Environment=ZERODESK_ACME_DIRECTORY=staging
+sudo systemctl restart zerodesk     # on a CardputerZero: zerodesk-cp0
+```
+
+Without it the device receives the staging chain, refuses to load it and
+asks for it again at its next check, so it stays on HTTP.
+
 Switch `CERT_ACME_DIRECTORY` to `production` once a staging certificate
-works. Each directory gets its own account file.
+works, and remove that line from the test devices (`sudo systemctl edit
+zerodesk`, then restart). Each directory gets its own account file.
 
 ## Let's Encrypt limits
 
