@@ -195,7 +195,16 @@ func (o *onePassword) run(ctx context.Context, token string, stdin []byte, args 
 	stderr := &capBuffer{max: opMaxStderr}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Run(); err != nil {
+	err = cmd.Start()
+	if err == nil {
+		tracked := make(chan struct{})
+		stop := make(chan struct{})
+		go func() { o.reaper.track(cmd.Process.Pid, stop); close(tracked) }()
+		err = cmd.Wait()
+		close(stop)
+		<-tracked
+	}
+	if err != nil {
 		msg := strings.ReplaceAll(lastLine(stderr.String()), token, "…")
 		if msg == "" {
 			msg = err.Error()
