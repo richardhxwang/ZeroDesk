@@ -38,13 +38,14 @@ export async function load_status(refresh = false) {
 	fh.status = s;
 }
 
-type ListPage = { apps: StoreApp[]; pages?: number };
+/** page: the page the device read; pages: how many of the list's pages it can read (agent/flathub.go) */
+type ListPage = { apps: StoreApp[]; page?: number; pages?: number };
 
 async function list_page(c: string, page: number, per: number, refresh: boolean): Promise<ListPage> {
 	const q = new URLSearchParams({ c, page: String(page), per: String(per), lang: lang() });
 	if (refresh) q.set('refresh', '1');
 	const r = await api<ListPage>(`/api/flathub/list?${q}`);
-	return { apps: (r.apps ?? []).map(fix), pages: r.pages };
+	return { apps: (r.apps ?? []).map(fix), page: r.page, pages: r.pages };
 }
 
 /** A list: popular, new, updated, or cat:<category>; its first page. */
@@ -67,6 +68,11 @@ export async function load_more(c: string): Promise<void> {
 		const r = await list_page(c, at.page + 1, at.per, false);
 		// the list was read again meanwhile (Refresh): this page belongs to the old one
 		if (fh.pages[c] !== at) return;
+		// the device served another page than asked for: there is nothing more to read
+		if (r.page !== undefined && r.page !== at.page + 1) {
+			fh.pages[c] = { ...at, pages: at.page };
+			return;
+		}
 		const have = new Set((fh.lists[c] ?? []).map((a) => a.id));
 		fh.lists[c] = [...(fh.lists[c] ?? []), ...r.apps.filter((a) => !have.has(a.id))];
 		fh.pages[c] = { page: at.page + 1, pages: r.pages ?? at.pages, per: at.per };
