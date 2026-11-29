@@ -352,7 +352,7 @@ func TestConnectFragment(t *testing.T) {
 		}
 	}
 
-	u := addToDevicesURL("https://zerodesk.cc/", vaultEntry{ID: "abcdefghijkl", Name: "box", URL: "https://x/", Token: "tk"})
+	u := addToDevicesURL("https://zerodesk.cc/", vaultEntry{ID: "abcdefghijkl", Name: "box", URL: "https://x/", Token: "tk"}, "")
 	frag, ok := strings.CutPrefix(u, "https://zerodesk.cc/#add=")
 	if !ok || strings.ContainsAny(u, "?") {
 		t.Fatalf("url %s", u)

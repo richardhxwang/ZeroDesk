@@ -635,11 +635,21 @@ type certificateRequest struct {
 }
 
 // reissueBlockedFor returns how long d must wait before a new
-// certificate: zero if it may have one now. A certificate is refused
-// while the newest one is less than 7 days old and has more than 30
-// days left.
-func reissueBlockedFor(d Device, now time.Time) time.Duration {
-	if d.LastCert.IsZero() {
+// certificate from the CA directory issuerID: zero if it may have one
+// now. A certificate is refused while the newest one is less than 7 days
+// old and has more than 30 days left. A newest certificate from another
+// directory (staging before a switch to production) does not count: the
+// device holds a certificate browsers may not trust. Records written
+// before LastCertCA was kept fall back to ChainCA; one that names no
+// directory at all counts as another one and gets one certificate, which
+// then records its directory. The one-request-per-device and ACME
+// concurrency limits apply either way.
+func reissueBlockedFor(d Device, issuerID string, now time.Time) time.Duration {
+	ca := d.LastCertCA
+	if ca == "" {
+		ca = d.ChainCA
+	}
+	if d.LastCert.IsZero() || ca != issuerID {
 		return 0
 	}
 	ageOK := d.LastCert.Add(reissueMinAge)
@@ -756,7 +766,7 @@ func (s *Server) postCertificate(w http.ResponseWriter, r *http.Request, d Devic
 		if !d.NotAfter.Equal(notAfter) {
 			// Finished after its request gave up: it counts from now on.
 			now := s.Now().UTC()
-			if _, err := s.Store.Update(d.ID, func(d *Device) { d.LastCert, d.NotAfter = now, notAfter }); err != nil {
+			if _, err := s.Store.Update(d.ID, func(d *Device) { d.LastCert, d.NotAfter, d.LastCertCA = now, notAfter, d.ChainCA }); err != nil {
 				s.Log.Error("certificate: store", "id", d.ID, "err", err)
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return
@@ -768,7 +778,7 @@ func (s *Server) postCertificate(w http.ResponseWriter, r *http.Request, d Devic
 		})
 		return
 	}
-	if wait := reissueBlockedFor(d, s.Now()); wait > 0 {
+	if wait := reissueBlockedFor(d, s.IssuerID, s.Now()); wait > 0 {
 		writeRetry(w, "a recent certificate is still valid", wait)
 		return
 	}
@@ -851,7 +861,7 @@ func (s *Server) runIssue(id string, csr *x509.CertificateRequest, job *issueJob
 		_, uerr := s.Store.Update(id, func(d *Device) {
 			d.Chain, d.ChainCA = string(chain), s.IssuerID
 			if !gaveUp {
-				d.LastCert, d.NotAfter = now, notAfter
+				d.LastCert, d.NotAfter, d.LastCertCA = now, notAfter, s.IssuerID
 			}
 		})
 		if uerr != nil {

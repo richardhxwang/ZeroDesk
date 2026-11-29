@@ -31,7 +31,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/https", s.auth(s.handleHTTPSGet))
 	mux.HandleFunc("PUT /api/https", s.auth(s.handleHTTPSPut))
 	mux.HandleFunc("POST /api/https/handoff", s.auth(s.handleHandoff))
-	mux.HandleFunc("GET /api/zerodesk-cc/add", s.auth(s.handleAddToDevices))
+	mux.HandleFunc("POST /api/zerodesk-cc/add", s.auth(s.handleAddToDevices))
 	mux.HandleFunc("GET /api/discovered", s.auth(s.handleDiscovered))
 	mux.HandleFunc("POST /api/discovered/connect", s.auth(s.handleDiscoveredConnect))
 	mux.HandleFunc("GET /api/session", s.auth(s.handleSession))

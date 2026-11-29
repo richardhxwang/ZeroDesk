@@ -326,7 +326,14 @@ func TestApexPageAndRedirects(t *testing.T) {
 			t.Fatalf("CSP %q lacks %q", csp, want)
 		}
 	}
-	if strings.Contains(csp, "unsafe") || strings.Contains(csp, "http") || strings.Contains(csp, "data:") {
+	// The only other source: devices' own HTTPS names, for the check of
+	// which address answers before a device is opened.
+	devices := "connect-src 'self' https://*." + testDomain + ":*;"
+	if !strings.Contains(csp, devices) {
+		t.Fatalf("CSP %q lacks %q", csp, devices)
+	}
+	csp = strings.Replace(csp, devices, "", 1)
+	if strings.Contains(csp, "unsafe") || strings.Contains(csp, "http") || strings.Contains(csp, "data:") || strings.Contains(csp, "*") {
 		t.Fatalf("CSP too loose: %s", csp)
 	}
 	// No inline code at all, and nothing from another origin.

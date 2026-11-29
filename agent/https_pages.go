@@ -11,8 +11,9 @@ import (
 // The two small pages zerodesk.cc opens on a device. Both read their data
 // from the URL fragment, clear it at once (history.replaceState), and hand
 // it to this device only:
-//   - /q/code#p=<proof>: code or claim sign-in (POST /api/code-signin), then
-//     "Add to Your devices", on by default.
+//   - /q/code#p=<proof>&s=<state>: code or claim sign-in (POST
+//     /api/code-signin), then "Add to Your devices", on by default; the
+//     one-time state goes back to zerodesk.cc in the #add= fragment.
 //   - /q/code#t=<token>: open the device from zerodesk.cc's vault (POST /api/login).
 //   - /q/connect#c=<…>: "Connect them" (POST /api/link), then back to zerodesk.cc.
 
@@ -52,11 +53,11 @@ const qCodeHTML = `<!doctype html><html><head><meta charset="utf-8"><meta name="
 <section id="s-bad" hidden><h1 data-t="bad"></h1><a class="go" href="/" data-t="open"></a></section>
 </main><script>` + qPageText + `
 var h=new URLSearchParams(location.hash.slice(1));history.replaceState(null,"",location.pathname);
-var p=h.get("p"),tok=h.get("t");
+var p=h.get("p"),tok=h.get("t"),st=h.get("s")||"";
 $("add").onclick=function(){var a=$("add");a.setAttribute("aria-checked",a.getAttribute("aria-checked")==="true"?"false":"true")};
 $("go").onclick=function(){
   if($("add-row").hidden||$("add").getAttribute("aria-checked")!=="true"){location.replace("/");return}
-  fetch("/api/zerodesk-cc/add",{credentials:"same-origin"}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(d){location.assign(d.url)},function(){location.replace("/")})};
+  post("/api/zerodesk-cc/add",{state:st}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(d){location.assign(d.url)},function(){location.replace("/")})};
 if(tok){post("/api/login",{token:tok}).then(function(r){if(r.ok){fromCC();location.replace("/")}else show("s-bad")},function(){show("s-bad")})}
 else if(p){post("/api/code-signin",{proof:p}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(d){fromCC();$("add-row").hidden=!d.can_add;show("s-ok")},function(){show("s-bad")})}
 else show("s-bad");

@@ -252,16 +252,53 @@ func encodeFragment(v any) string {
 	return b64url.EncodeToString(b)
 }
 
-// addToDevicesURL is <entry>#add=<base64url(JSON)>.
-func addToDevicesURL(entry string, e vaultEntry) string {
-	e.V = 1
-	return strings.SplitN(entry, "#", 2)[0] + "#add=" + encodeFragment(e)
+// addFragment is the "Add to Your devices" fragment: this device as
+// zerodesk.cc keeps it, plus the one-time state the zerodesk.cc tab put
+// in the q/code fragment it opened, handed back unchanged.
+type addFragment struct {
+	vaultEntry
+	State string `json:"state,omitempty"`
 }
 
-// GET /api/zerodesk-cc/add: where "Add to Your devices" goes. Like
-// /api/access-token, only for a browser signed in to this device itself.
+// addToDevicesURL is <entry>#add=<base64url(JSON)>. state is the value
+// zerodesk.cc sent (validState); "" leaves it out.
+func addToDevicesURL(entry string, e vaultEntry, state string) string {
+	e.V = 1
+	return strings.SplitN(entry, "#", 2)[0] + "#add=" + encodeFragment(addFragment{e, state})
+}
+
+// maxStateLen bounds the state zerodesk.cc passes through this device
+// (it sends 22 characters: 16 random bytes).
+const maxStateLen = 64
+
+// validState returns s when it is a state zerodesk.cc could have made
+// (base64url, 16 to maxStateLen characters), else "". The device never
+// makes one up: without a valid state the fragment carries none, and
+// zerodesk.cc asks before adding the device.
+func validState(s string) string {
+	if len(s) < 16 || len(s) > maxStateLen {
+		return ""
+	}
+	for _, c := range s {
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return ""
+		}
+	}
+	return s
+}
+
+// POST /api/zerodesk-cc/add {state}: where "Add to Your devices" goes.
+// Like /api/access-token, only for a browser signed in to this device
+// itself. The state comes in the body, never in the URL, and is not logged.
 func (s *server) handleAddToDevices(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	var body struct {
+		State string `json:"state"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
 	if rec, _ := sessionFrom(r); rec.ID == "" {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "open this device's own page", "code": "browser_only"})
 		return
@@ -275,7 +312,7 @@ func (s *server) handleAddToDevices(w http.ResponseWriter, r *http.Request) {
 	tok := s.token
 	s.tokenMu.RUnlock()
 	host, _ := os.Hostname()
-	writeJSON(w, http.StatusOK, map[string]string{"url": addToDevicesURL(v.Entry, vaultEntry{ID: v.ID, Name: host, URL: v.URL, URLs: v.URLs, Token: tok, Public: v.Public != "" && v.Host == v.Public})})
+	writeJSON(w, http.StatusOK, map[string]string{"url": addToDevicesURL(v.Entry, vaultEntry{ID: v.ID, Name: host, URL: v.URL, URLs: v.URLs, Token: tok, Public: v.Public != "" && v.Host == v.Public}, validState(body.State))})
 }
 
 // connectFragment is what zerodesk.cc puts after q/connect#c=.
