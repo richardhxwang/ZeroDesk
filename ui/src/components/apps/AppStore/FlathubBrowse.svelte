@@ -308,7 +308,7 @@
 			min-width: 0;
 			display: flex;
 			flex-direction: column;
-			gap: 4px;
+			gap: 6px;
 		}
 
 		b {
@@ -318,6 +318,7 @@
 
 		small {
 			font-size: 12px;
+			line-height: 1.45;
 			color: var(--zd-text-secondary);
 			overflow-wrap: anywhere;
 		}
