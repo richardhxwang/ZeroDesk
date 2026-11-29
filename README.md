@@ -176,7 +176,7 @@ zerodesk.cc solves three things a device cannot solve on its own:
 2. **The first sign-in.** A new device often has no screen or keyboard, and you need neither its address nor its access token: zerodesk.cc makes an install command with a claim key in your browser, the device reports back once it is installed, and your browser signs in.
 3. **One place to start.** Devices you add appear in **Your devices** on zerodesk.cc; open one with a click next time.
 
-zerodesk.cc has no accounts and collects no personal information. For each device it keeps a random ID, a hash of the device's secret, the dates the device registered and last made contact, its DNS records (that is, its addresses) and its newest certificate. For a "Your devices" list synced with an account key, it keeps the encrypted list, a hash of its access value, its version and the date it was last used, and for each passkey its public key, the account key wrapped by it and the date it was added. What it sees, how long it keeps it and how to check this yourself: [docs/PRIVACY.md](docs/PRIVACY.md). If zerodesk.cc is down, certificates already issued keep working and devices stay reachable over HTTP.
+zerodesk.cc has no accounts and collects no personal information. For each device it keeps a random ID, a hash of the device's secret, the dates the device registered and last made contact, its DNS records (that is, its addresses) and its newest certificate. For a "Your devices" list synced with an account key, it keeps the encrypted list, a hash of its access value, its version and the date it was last used, and for each passkey its public key with the data used to check it, the account key wrapped by it and the date it was added. What it sees, how long it keeps it and how to check this yourself: [docs/PRIVACY.md](docs/PRIVACY.md). If zerodesk.cc is down, certificates already issued keep working and devices stay reachable over HTTP.
 
 ### Add a device through zerodesk.cc
 
@@ -191,7 +191,7 @@ Do these steps on your computer. The claim keys, sign-in codes, device IDs and I
    curl -fsSL https://zerodesk.cc/install | sudo sh -s -- --claim K7M2-Q9PX-4TB8-W3NA
    ```
 
-   What follows `--claim` is the claim key for this device (for example the one above). Your browser made it just now; it works once, for 24 hours. Do not share it. After copying, the page shows **Waiting for your device**. **Keep this page open.**
+   What follows `--claim` is the claim key for this device (for example the one above). Your browser made it just now, and it signs in one browser. Do not share it. Paste the command once. After copying, the page shows **Waiting for your device**. **Keep this page open.** The page can wait for the device for 24 hours from when it made the key, and the device accepts the key for 24 hours from when the install stored it; [docs/PRIVACY.md](docs/PRIVACY.md#signing-in-with-a-code) has each limit.
 
    Under **Options** on that page you can also add a Tailscale auth key or a Cloudflare Tunnel token (see [Connectors](#connectors)). The page puts them into the command; it does not send them to zerodesk.cc or keep them in the browser's storage. Like the claim key, they stay in the shell history of the terminal you paste the command into; [Connectors](#connectors) says how to delete that line, or how to enter them on the device afterwards instead.
 
@@ -228,7 +228,7 @@ Do these steps on your computer. The claim keys, sign-in codes, device IDs and I
 
 **The terminal says port 8686 can't be reached from the internet** (`ZERODESK_REACHABLE=no`): your provider's firewall (security group) blocks the port. In the provider's console, add an inbound rule for TCP 8686 to this server's security group, then run `sudo zerodesk -signin-link` on the device and open the new link it prints. The installer opens the port in the device's own firewall (ufw, firewalld) by itself.
 
-**Which account ZeroDesk runs as:** the account that ran `sudo`; it sees only that account's files and apps. When you are logged in as root, the installer picks a regular account with a login session, or else the one with the lowest number. To choose one, add `--user <name>` to the end of the command, for example `--user alice`.
+**Which account ZeroDesk runs as:** the account that ran `sudo`; it sees only that account's files and apps. When you are logged in as root, the installer picks a regular account with a login session, or else the one with the lowest number. Running the install command again on the same device keeps the account it already runs as. To choose one, add `--user <name>` to the end of the command, for example `--user alice`.
 
 #### Raspberry Pi
 
@@ -240,7 +240,7 @@ Do these steps on your computer. The claim keys, sign-in codes, device IDs and I
 4. Put the card into the Raspberry Pi and switch it on. On its first start it moves the values of `zerodesk.txt` into a folder only root can read and deletes the file, connects to the network, installs ZeroDesk and reports back. This usually takes 3 to 5 minutes.
 5. The waiting page on your computer opens the Raspberry Pi's desktop, at an address like `https://192-168-1-23.k3x9m2q7p4ab.zerodesk.cc:8686`.
 
-Still waiting after 10 minutes: check the Wi-Fi name and password, and that the Raspberry Pi and your computer are on the same network. Connect a display, or log in with `ssh <user>@<pi-address>`, and look at `/var/log/zerodesk-firstboot.log`. Once the Pi has network, run `sudo sh /var/lib/zerodesk-firstboot/zerodesk-firstboot.sh` on it. It does only what is left of the install and never stores a claim key a second time; if the waiting page then does not open the desktop by itself, run `sudo zerodesk -signin-link` on the Pi and open the link it prints.
+The Raspberry Pi looks for the network for about 20 minutes after it starts. If the page is still waiting after that, check the Wi-Fi name and password, and that the Raspberry Pi and your computer are on the same network. Connect a display, or log in with `ssh <user>@<pi-address>`, and look at `/var/log/zerodesk-firstboot.log`. Once the Pi has network, run `sudo sh /var/lib/zerodesk-firstboot/zerodesk-firstboot.sh` on it. It does only what is left of the install and never stores a claim key a second time; if the waiting page then does not open the desktop by itself, run `sudo zerodesk -signin-link` on the Pi and open the link it prints.
 
 #### CardputerZero
 
@@ -291,7 +291,7 @@ When it finishes, the terminal prints a one-time sign-in link (10 minutes, works
 
 #### HTTP only
 
-Option: `--https=off`. The device contacts no ZeroDesk service from then on. The terminal ends with:
+Option: `--https=off`. The device contacts no ZeroDesk service from then on (a device that had an HTTPS address before only finishes removing its old names). The terminal ends with:
 
 ```text
 Open this one-time sign-in link (10 minutes, works once): http://192.168.1.50:8686/q/…
@@ -305,7 +305,9 @@ ZERODESK_ERROR=
 
 Later, on the same network, open `http://zerodesk.local:8686` or the device's IP address; see [Sign in on the local network](#sign-in-on-the-local-network).
 
-This suits devices on your local network. On a cloud server the link crosses the internet unencrypted, and the terminal suggests an SSH tunnel: on your computer run `ssh -L 8686:127.0.0.1:8686 root@203.0.113.10`, keep it running, and open `http://localhost:8686/q/…` (the same link with `localhost` as the address).
+A claim key does nothing in this mode: the device stores one given with `--claim`, but never posts it, so a zerodesk.cc page waiting for it keeps waiting. Leave `--claim` out, and sign in with the link above.
+
+This suits devices on your local network. On a cloud server the link crosses the internet unencrypted, and the terminal suggests an SSH tunnel through the address and port ZeroDesk listens on, for example: on your computer run `ssh -L 8686:127.0.0.1:8686 root@203.0.113.10`, keep it running, and open `http://localhost:8686/q/…` (the same link with `localhost:8686` as the address). Copy the command the terminal prints: it names the address ZeroDesk listens on (for example `[::1]` when it listens only there), and for a port below 1024 it uses port 8686 on your computer.
 
 #### Your own domain
 
@@ -319,6 +321,8 @@ For a domain you host on Cloudflare. The device gets its own certificate from Le
    ```
 
 3. The sign-in link at the end looks like `https://k3x9m2q7p4ab.example.com:8686/q/…`.
+
+Each address of the device gets a name under `k3x9m2q7p4ab.example.com`, for example `192-168-1-23.k3x9m2q7p4ab.example.com`. `k3x9m2q7p4ab.example.com` itself points at the device's public addresses: its own (for example a public IPv6 address) and, while port forwarding is on, the router's internet address. When the router forwards a different port than the one ZeroDesk listens on, it points only at the device's own public addresses, if it has any.
 
 The token is kept only on the device, in a file readable by its account alone (mode 0600), and is never printed or logged.
 
@@ -374,7 +378,7 @@ ZeroDesk starts right away and every time the device starts. It needs about 6 MB
 
 ### Changing the mode later
 
-- **Signed in:** in **Settings › General › Secure Address**, choose ZeroDesk, Own Domain, Own Issuing Server or Off under **Certificate**. If this page is open at an HTTPS address that the new mode no longer serves, it moves to the device's plain address and stays signed in. When that address is on the internet, the card asks first, with an **Open** button, because the connection there is not encrypted; when this browser has no plain address to go to, the page stays where it is and says to open the device at its local address on the same network.
+- **Signed in:** in **Settings › General › Secure Address**, choose ZeroDesk, Own Domain, Own Issuing Server or Off under **Certificate**. If this page is open at an HTTPS address that the new mode no longer serves, it moves to the device's plain address and stays signed in. When that address is on the internet, the card asks first, with an **Open** button, because the connection there is not encrypted. When the device cannot tell which other address of it this browser reaches, the card asks before anything changes: **Cancel** leaves the mode as it is; **Change Anyway** makes the change, and the page then says to open the device at its local address on the same network.
 - **Can't sign in:** run one of these in the device's terminal; it takes effect within 30 seconds:
 
   ```bash
@@ -384,7 +388,7 @@ ZeroDesk starts right away and every time the device starts. It needs about 6 MB
   sudo zerodesk -https server -cert-server https://cert.example.com
   ```
 
-  Each command says what it removed from the old service or domain; status 3 means a removal is not confirmed yet (see [Uninstall](#uninstall)). Switching from Off back to ZeroDesk gives the device a new name, so earlier addresses and links stop working; the certificate is usually ready within a minute.
+  Each command says what it removed from the old service or domain. Its exit status: 0 the mode is in force and nothing is left to remove; 3 the mode is in force, but removing the old names is still to do or could not be confirmed (see [Uninstall](#uninstall)); 4 the mode is not in force, because another change was saved after it or applying it failed (run the command again); 1 the setting could not be stored; 2 wrong options. Switching from Off back to ZeroDesk gives the device a new name, so earlier addresses and links stop working; the certificate is usually ready within a minute.
 
 - **A new sign-in link or code:** `sudo zerodesk -signin-link` prints a one-time sign-in link; `sudo zerodesk -signin-code` prints a sign-in code for zerodesk.cc and a one-time link.
 
@@ -460,8 +464,8 @@ A plain `http://` address outside your local network, Tailscale or this device i
 
 | Value | Where you enter it | Where the device keeps it |
 |---|---|---|
-| Claim key | Made by <https://zerodesk.cc/add> in your browser. It goes in the install command (`--claim`) or, for a Raspberry Pi, in `zerodesk.txt` | `~/.config/zerodesk/https/claim.json`, deleted once a browser has signed in with it, or 24 hours after the install stored it |
-| Cloudflare DNS token (own domain) | `--cloudflare-dns-token`; or **Settings › General › Secure Address**, **Own Domain**, field **Cloudflare Token**; or `sudo zerodesk -https domain -domain example.com -cloudflare-dns-token -`, which reads it from standard input | `~/.config/zerodesk/https/cloudflare-token`; once it has worked for the domain, also in `~/.config/zerodesk/https/device.json`, so the device's records can still be removed after a switch to another domain |
+| Claim key | Made by <https://zerodesk.cc/add> in your browser. It goes in the install command (`--claim`) or, for a Raspberry Pi, in `zerodesk.txt` | `~/.config/zerodesk/https/claim.json`, deleted once a browser has signed in with it. The device accepts it for 24 hours after the install stored it; after that it is deleted the next time the device reads it ([details](docs/PRIVACY.md#signing-in-with-a-code)) |
+| Cloudflare DNS token (own domain) | `--cloudflare-dns-token`; or **Settings › General › Secure Address**, **Own Domain**, field **Cloudflare Token**; or `sudo zerodesk -https domain -domain example.com -cloudflare-dns-token -`, which reads it from standard input | `~/.config/zerodesk/https/cloudflare-token`; once it has worked for the domain, also in `~/.config/zerodesk/https/device.json`, with the ID of the zone the records were written to, so the device's records can still be removed after a switch to another domain |
 | Cloudflare Tunnel token | `--cloudflare-tunnel-token`; **Options** on zerodesk.cc/add; or **Settings → Connectors → Cloudflare Tunnel**, field **Tunnel token** | `~/.config/zerodesk/connectors/cloudflare-tunnel.json` |
 | Tailscale auth key | `--tailscale-authkey`; **Options** on zerodesk.cc/add; or **Settings → Connectors → Tailscale**, field **Auth key** | From the install: `~/.config/zerodesk/connectors/tailscale.json`, until the device has joined. Pasted in Settings: only for the sign-in, in a temporary 0600 file |
 
@@ -588,7 +592,8 @@ Not verified yet: the Debian 12 and Ubuntu 24.04 packages (only runtime tests on
 
 The full privacy notes (what the service sees, how long it keeps it, what is public, and how to check it yourself) are in [docs/PRIVACY.md](docs/PRIVACY.md).
 
-- **What is on the network:** ZeroDesk answers on ports 80 and 8686 of the CardputerZero, and on port 8686 of a Linux device. Port 8686 takes HTTP, and also HTTPS once the device has a certificate (see **Encryption**); port 80 takes HTTP only. While no other ZeroDesk on the network has it, it announces the name `zerodesk.local` over mDNS, and announces itself as `_zerodesk._tcp` so other ZeroDesks on the network can find it (through avahi when it runs, else on port 5353 itself); start it with `-lan-name=` to stop announcing the name, or with `-lan-name=<name>.local` to announce another one. No browser signs in at such a shared name: a page opened there goes on to the device's own address first. Every page and command except the sign-in page needs a signed-in browser.
+- **What is on the network:** ZeroDesk answers on ports 80 and 8686 of the CardputerZero, and on port 8686 of a Linux device. Port 8686 takes HTTP, and also HTTPS once the device has a certificate (see **Encryption**); port 80 takes HTTP only. While no other ZeroDesk on the network has it, it announces the name `zerodesk.local` over mDNS, and announces itself as `_zerodesk._tcp` so other ZeroDesks on the network can find it (through avahi when it runs, else on port 5353 itself); start it with `-lan-name=` to stop announcing the name, or with `-lan-name=<name>.local` to announce another one. No browser signs in at such a shared name: a page opened there goes on to the device's own address first.
+- **What needs a sign-in:** without one, a browser or script reaches only the files of ZeroDesk's pages (the sign-in page among them), `/api/hello` (which says the kind of device and whether it offers pairing), the sign-in requests themselves (pairing, the access token, one-time links and codes, and **Connect them**, which carries the device's access token), and app windows under `/p/` and `/x/`, whose address holds a capability that ZeroDesk hands out when the window opens. Everything else needs a signed-in browser, or a script that sends the device's access token in the `X-ZeroDesk-Token` header. Such a script can do what a signed-in browser can, except show the access token, open windows of connected devices, move a browser to the HTTPS address or add the device to Your devices. **Sign Out All** in Settings signs out every other browser and keeps the one you use; sent by a script, it signs out every browser. Either way it replaces the access token.
 - **How signing in works:** a browser gets in only after someone presses OK on the device, scans the one-time code on the device's screen, enters the device's access token, enters a sign-in code the device made, or opens a one-time link the device printed. The browser then keeps a session cookie that scripts cannot read and that is never sent to other sites. Log out to remove it; logging out at the device's plain or HTTPS address also signs the same browser out at the other one.
 - **Encryption:** whether a connection is encrypted depends on three things.
   - **What the device serves.** With zerodesk.cc, your own domain or your own issuing server, port 8686 takes HTTPS once the certificate is there, and HTTP as well; the certificate's private key stays on the device. With **Off** there is no certificate, so only HTTP works.
@@ -614,7 +619,7 @@ With an HTTPS address from zerodesk.cc, your own domain or your own issuing serv
 - Linux device: `sudo zerodesk -https off`
 - CardputerZero: `sudo zerodesk-cp0 -https off`
 
-It asks the running ZeroDesk to remove this device's names and DNS records and says what was removed. If something is not removed yet, it lists what is left and exits with status 3; run it again to retry. While it runs, ZeroDesk also retries by itself, for up to 7 days. A removal that failed for 7 days, or that the service refused because it does not accept the device's secret, is no longer retried by itself; it stays listed, and running the command again tries it once more.
+It asks the running ZeroDesk to remove this device's names and DNS records and says what was removed. If something is not removed yet, it lists what is left and exits with status 3; run it again to retry. Status 4 means Off is not in force yet (another change was saved after it, or applying it failed): run it again. While it runs, ZeroDesk also retries by itself, at first after a minute and then at most an hour apart, for up to 7 days. A removal that failed for 7 days, or that the service refused because it does not accept the device's secret, is no longer retried by itself; it stays listed, and running the command again tries it once more. A listed removal goes only once it works; an entry this version cannot read is listed and never tried. To drop one, for example after deleting the records yourself, delete its entry from `~/.config/zerodesk/https/cleanup.json` as the account ZeroDesk runs as.
 
 Without this step, zerodesk.cc removes its records once the device has been out of contact for 180 days. Records under your own domain are not part of that cleanup: if the command still lists them, delete the device's records (for example `k3x9m2q7p4ab.example.com` and the names under it) in the Cloudflare dashboard.
 
