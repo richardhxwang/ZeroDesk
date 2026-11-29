@@ -124,12 +124,11 @@ func grepLines(s, sub string) string {
 // What the CLI prints for a plain link that crosses the internet: one
 // command (with ExitOnForwardFailure and ClearAllForwardings=no), one URL
 // on the bound address with the live key, and, when the port is taken,
-// to choose Log Out on the other device while its tunnel still runs
-// (closing the tunnel leaves that device's session cookie for 127.0.0.1,
-// which the link would carry here), then close it and run the same
-// command again, closing every page opened through it; or a fresh
-// profile when that device is gone. Never
-// another local port: devices on 127.0.0.1 share cookies across ports.
+// one way out: close every page opened through the other tunnel and the
+// tunnel, run the same command again, and open the link in a profile
+// without cookies for 127.0.0.1 (or a new private window after closing
+// the open ones). Never another local port: devices on 127.0.0.1 share
+// cookies across ports.
 func TestPrintedSSHHint(t *testing.T) {
 	cases := []struct {
 		main, arg, url string
@@ -175,8 +174,9 @@ func TestPrintedSSHHint(t *testing.T) {
 	// every language gives the same single way out, in this order: close
 	// the pages opened through the other tunnel, close that tunnel, then a
 	// cookie-free profile or a new private window opened only after closing
-	// the private windows already open. It never relies on signing out there
-	// (that revokes only the cookie of the window it is done in).
+	// the private windows already open. It never relies on signing out there:
+	// that revokes the session of the cookie it is sent with (and the sessions
+	// handed off from it), while a separate sign-in elsewhere stays valid.
 	steps := map[string][]string{
 		"en": {"close every page opened through the other tunnel", "close that tunnel", "run this command again", "never opened 127.0.0.1", "after closing every private window already open"},
 		"zh": {"关闭通过另一个隧道打开的所有页面", "关闭该隧道", "重新运行此命令", "从未打开过 127.0.0.1", "先关闭所有已打开的无痕窗口", "再在新的无痕窗口中打开"},

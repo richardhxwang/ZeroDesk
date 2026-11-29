@@ -317,9 +317,10 @@ func printSigninLink(out io.Writer, t cliText, afterCode bool) (string, int) {
 // closing it is not enough: the browser keeps that device's session cookie
 // for 127.0.0.1 (possibly in another window or profile than the one in
 // use), and an open desktop page keeps polling and would send it here.
-// Signing out there only revokes the cookie of the window it is done in,
-// so the hint gives one way out that does not depend on where the user was
-// signed in: close the pages opened through the other tunnel and the
+// Signing out there revokes the session of the cookie it is sent with (and
+// the sessions handed off from it), while a separate sign-in in another
+// profile or private session stays valid, so the hint gives one way out
+// that does not depend on where the user was signed in: close the pages opened through the other tunnel and the
 // tunnel, then open the link in a profile without cookies for 127.0.0.1
 // (a private window only after closing the private windows already open,
 // which share one cookie jar).
