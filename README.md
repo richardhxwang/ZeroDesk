@@ -202,7 +202,7 @@ ZeroDesk runs as one regular user account and shows only what that account can s
 
 On a phone, the quickest way: open **ZeroDesk** in the device's launcher and scan the code on its screen with your phone's camera. The code works once and changes every two minutes.
 
-1. **Open the address.** In the browser on your computer, go to **http://cardputerzero.local**. If that page does not open, use the device's IP address instead (the launcher's **IP Panel** app shows it): `http://<ip-address>`.
+1. **Open the address.** In the browser on your computer, go to **http://zerodesk.local**. With more than one ZeroDesk on the network, only one of them has that name; the others keep their own, such as **http://cardputerzero.local**. The ZeroDesk entry in the launcher shows which address this device has. If that page does not open, use the device's IP address instead (the launcher's **IP Panel** app shows it): `http://<ip-address>`.
 2. **Read the code.** The browser shows a four-digit code.
 
    ![The browser asks to confirm on the device](docs/media/pair-browser.jpg)
@@ -221,7 +221,7 @@ Signed in before 0.5? Connect again once: [docs/notes/security-0.5.md](docs/note
 
 ### Linux computer
 
-Open `http://<computer-name-or-address>:8686` and enter the access token, which is in `~/.config/zerodesk/token` of the user ZeroDesk runs as:
+Open `http://zerodesk.local:8686` (if another ZeroDesk on the network already has that name, or the page does not open: `http://<computer-name-or-address>:8686`) and enter the access token, which is in `~/.config/zerodesk/token` of the user ZeroDesk runs as:
 
 ```bash
 cat ~/.config/zerodesk/token
@@ -289,7 +289,7 @@ The sign-in page also works with the 1Password browser extension, which can fill
 
 ## Troubleshooting and FAQ
 
-**`cardputerzero.local` does not open.** Make sure the computer and the CardputerZero are on the same network, then use the IP address instead. Some networks and VPNs block device names; the IP address always works. Turn off a VPN on the computer if the IP address does not work either.
+**`zerodesk.local` or `cardputerzero.local` does not open.** Make sure the computer and the CardputerZero are on the same network, then use the IP address instead. `zerodesk.local` belongs to one ZeroDesk on the network at a time: with two of them, it can lead to the other one, which then asks you to sign in. The device's own name (`cardputerzero.local`) and its IP address always lead to this device. Some networks and VPNs block device names; the IP address always works. Turn off a VPN on the computer if the IP address does not work either.
 
 **I pressed OK but nothing happened.** The request lasts 60 seconds. Click **Connect again**, then press OK while the code is on the device's screen.
 
@@ -313,7 +313,7 @@ The sign-in page also works with the 1Password browser extension, which can fill
 
 ## Security and privacy
 
-- **What is on the network:** ZeroDesk answers HTTP on ports 80 and 8686 of the CardputerZero, and on port 8686 of a Linux computer. Every page and command except the login screen needs a signed-in browser.
+- **What is on the network:** ZeroDesk answers HTTP on ports 80 and 8686 of the CardputerZero, and on port 8686 of a Linux computer. While no other ZeroDesk on the network has it, it announces the name `zerodesk.local` over mDNS (through avahi when it runs, else on port 5353 itself); start it with `-lan-name=` to turn that off. Every page and command except the login screen needs a signed-in browser.
 - **How signing in works:** a browser gets in only after someone presses OK on the device itself, scans the one-time code shown on the device's screen, or enters the device's access token. The browser then keeps a session cookie that scripts cannot read and that is never sent to other sites. Log out to remove it.
 - **Encryption:** the connection is plain HTTP, like most devices on a home network. Use ZeroDesk on networks you trust.
 - **Connected devices:** the desktop you sign in to keeps the access tokens of the devices you connect (in `~/.config/zerodesk/peers.json`, readable only by its user) and talks to them for you; the tokens never reach the browser. Anyone signed in to that desktop can use the connected devices, so connect only devices you would let that desktop's users into. **Sign Out All** on a device replaces its token and cuts every desktop that connected with the old one.

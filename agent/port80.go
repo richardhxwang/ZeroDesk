@@ -117,13 +117,15 @@ type serving struct {
 	PID  int    `json:"pid"`
 	Main string `json:"main"` // -addr
 	Also string `json:"also"` // the extra listener's socket, "" when not bound
+	// Shared is zerodesk.local while this device holds it (lanname.go)
+	Shared string `json:"shared,omitempty"`
 }
 
 // currentServing is this process's own listeners.
 func currentServing() serving {
 	alsoListen.mu.Lock()
 	defer alsoListen.mu.Unlock()
-	sv := serving{PID: os.Getpid(), Main: mainListenAddr()}
+	sv := serving{PID: os.Getpid(), Main: mainListenAddr(), Shared: lanName.holds()}
 	if alsoListen.up {
 		sv.Also = alsoListen.bound
 	}

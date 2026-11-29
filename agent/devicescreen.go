@@ -35,7 +35,8 @@ import (
 
 type screenInfo struct {
 	Running bool
-	Host    string   // e.g. cardputerzero.local
+	Host    string   // the name to open: zerodesk.local while this device holds it, else Own
+	Own     string   // e.g. cardputerzero.local
 	Addrs   []string // LAN IPv4 addresses
 	Link    string   // the address links use: one of Addrs ZeroDesk listens on, "" if none
 	Port    string   // the port links use, "" for 80 (serving.linkPort)
@@ -56,7 +57,8 @@ func pairingFlagPath() string {
 func gatherScreenInfo() screenInfo {
 	info := screenInfo{Lang: launcherLang()}
 	host, _ := os.Hostname()
-	info.Host = strings.ToLower(host) + ".local"
+	info.Own = strings.ToLower(host) + ".local"
+	info.Host = info.Own
 	ifs, _ := net.Interfaces()
 	for _, ifc := range ifs {
 		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 || strings.HasPrefix(ifc.Name, "tailscale") || strings.HasPrefix(ifc.Name, "docker") {
@@ -82,8 +84,16 @@ func gatherScreenInfo() screenInfo {
 	return info
 }
 
-// useServing sets Link and Port from where ZeroDesk listens.
+// useServing sets Link and Port from where ZeroDesk listens, and Host to
+// the shared name while the service holds it. The name leads to the first
+// address ZeroDesk listens on (lanname.go), the Link, so it takes the
+// Link's port: none when ZeroDesk also listens on port 80 there.
 func (info *screenInfo) useServing(sv serving) {
+	if sv.Shared != "" {
+		info.Host = sv.Shared
+	} else if info.Own != "" {
+		info.Host = info.Own
+	}
 	info.Link, info.Port = "", sv.mainPort()
 	if ip, port, ok := sv.link(info.Addrs); ok {
 		info.Link, info.Port = ip, port

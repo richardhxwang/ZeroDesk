@@ -63,6 +63,7 @@ func main() {
 
 	addr := flag.String("addr", ":8686", "listen address")
 	extra := flag.String("also", ":80", "additional listen address (e.g. :80 so http://cardputerzero.local works); empty to disable")
+	lanNameFlag := flag.String("lan-name", lanNameHost, "mDNS name to publish for this device while no other device on the network uses it (lanname.go); empty to disable")
 	fbPath := flag.String("fb", "/dev/fb0", "framebuffer device of the internal LCD")
 	kbdName := flag.String("kbd", "tca8418", "substring of the internal keyboard's input device name")
 	noAuth := flag.Bool("no-auth", false, "disable token check (development only)")
@@ -143,6 +144,7 @@ func main() {
 
 	handler := logRequests(s.guard(s.zagentWebHost(mux)))
 	startAlsoListen(*extra, handler) // port80.go
+	startLANName(*lanNameFlag)       // lanname.go
 	srv := &http.Server{
 		Addr:              *addr,
 		Handler:           handler,

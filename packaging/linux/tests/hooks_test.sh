@@ -128,7 +128,7 @@ run "export ZD_INIT=systemd STUB_DIES=1; zd_setup install"
 check "starts then dies: rc 1, reported" eval 'rc_is 1 && has "$R/out" "stopped right after starting"'
 newroot
 run "export ZD_INIT=systemd; zd_setup install"
-check "normal install: started, rc 0, URL shown" eval 'rc_is 0 && has "$R/calls" "systemctl start zerodesk.service" && has "$R/out" "open http://testhost:8686"'
+check "normal install: started, rc 0, URL shown" eval 'rc_is 0 && has "$R/calls" "systemctl start zerodesk.service" && has "$R/out" "open http://zerodesk.local:8686" && has "$R/out" "name: http://testhost:8686"'
 newroot
 run "export ZD_INIT=systemd STUB_ENABLED=masked; zd_hook deb-postinst configure"
 check "package script still exits 0 when the service fails" eval 'rc_is 0 && has "$R/out" "only its service needs attention"'

@@ -202,7 +202,7 @@ ZeroDesk 以一个普通用户账户运行，只显示这个账户能看到的�
 
 在手机上最快的方法：在设备的启动器里打开 **ZeroDesk**，用手机相机扫屏幕上的二维码。这个二维码只能用一次，每两分钟会换一个。
 
-1. **打开地址。** 在电脑的浏览器里访问 **http://cardputerzero.local**。如果打不开，就改用设备的 IP 地址（启动器里的 **IP Panel** App 会显示）：`http://<ip-address>`。
+1. **打开地址。** 在电脑的浏览器里访问 **http://zerodesk.local**。同一个网络里有不止一台 ZeroDesk 时，只有其中一台用这个名字，其他的仍用自己的名字，比如 **http://cardputerzero.local**。启动器里的 ZeroDesk 会显示这台设备用的是哪个地址。如果打不开，就改用设备的 IP 地址（启动器里的 **IP Panel** App 会显示）：`http://<ip-address>`。
 2. **看验证码。** 浏览器会显示一个四位数验证码。
 
    ![浏览器提示在设备上确认](docs/media/pair-browser.jpg)
@@ -221,7 +221,7 @@ ZeroDesk 以一个普通用户账户运行，只显示这个账户能看到的�
 
 ### Linux 电脑
 
-打开 `http://<电脑名或地址>:8686`，输入访问口令。口令在 ZeroDesk 运行所用的那个用户的 `~/.config/zerodesk/token` 里：
+打开 `http://zerodesk.local:8686`（如果网络里另一台 ZeroDesk 已经在用这个名字，或者页面打不开，就改用 `http://<电脑名或地址>:8686`），输入访问口令。口令在 ZeroDesk 运行所用的那个用户的 `~/.config/zerodesk/token` 里：
 
 ```bash
 cat ~/.config/zerodesk/token
@@ -289,7 +289,7 @@ ZeroDesk 把设备的访问口令存在 1Password 里，不用再去设备上查
 
 ## 常见问题
 
-**打不开 `cardputerzero.local`。** 先确认电脑和 CardputerZero 在同一个网络里，然后改用 IP 地址。有些网络和 VPN 会屏蔽设备名，IP 地址总是能用的。如果 IP 地址也打不开，请关掉电脑上的 VPN 再试。
+**打不开 `zerodesk.local` 或 `cardputerzero.local`。** 先确认电脑和 CardputerZero 在同一个网络里，然后改用 IP 地址。`zerodesk.local` 同一时间只属于网络里的一台 ZeroDesk：有两台时，它可能指向另一台，那台会要求你登录。设备自己的名字（`cardputerzero.local`）和 IP 地址总是指向这台设备。有些网络和 VPN 会屏蔽设备名，IP 地址总是能用的。如果 IP 地址也打不开，请关掉电脑上的 VPN 再试。
 
 **按了 OK 却没反应。** 确认请求只在 60 秒内有效。点 **重新连接**，趁设备屏幕上还显示验证码时再按 OK。
 
@@ -313,7 +313,7 @@ ZeroDesk 把设备的访问口令存在 1Password 里，不用再去设备上查
 
 ## 安全与隐私
 
-- **网络上开放了什么：** ZeroDesk 在 CardputerZero 的 80 和 8686 端口、Linux 电脑的 8686 端口提供 HTTP 服务。除了登录页面，所有页面和命令都需要已登录的浏览器。
+- **网络上开放了什么：** ZeroDesk 在 CardputerZero 的 80 和 8686 端口、Linux 电脑的 8686 端口提供 HTTP 服务。网络里没有其他 ZeroDesk 使用 `zerodesk.local` 时，它会通过 mDNS 公布这个名字（avahi 在运行时交给 avahi，否则自己用 5353 端口）；用 `-lan-name=` 启动可以关闭。除了登录页面，所有页面和命令都需要已登录的浏览器。
 - **怎么登录：** 只有在有人在设备上按了 OK、扫了设备屏幕上的一次性二维码，或者输入了设备的访问口令之后，浏览器才能进入。之后浏览器会保存一个会话 Cookie，网页脚本读不到它，也不会发给其他网站。退出登录就会删除它。
 - **加密：** 连接使用普通 HTTP，和大多数家庭网络里的设备一样。请在你信任的网络里使用 ZeroDesk。
 - **已连接的设备：** 你登录的那个桌面会保存所连接设备的访问口令（在 `~/.config/zerodesk/peers.json` 里，只有它的用户能读），并替你去访问这些设备；口令不会发到浏览器。登录了这个桌面的人都能使用已连接的设备，所以只连接你愿意让这个桌面的用户进入的设备。在某台设备上选 **全部退出** 会更换它的口令，用旧口令连接它的所有桌面都会断开。

@@ -24,7 +24,9 @@ type capabilitiesInfo struct {
 	Edition      string `json:"edition"`
 	StoreKind    string `json:"store_kind"`
 	// StartCommand starts ZeroDesk again after Shut Down, on a computer without a launcher
-	StartCommand string          `json:"start_command,omitempty"`
+	StartCommand string `json:"start_command,omitempty"`
+	// SharedName is zerodesk.local while this device holds it (lanname.go)
+	SharedName   string          `json:"shared_name,omitempty"`
 	Capabilities map[string]bool `json:"capabilities"`
 	FS           fsCapabilities  `json:"fs"`
 }
@@ -50,6 +52,7 @@ func (s *server) capabilities() capabilitiesInfo {
 		Edition:      edition,
 		StoreKind:    storeKind(),
 		StartCommand: startCommand(),
+		SharedName:   lanName.holds(),
 		Capabilities: map[string]bool{
 			// the CardputerZero's own LCD, mirrored and controlled from the browser
 			"device_screen": cp0,

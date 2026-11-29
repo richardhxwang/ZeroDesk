@@ -27,6 +27,8 @@
 	type Browser = { id: string; method: string; user_agent: string; ip: string; created_at: string; last_seen: string; current: boolean };
 	let browsers = $state<Browser[]>([]);
 	let names = $state<string[]>([]);
+	// zerodesk.local while this device holds it (agent/lanname.go), else ""
+	let shared = $state('');
 	// what the device reported; null until read, or when it cannot be read
 	let pair_confirm = $state<'code' | 'ok' | null>(null);
 	let name_draft = $state('');
@@ -36,9 +38,10 @@
 		if (EMBED) return; // reached with the token: no sessions list or names of its own here
 		const n = ++pair_seq;
 		try {
-			const [b, h] = await Promise.all([api<{ sessions: Browser[] }>('/api/sessions'), api<{ hosts: string[] }>('/api/hosts')]);
+			const [b, h] = await Promise.all([api<{ sessions: Browser[] }>('/api/sessions'), api<{ hosts: string[]; shared?: string }>('/api/hosts')]);
 			browsers = b.sessions;
 			names = h.hosts ?? [];
+			shared = h.shared ?? '';
 		} catch (e) {
 			sx.error = (e as Error).message;
 		}
@@ -203,6 +206,9 @@
 		<h2>{t('settings.names')}</h2>
 		<div class="card">
 			<div class="row"><span class="grow">{s.hostname}.local</span></div>
+			{#if shared}
+				<div class="row"><span class="grow">{shared}</span></div>
+			{/if}
 			{#each names as n (n)}
 				<div class="row">
 					<span class="grow">{n}</span>

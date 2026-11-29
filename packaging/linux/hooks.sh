@@ -405,7 +405,9 @@ zd_activate() {
 		zd_log "no systemd or OpenRC service file installed; start it by hand as $user: $ZD_BIN -platform generic -also="
 		return 1
 	fi
-	zd_log "open http://$(hostname 2>/dev/null || echo localhost):8686 ; the access token is in $home/.config/zerodesk/token"
+	# zerodesk.local: ZeroDesk publishes it over mDNS while no other ZeroDesk on
+	# the network does (agent/lanname.go); the host name always works
+	zd_log "open http://zerodesk.local:8686 (if another ZeroDesk on this network has that name: http://$(hostname 2>/dev/null || echo localhost):8686); the access token is in $home/.config/zerodesk/token"
 	return 0
 }
 

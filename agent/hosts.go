@@ -20,8 +20,9 @@ import (
 // address (DNS rebinding) and then read ZeroDesk as if it were its own
 // origin. ZeroDesk therefore answers only to its own names: localhost and
 // loopback addresses, the device's current IP addresses, its hostname and
-// <hostname>.local, zagent.local, and names the owner adds in Settings
-// (for a reverse proxy or a custom domain).
+// <hostname>.local, zagent.local, zerodesk.local while this device holds it
+// (lanname.go), and names the owner adds in Settings (for a reverse proxy or
+// a custom domain).
 //
 // Origin: requests that change something (anything but GET, HEAD and
 // OPTIONS, and WebSocket upgrades) must come from ZeroDesk's own pages. A
@@ -104,7 +105,7 @@ func (hp *hostPolicy) allowed(host string) bool {
 	if host == "" {
 		return false
 	}
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == zagentHost {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == zagentHost || lanName.holdsName(host) {
 		return true
 	}
 	hp.mu.Lock()
@@ -234,6 +235,12 @@ func (s *server) guard(next http.Handler) http.Handler {
 		}
 		if !s.hosts.allowed(hostOnly(r.Host)) {
 			log.Printf("guard: refused Host %q from %s", r.Host, clientIP(r))
+			if strings.EqualFold(strings.TrimSuffix(hostOnly(r.Host), "."), lanNameHost) {
+				// The browser still has this device's address for the shared
+				// name, which another device holds now (or nobody does).
+				http.Error(w, lanNameHost+" leads to another ZeroDesk now. This device is at http://"+s.hosts.name+".local"+portOf(r.Host)+"/", http.StatusMisdirectedRequest)
+				return
+			}
 			http.Error(w, "ZeroDesk does not answer to this name. Add it in Settings › General › Names.", http.StatusMisdirectedRequest)
 			return
 		}
@@ -255,7 +262,8 @@ func (s *server) guard(next http.Handler) http.Handler {
 // ---- Settings › General › Names ----
 
 func (s *server) handleHostsGet(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"hosts": s.hosts.list(), "hostname": s.hosts.name})
+	// shared: zerodesk.local while this device holds it (lanname.go), else ""
+	writeJSON(w, http.StatusOK, map[string]any{"hosts": s.hosts.list(), "hostname": s.hosts.name, "shared": lanName.holds()})
 }
 
 func (s *server) handleHostsPut(w http.ResponseWriter, r *http.Request) {

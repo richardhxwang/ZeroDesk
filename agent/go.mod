@@ -7,7 +7,12 @@ require (
 	github.com/creack/pty v1.1.24
 )
 
-require rsc.io/qr v0.2.0
+require (
+	github.com/pion/logging v0.2.4
+	github.com/pion/mdns/v2 v2.2.2
+	golang.org/x/net v0.63.0
+	rsc.io/qr v0.2.0
+)
 
 require (
 	golang.org/x/image v0.48.0
