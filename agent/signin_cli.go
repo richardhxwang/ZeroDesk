@@ -121,8 +121,8 @@ func cliTextFor(lang string) cliText {
 	switch lang {
 	case "zh":
 		return cliText{
-			enterCode:   "在电脑浏览器中打开 zerodesk.cc，输入登录码 %s",
-			claimWait:   "生成安装命令的 zerodesk.cc 页面将自动完成登录。",
+			enterCode:   "在电脑浏览器中打开 %s，输入登录码 %s",
+			claimWait:   "生成安装命令的 %s 页面将自动完成登录。",
 			link:        "在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
 			orLink:      "或在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
 			portClosed:  "无法从互联网访问端口 %d。请在服务商的防火墙（安全组）中开放该端口。",
@@ -132,8 +132,8 @@ func cliTextFor(lang string) cliText {
 		}
 	case "ja":
 		return cliText{
-			enterCode:   "パソコンのブラウザで zerodesk.cc を開き、サインインコード %s を入力してください",
-			claimWait:   "インストールコマンドを作成した zerodesk.cc のタブが自動でサインインを完了します。",
+			enterCode:   "パソコンのブラウザで %s を開き、サインインコード %s を入力してください",
+			claimWait:   "インストールコマンドを作成した %s のタブが自動でサインインを完了します。",
 			link:        "ワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
 			orLink:      "またはワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
 			portClosed:  "インターネットからポート %d に接続できません。プロバイダのファイアウォール（セキュリティグループ）で開放してください。",
@@ -143,8 +143,8 @@ func cliTextFor(lang string) cliText {
 		}
 	}
 	return cliText{
-		enterCode:   "Open zerodesk.cc and enter %s",
-		claimWait:   "The zerodesk.cc tab that made the install command signs in by itself.",
+		enterCode:   "Open %s and enter %s",
+		claimWait:   "The %s tab that made the install command signs in by itself.",
 		link:        "Open this one-time sign-in link (10 minutes, works once): %s",
 		orLink:      "Or open this one-time sign-in link (10 minutes, works once): %s",
 		portClosed:  "Port %d can't be reached from the internet. Open it in your provider's firewall (security group).",
@@ -204,13 +204,13 @@ func runSigninCodeMachine(out io.Writer, wait time.Duration, machine bool) int {
 	}
 	if v.Ready && v.CodeService != "" {
 		if _, err := os.Stat(claimPath(dir)); err == nil {
-			fmt.Fprintln(out, t.claimWait)
+			fmt.Fprintf(out, t.claimWait+"\n", v.codeSite())
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		lc, err := issueSigninCode(ctx, dir, "cli", func(b string) certService { return newCertClient(b) })
 		cancel()
 		if err == nil {
-			fmt.Fprintf(out, t.enterCode+"\n", formatCode(lc.Code))
+			fmt.Fprintf(out, t.enterCode+"\n", v.codeSite(), formatCode(lc.Code))
 			res.code = formatCode(lc.Code)
 			rc = 0
 		} else {

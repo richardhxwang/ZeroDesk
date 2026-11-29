@@ -311,6 +311,20 @@ func loadHTTPSView(dir string, now time.Time) httpsView {
 	return v
 }
 
+// codeSite is the site where a sign-in code is entered: the host of the
+// entry page of the code service this device uses (zerodesk.cc, or the
+// user's own issuing server), "" without one.
+func (v httpsView) codeSite() string {
+	if v.CodeService == "" {
+		return ""
+	}
+	u, err := url.Parse(v.Entry)
+	if err != nil {
+		return ""
+	}
+	return u.Host
+}
+
 func portSuffixHTTPS(port int) string {
 	if port == 0 || port == 443 {
 		return ""
