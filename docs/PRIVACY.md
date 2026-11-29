@@ -27,6 +27,7 @@ The page at zerodesk.cc keeps these in the browser's local storage, not encrypte
 | `zd.pending` | Devices added, changed or removed in this browser that the synced copy does not have yet, with the same fields |
 | `zd.recover` | In a browser that an older version signed in with an account key: a copy of the list from before the first sync, kept until you choose **Keep them** or **Remove them**, or sign out of this browser (below) |
 | `zd.account` | The account key, once you created or entered one |
+| `zd.account.tag` | A random sign-in tag, made at each sign-in and removed at sign-out; a claim key records it so a returning device goes only into the account it was set up from |
 | `zd.version`, `zd.format` | The synced copy's version, and the storage format of this browser |
 | `zd.claim` | The claim key of **Add a device**, when the page made it, and the one-time states sent to the device with it; deleted once its device has come back, when you choose **Start again**, or 24 hours after the page made it |
 | `zd.guide.add` | That the guide on **Add a device** was shown |
