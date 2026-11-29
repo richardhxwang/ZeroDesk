@@ -460,7 +460,9 @@ type httpsManager struct {
 	nextTry         time.Time // after a failure
 	nextCertTry     time.Time // after a 429 with retry_after
 	lastClaimPost   time.Time
-	lastClaimLookup string // the claim posted last
+	lastClaimLookup string    // the claim posted last
+	lastApply       string    // the CLI request answered last (https_cleanup.go)
+	removed         []removal // removals since that answer
 	claim           *claimState
 }
 
@@ -609,6 +611,7 @@ func (m *httpsManager) changed() {
 
 // run keeps the names and the certificate current until ctx ends.
 func (m *httpsManager) run(ctx context.Context) {
+	go m.watchApplyRequests(ctx)
 	for {
 		wait := m.step(ctx)
 		t := time.NewTimer(wait)
@@ -633,6 +636,8 @@ func (m *httpsManager) step(ctx context.Context) time.Duration {
 		return addrPollEvery
 	}
 	m.reconcile(ctx, set)
+	m.runCleanups(ctx, m.now(), false)
+	m.answerApplyRequest(ctx, set)
 	now := m.now()
 	if set.Mode == httpsModeOff {
 		m.setErr(nil)
@@ -908,6 +913,13 @@ func saveHTTPSSettings(dir string, next httpsSettings, token string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	unlock := lockHTTPS(dir)
+	defer unlock()
+	// what the device leaves is recorded with the credentials it needs
+	// before a new token replaces the old zone's (https_cleanup.go)
+	if _, err := queueStaleLocked(dir, next, time.Now()); err != nil {
+		return err
+	}
 	if token = strings.TrimSpace(token); next.Mode == httpsModeDomain && token != "" {
 		if err := writeFileAtomic(filepath.Join(dir, "cloudflare-token"), []byte(token+"\n")); err != nil {
 			return err
@@ -951,52 +963,6 @@ func (m *httpsManager) reloadSettings() httpsSettings {
 	return disk
 }
 
-// reconcile removes what belongs to another mode: the device at a service
-// it no longer uses (one best-effort DELETE, so its DNS records go at once)
-// or its records under a domain it left, then the files for it. After
-// that, Off contacts nothing.
-func (m *httpsManager) reconcile(ctx context.Context, set httpsSettings) {
-	id, ok := m.identity()
-	if !ok {
-		if set.Mode != httpsModeDomain {
-			_ = os.Remove(filepath.Join(m.dir, "cloudflare-token"))
-		}
-		return
-	}
-	stale := false
-	if id.Server != "" && id.Server != set.apiBase() {
-		stale = true
-		dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if err := m.newService(id.Server).Delete(dctx, id.ID, id.Secret); err != nil {
-			log.Printf("https: removing this device from %s: %v", id.Server, err)
-		}
-		cancel()
-	}
-	if id.Domain != "" && (set.Mode != httpsModeDomain || id.Domain != set.Domain) {
-		stale = true
-		if tok := m.readToken(); tok != "" {
-			if ds, err := m.newDomain(id.Domain, tok); err == nil {
-				dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				if err := ds.SyncRecords(dctx, id.ID, id.Domain, nil); err != nil {
-					log.Printf("https: removing records under %s: %v", id.Domain, err)
-				}
-				cancel()
-			}
-		}
-	}
-	if stale {
-		for _, f := range []string{"device.json", "state.json", "cert.pem"} {
-			_ = os.Remove(filepath.Join(m.dir, f))
-		}
-	}
-	if set.Mode != httpsModeDomain {
-		_ = os.Remove(filepath.Join(m.dir, "cloudflare-token"))
-	}
-	if stale {
-		m.changed()
-	}
-}
-
 func (m *httpsManager) readToken() string {
 	b, err := os.ReadFile(filepath.Join(m.dir, "cloudflare-token"))
 	if err != nil {
@@ -1015,12 +981,17 @@ type httpsStatus struct {
 	HasToken bool   `json:"has_token"`
 	State    string `json:"state"` // off, working, ready, error
 	Error    string `json:"error,omitempty"`
+	// Cleanup: names this device left that could not be removed yet
+	Cleanup []cleanupView `json:"cleanup"`
+	// Move: after a change, where this browser keeps working (PUT only)
+	Move *httpsMove `json:"move,omitempty"`
 }
 
 func (m *httpsManager) status() httpsStatus {
 	set := m.settings()
 	st := httpsStatus{httpsView: loadHTTPSView(m.dir, m.now()), Server: set.Server, OwnZone: set.Domain}
 	st.HasToken = set.Mode == httpsModeDomain && m.hasToken()
+	st.Cleanup = pendingCleanups(m.dir)
 	m.mu.Lock()
 	st.Error = m.lastErr
 	m.mu.Unlock()

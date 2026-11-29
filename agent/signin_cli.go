@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -114,43 +115,53 @@ func cliLang() string {
 }
 
 type cliText struct {
-	enterCode, claimWait, link, orLink, portClosed, notReady, plainPublic, saved string
+	enterCode, claimWait, link, orLink, portClosed, notReady, plainPublic string
+	applied, notConfirmed, removed, notRemoved                            string
 }
 
 func cliTextFor(lang string) cliText {
 	switch lang {
 	case "zh":
 		return cliText{
-			enterCode:   "在电脑浏览器中打开 %s，输入登录码 %s",
-			claimWait:   "生成安装命令的 %s 页面将自动完成登录。",
-			link:        "在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
-			orLink:      "或在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
-			portClosed:  "无法从互联网访问端口 %d。请在服务商的防火墙（安全组）中开放该端口。",
-			notReady:    "HTTPS 尚未就绪。",
-			plainPublic: "此链接经互联网传输时未加密；请在自己的网络中使用，或通过 ssh -L %d:127.0.0.1:%d <服务器> 后打开 http://localhost:%d。",
-			saved:       "已保存。本设备上的 ZeroDesk 将在 30 秒内切换安全地址方式。",
+			enterCode:    "在电脑浏览器中打开 %s，输入登录码 %s",
+			claimWait:    "生成安装命令的 %s 页面将自动完成登录。",
+			link:         "在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
+			orLink:       "或在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
+			portClosed:   "无法从互联网访问端口 %d。请在服务商的防火墙（安全组）中开放该端口。",
+			notReady:     "HTTPS 尚未就绪。",
+			plainPublic:  "此链接经互联网传输时未加密；请在自己的网络中使用，或通过 ssh -L %d:127.0.0.1:%d <服务器> 后打开 http://localhost:%d。",
+			applied:      "已切换安全地址方式。",
+			notConfirmed: "正在运行的 ZeroDesk 服务未确认此更改（服务可能未运行），本命令已自行完成切换。",
+			removed:      "已从 %s 删除本设备的名称和 DNS 记录。",
+			notRemoved:   "暂时无法从 %s 删除本设备的名称和 DNS 记录（%s）。设置已保存，ZeroDesk 运行时将继续重试。",
 		}
 	case "ja":
 		return cliText{
-			enterCode:   "パソコンのブラウザで %s を開き、サインインコード %s を入力してください",
-			claimWait:   "インストールコマンドを作成した %s のタブが自動でサインインを完了します。",
-			link:        "ワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
-			orLink:      "またはワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
-			portClosed:  "インターネットからポート %d に接続できません。プロバイダのファイアウォール（セキュリティグループ）で開放してください。",
-			notReady:    "HTTPS はまだ準備中です。",
-			plainPublic: "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、ssh -L %d:127.0.0.1:%d <サーバー> を実行して http://localhost:%d を開いてください。",
-			saved:       "保存しました。ZeroDesk は 30 秒以内に切り替わります。",
+			enterCode:    "パソコンのブラウザで %s を開き、サインインコード %s を入力してください",
+			claimWait:    "インストールコマンドを作成した %s のタブが自動でサインインを完了します。",
+			link:         "ワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
+			orLink:       "またはワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
+			portClosed:   "インターネットからポート %d に接続できません。プロバイダのファイアウォール（セキュリティグループ）で開放してください。",
+			notReady:     "HTTPS はまだ準備中です。",
+			plainPublic:  "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、ssh -L %d:127.0.0.1:%d <サーバー> を実行して http://localhost:%d を開いてください。",
+			applied:      "セキュアアドレスの方式を切り替えました。",
+			notConfirmed: "実行中の ZeroDesk サービスから確認がありませんでした（停止している可能性があります）。このコマンドで切り替えを行いました。",
+			removed:      "%s からこのデバイスの名前と DNS レコードを削除しました。",
+			notRemoved:   "%s からこのデバイスの名前と DNS レコードをまだ削除できません（%s）。設定は保存済みで、ZeroDesk の実行中に再試行します。",
 		}
 	}
 	return cliText{
-		enterCode:   "Open %s and enter %s",
-		claimWait:   "The %s tab that made the install command signs in by itself.",
-		link:        "Open this one-time sign-in link (10 minutes, works once): %s",
-		orLink:      "Or open this one-time sign-in link (10 minutes, works once): %s",
-		portClosed:  "Port %d can't be reached from the internet. Open it in your provider's firewall (security group).",
-		notReady:    "HTTPS is not ready yet.",
-		plainPublic: "This link is not encrypted over the internet; use it on your own network, or through ssh -L %d:127.0.0.1:%d <server> and http://localhost:%d.",
-		saved:       "Saved. ZeroDesk switches within 30 seconds.",
+		enterCode:    "Open %s and enter %s",
+		claimWait:    "The %s tab that made the install command signs in by itself.",
+		link:         "Open this one-time sign-in link (10 minutes, works once): %s",
+		orLink:       "Or open this one-time sign-in link (10 minutes, works once): %s",
+		portClosed:   "Port %d can't be reached from the internet. Open it in your provider's firewall (security group).",
+		notReady:     "HTTPS is not ready yet.",
+		plainPublic:  "This link is not encrypted over the internet; use it on your own network, or through ssh -L %d:127.0.0.1:%d <server> and http://localhost:%d.",
+		applied:      "The secure address mode is switched.",
+		notConfirmed: "The running ZeroDesk service did not confirm the change (it may not be running); this command switched it itself.",
+		removed:      "Removed this device's names and DNS records from %s.",
+		notRemoved:   "This device's names and DNS records at %s could not be removed yet (%s). The setting is saved; ZeroDesk keeps trying while it runs.",
 	}
 }
 
@@ -284,8 +295,55 @@ func runHTTPSCommand(out io.Writer, in io.Reader, mode, domain, token, server st
 		fmt.Fprintln(os.Stderr, "zerodesk:", err)
 		return 1
 	}
-	fmt.Fprintln(out, cliTextFor(cliLang()).saved)
+	return applyFromCLI(out, dir, next, cliApplyWait, newHTTPSManager)
+}
+
+// cliApplyWait is how long `zerodesk -https` waits for the running service.
+var cliApplyWait = 25 * time.Second
+
+// applyFromCLI asks the running service to apply the saved settings and
+// waits for its answer; without one it applies them itself (newManager).
+// It prints what was removed and what could not be, and returns 0 when
+// nothing is left to remove, 3 otherwise.
+func applyFromCLI(out io.Writer, dir string, next httpsSettings, wait time.Duration, newManager func(string) *httpsManager) int {
+	t := cliTextFor(cliLang())
+	ans, ok := askServiceToApply(dir, wait)
+	if !ok {
+		m := newManager(dir)
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		m.reconcile(ctx, next)
+		done, left := m.runCleanups(ctx, time.Now(), true)
+		cancel()
+		m.mu.Lock()
+		for _, r := range m.removed {
+			done = append(done, r.what)
+		}
+		m.mu.Unlock()
+		ans = applyAnswer{Removed: dedupe(done), Left: left}
+		fmt.Fprintln(out, t.notConfirmed)
+	} else {
+		fmt.Fprintln(out, t.applied)
+	}
+	for _, w := range ans.Removed {
+		fmt.Fprintf(out, t.removed+"\n", w)
+	}
+	for _, l := range ans.Left {
+		fmt.Fprintf(out, t.notRemoved+"\n", l.What, l.Error)
+	}
+	if len(ans.Left) > 0 {
+		return 3
+	}
 	return 0
+}
+
+func dedupe(list []string) []string {
+	out := []string{}
+	for _, s := range list {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // runClaim stores a claim code read from r (one line).

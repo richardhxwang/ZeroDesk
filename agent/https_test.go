@@ -371,7 +371,7 @@ func TestHandoffKeyWorksOnceForItsSession(t *testing.T) {
 	_, rec, _ := s.sessions.create(nil, "token")
 	now := time.Now()
 	const target = "192-168-1-23.abcdefghijkl.zerodesk.cc:8686"
-	k := s.handoffs.mint(rec.ID, target, now)
+	k := s.handoffs.mint(rec.ID, "https", target, now)
 	if _, ok := s.handoffs.take("nope", now); ok {
 		t.Fatal("unknown key accepted")
 	}
@@ -381,7 +381,7 @@ func TestHandoffKeyWorksOnceForItsSession(t *testing.T) {
 	if _, ok := s.handoffs.take(k, now); ok {
 		t.Fatal("key used twice")
 	}
-	old := s.handoffs.mint(rec.ID, target, now)
+	old := s.handoffs.mint(rec.ID, "https", target, now)
 	if _, ok := s.handoffs.take(old, now.Add(handoffLifetime)); ok {
 		t.Fatal("expired key accepted")
 	}
@@ -398,7 +398,7 @@ func TestHandoffKeyWorksOnceForItsSession(t *testing.T) {
 		}
 		return r
 	}
-	k = s.handoffs.mint(rec.ID, target, time.Now())
+	k = s.handoffs.mint(rec.ID, "https", target, time.Now())
 	w := httptest.NewRecorder()
 	if !s.signInWithHandoff(w, req(target, true), k) || !strings.Contains(w.Header().Get("Set-Cookie"), sessionCookie) {
 		t.Fatal("hand-off did not sign in")
@@ -406,7 +406,7 @@ func TestHandoffKeyWorksOnceForItsSession(t *testing.T) {
 	if s.signInWithHandoff(httptest.NewRecorder(), req(target, true), k) {
 		t.Fatal("hand-off key worked twice")
 	}
-	k = s.handoffs.mint(rec.ID, target, time.Now())
+	k = s.handoffs.mint(rec.ID, "https", target, time.Now())
 	s.sessions.revoke(rec.ID)
 	if s.signInWithHandoff(httptest.NewRecorder(), req(target, true), k) {
 		t.Fatal("hand-off worked after its session signed out")
@@ -420,7 +420,7 @@ func TestHandoffKeyOnlyOnItsSecureAddress(t *testing.T) {
 	_, rec, _ := s.sessions.create(nil, "token")
 	const target = "192-168-1-23.abcdefghijkl.zerodesk.cc:8686"
 	try := func(host string, secure bool) bool {
-		k := s.handoffs.mint(rec.ID, target, time.Now())
+		k := s.handoffs.mint(rec.ID, "https", target, time.Now())
 		r := httptest.NewRequest("GET", "/q/"+k, nil)
 		r.Host = host
 		if secure {
@@ -606,6 +606,7 @@ type fakeService struct {
 	codes     int
 	lastPort  int
 	certErr   error
+	deleteErr error
 	reachable *bool
 	public    bool                 // answer with the apex name, as for a device holding a public address
 	probe     func(puts int) *bool // the reachability answer to the n-th report, when set
@@ -653,7 +654,7 @@ func (f *fakeService) Delete(context.Context, string, string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deletes++
-	return nil
+	return f.deleteErr
 }
 
 func (f *fakeService) PostCode(context.Context, string, string) error {
@@ -1023,6 +1024,9 @@ func TestSigninLinkCommandAndKeys(t *testing.T) {
 
 func TestHTTPSCommandWritesWhatTheServiceFollows(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	wait := cliApplyWait
+	cliApplyWait = 200 * time.Millisecond // no service runs in this test
+	t.Cleanup(func() { cliApplyWait = wait })
 	var out strings.Builder
 	if rc := runHTTPSCommand(&out, nil, "server", "", "", "http://cert.example.com"); rc != 2 {
 		t.Fatal("plain-HTTP server accepted")

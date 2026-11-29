@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,12 +40,45 @@ func (s *server) handleHTTPSPut(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
+	// a browser on the secure address that this change takes away
+	onName := r.TLS != nil && httpsNames.allows(requestHost(r))
 	err := s.https.apply(r.Context(), httpsSettings{Mode: body.Mode, Domain: body.Domain, Server: body.Server}, body.Token)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.https.status())
+	st := s.https.status()
+	if rec, _ := sessionFrom(r); onName && rec.ID != "" && !httpsNames.allows(requestHost(r)) {
+		st.Move = s.moveToPlain(r, rec.ID)
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// httpsMove is where a browser goes when its HTTPS address went away with a
+// change of mode: the device's plain address, signed in there with a
+// hand-off key. Public is true when that address is on the internet (the
+// browser should ask first: the connection is not encrypted there).
+type httpsMove struct {
+	URL    string `json:"url"`
+	Public bool   `json:"public"`
+}
+
+// moveToPlain hands the session over to http://<the address this
+// connection arrived at>:<its port>, which keeps working in every mode.
+func (s *server) moveToPlain(r *http.Request, session string) *httpsMove {
+	la, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	ta, ok := la.(*net.TCPAddr)
+	if !ok || ta.IP == nil {
+		return nil
+	}
+	a, ok := netip.AddrFromSlice(ta.IP)
+	if !ok {
+		return nil
+	}
+	a = a.Unmap()
+	target := net.JoinHostPort(a.String(), strconv.Itoa(ta.Port))
+	key := s.handoffs.mint(session, "http", target, time.Now())
+	return &httpsMove{URL: "http://" + target + qrLoginPrefix + key, Public: reportClass(a) >= 2}
 }
 
 // ---- HTTP → HTTPS: one-time hand-off keys ----
@@ -58,7 +92,8 @@ const handoffLifetime = 60 * time.Second
 
 type handoffKey struct {
 	parent  string
-	target  string // hostPortKey of the HTTPS address it was made for
+	scheme  string // "https": HTTP → HTTPS; "http": back to the plain address
+	target  string // hostPortKey of the address it was made for
 	expires time.Time
 }
 
@@ -67,9 +102,9 @@ type handoffStore struct {
 	keys map[string]handoffKey
 }
 
-// mint makes a key for the session parent, to be used only on target
-// (the HTTPS address, host:port).
-func (h *handoffStore) mint(parent, target string, now time.Time) string {
+// mint makes a key for the session parent, to be used only at
+// scheme://target (host:port).
+func (h *handoffStore) mint(parent, scheme, target string, now time.Time) string {
 	b := make([]byte, 20)
 	_, _ = rand.Read(b)
 	k := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
@@ -83,7 +118,7 @@ func (h *handoffStore) mint(parent, target string, now time.Time) string {
 			delete(h.keys, key)
 		}
 	}
-	h.keys[k] = handoffKey{parent: parent, target: hostPortKey("https", target), expires: now.Add(handoffLifetime)}
+	h.keys[k] = handoffKey{parent: parent, scheme: scheme, target: hostPortKey(scheme, target), expires: now.Add(handoffLifetime)}
 	return k
 }
 
@@ -126,20 +161,24 @@ func (s *server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the secure address is not ready"})
 		return
 	}
-	key := s.handoffs.mint(rec.ID, u.Host, time.Now())
+	key := s.handoffs.mint(rec.ID, "https", u.Host, time.Now())
 	writeJSON(w, http.StatusOK, map[string]string{"url": v.URL + strings.TrimPrefix(qrLoginPrefix, "/") + key, "check": v.URL + "api/hello"})
 }
 
 // signInWithHandoff is the /q/<key> path for a hand-off key. The key works
-// once, only over TLS on the address it was made for, and only while the
-// session that asked for it is still signed in (checked together with the
-// creation of the new session).
+// once, only on the address and with the scheme it was made for (TLS for
+// https), and only while the session that asked for it is still signed in
+// (checked together with the creation of the new session).
 func (s *server) signInWithHandoff(w http.ResponseWriter, r *http.Request, key string) bool {
 	hk, ok := s.handoffs.take(key, time.Now())
 	if !ok || s.sessions == nil {
 		return false
 	}
-	if r.TLS == nil || hk.target == "" || hostPortKey("https", r.Host) != hk.target {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if hk.target == "" || scheme != hk.scheme || hostPortKey(scheme, r.Host) != hk.target {
 		log.Printf("https: hand-off key used on %q, not on the secure address it was made for", r.Host)
 		return false
 	}
