@@ -46,6 +46,7 @@ func (s *server) connectorRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/connectors/tailscale", s.auth(s.handleTSStatus))
 	mux.HandleFunc("POST /api/connectors/tailscale/install", s.auth(s.handleTSInstall))
 	mux.HandleFunc("POST /api/connectors/tailscale/login", s.auth(s.handleTSLogin))
+	mux.HandleFunc("POST /api/connectors/tailscale/up", s.auth(s.handleTSUp))
 	mux.HandleFunc("POST /api/connectors/tailscale/cancel", s.auth(s.handleTSCancel))
 	mux.HandleFunc("POST /api/connectors/tailscale/logout", s.auth(s.handleTSLogout))
 	mux.HandleFunc("POST /api/connectors/tailscale/uninstall", s.auth(s.handleTSUninstall))

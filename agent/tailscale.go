@@ -48,6 +48,7 @@ const (
 	tsErrUnsupported = "ts_unsupported" // no installer for this system
 	tsErrSigningKey  = "ts_signing_key" // the repository key did not check out
 	tsErrInstall     = "ts_install"     // the package manager failed
+	tsErrSignedOut   = "ts_signed_out"  // connect needs a sign-in first
 )
 
 var (
@@ -180,10 +181,13 @@ type tsStatusJSON struct {
 	} `json:"CurrentTailnet"`
 }
 
-// tsState is what Settings shows of tailscaled.
+// tsState is what Settings shows of tailscaled. Signed in (the account) and
+// running (the tunnel) are separate: a node stopped with `tailscale down`
+// keeps its login but carries no traffic until it is brought up again.
 type tsState struct {
 	Backend   string   `json:"backend"` // NeedsLogin, Running, Stopped, Starting, NeedsMachineAuth, …
 	LoggedIn  bool     `json:"logged_in"`
+	Running   bool     `json:"running"` // the tunnel is up (Running or Starting)
 	Tailnet   string   `json:"tailnet,omitempty"`
 	DNSName   string   `json:"dns_name,omitempty"`
 	Addresses []string `json:"addresses,omitempty"` // 100.x first
@@ -213,7 +217,10 @@ func parseTSStatus(b []byte) (tsState, error) {
 	if j.CurrentTailnet != nil {
 		st.Tailnet = j.CurrentTailnet.Name
 	}
-	st.LoggedIn = st.Backend == "Running" || st.Backend == "Starting" || (st.Backend == "Stopped" && st.Tailnet != "")
+	// tailscaled reports Stopped only for a node that has a login (one
+	// without is NeedsLogin), whether or not it still lists the tailnet
+	st.Running = st.Backend == "Running" || st.Backend == "Starting"
+	st.LoggedIn = st.Running || st.Backend == "Stopped"
 	return st, nil
 }
 
@@ -317,9 +324,13 @@ func (t *tailscaleConn) startInteractive() (*tsLogin, error) {
 	go func() {
 		werr := cmd.Wait()
 		pw.Close()
+		// read before cancel(): after it ctx.Err() is never nil, and a
+		// tailscale that failed by itself (access denied, …) would pass
+		// for a sign-in ended on purpose
+		ended := ctx.Err()
 		cancel()
 		t.mu.Lock()
-		if werr != nil && ctx.Err() == nil {
+		if werr != nil && ended == nil {
 			l.err = &connError{classifyTS(out.String()), "tailscale: " + lastLine(out.String())}
 		}
 		t.mu.Unlock()
@@ -454,10 +465,13 @@ func (t *tailscaleConn) tryInstallKey(ctx context.Context) bool {
 			return false
 		}
 	}
-	if st, err := tsStatus(ctx); err == nil && st.LoggedIn {
-		t.finishKey(nil) // signed in already: the key is not needed
+	if st, err := tsStatus(ctx); err == nil && st.LoggedIn && st.Running {
+		t.finishKey(nil) // signed in and up already: the key is not needed
 		return true
 	}
+	// signed in but stopped: `tailscale up` with the key brings the node up
+	// (tailscale uses the key only if the login no longer holds); the key
+	// stays until that worked
 	err := t.upWithKey(ctx, key)
 	if errCode(err, "") == tsErrDenied || errCode(err, "") == tsErrDaemon {
 		if sudoWithoutPassword(ctx) {
@@ -629,6 +643,50 @@ func (s *server) handleTSLogin(w http.ResponseWriter, r *http.Request) {
 		t.setErr("")
 		log.Printf("tailscale: signed in with an auth key")
 	}
+	writeJSON(w, http.StatusOK, t.status(r.Context()))
+}
+
+// bringUp starts the tunnel of a node that is signed in but stopped. A bare
+// `tailscale up` (no flags) only switches it on and keeps every other
+// setting; with flags it would compare all of them.
+func bringUpTS(ctx context.Context) error {
+	_, err := tsRun(ctx, tsCmdTimeout, "up")
+	return err
+}
+
+// POST /api/connectors/tailscale/up {password?}: connect a stopped node.
+func (s *server) handleTSUp(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Password string `json:"password"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+	t := connectorTS()
+	if !tsInstalled() {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "Tailscale is not installed", "code": tsErrMissing})
+		return
+	}
+	if st, err := tsStatus(r.Context()); err == nil && !st.LoggedIn {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "Tailscale is signed out", "code": tsErrSignedOut})
+		return
+	}
+	err := bringUpTS(r.Context())
+	if c := errCode(err, ""); c == tsErrDenied || c == tsErrDaemon {
+		err = withAdmin(r.Context(), body.Password, func() error { return setTSOperator(r.Context()) })
+		if err == nil {
+			err = bringUpTS(r.Context())
+		}
+	}
+	if err != nil {
+		writeConnError(w, http.StatusBadGateway, err, tsErrFailed)
+		return
+	}
+	t.mu.Lock()
+	if t.loadLocked().AuthKey != "" && !t.keyBusy {
+		t.dropKeyLocked() // up now: an install-time key is not needed
+	}
+	t.lastErr = ""
+	t.mu.Unlock()
+	log.Printf("tailscale: connected")
 	writeJSON(w, http.StatusOK, t.status(r.Context()))
 }
 
