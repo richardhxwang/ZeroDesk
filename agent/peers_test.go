@@ -326,18 +326,21 @@ func TestPeerWindowEnds(t *testing.T) {
 	}
 	closed("closing the window", ws)
 
-	// expiry
+	// expiry: the window's own timer ends it; an open terminal WebSocket
+	// closes on time without another request coming to notice
+	setTTL := func(d time.Duration) {
+		s.peerWins.mu.Lock()
+		s.peerWins.ttl = d
+		s.peerWins.mu.Unlock()
+	}
+	setTTL(500 * time.Millisecond)
 	tok, c = browser()
 	ws = openWS(c)
-	s.peerWins.mu.Lock()
-	w := s.peerWins.m[c]
-	w.created = time.Now().Add(-peerWindowTTL - time.Minute)
-	s.peerWins.m[c] = w
-	s.peerWins.mu.Unlock()
+	closed("expiry", ws)
+	setTTL(0)
 	if got := status(c); got != http.StatusGone {
 		t.Errorf("after expiry: %d", got)
 	}
-	closed("expiry", ws)
 
 	// the device leaves this desktop
 	_, c = browser()
