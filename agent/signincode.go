@@ -323,6 +323,11 @@ var removeClaimFile = os.Remove
 // claimState holds the claim's derived keys in memory; PBKDF2 runs once.
 // A used claim is remembered by its code, so a new claim written later
 // (`zerodesk -claim`) works while the service keeps running.
+//
+// Writing a claim (`zerodesk -claim`, another process), reading it and
+// consuming it hold claim.lock (lockClaim): the proof is compared with
+// the claim on disk at that moment, and a claim written meanwhile is
+// neither marked used nor deleted by the sign-in of the one before.
 type claimState struct {
 	mu       sync.Mutex
 	dir      string
@@ -331,10 +336,32 @@ type claimState struct {
 	usedCode string
 }
 
-// load reads claim.json; an expired or used claim is deleted. It returns
-// false when there is no claim to post.
-func (c *claimState) load(now time.Time) (claimRecord, bool) {
-	b, err := os.ReadFile(claimPath(c.dir))
+var claimMu sync.Mutex // within one process; claim.lock across processes
+
+// lockClaim serialises reading, writing and consuming claim.json with the
+// other processes (flock on claim.lock). The returned func unlocks.
+func lockClaim(dir string) func() {
+	claimMu.Lock()
+	_ = os.MkdirAll(dir, 0o700)
+	f, err := os.OpenFile(filepath.Join(dir, "claim.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err == nil && syscall.Flock(int(f.Fd()), syscall.LOCK_EX) != nil {
+		f.Close()
+		f = nil
+	}
+	return func() {
+		if f != nil {
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			f.Close()
+		}
+		claimMu.Unlock()
+	}
+}
+
+// readClaimLocked reads claim.json; an expired or used claim is deleted.
+// It returns false when there is no claim to post. Call it with
+// claim.lock held.
+func readClaimLocked(dir string, now time.Time) (claimRecord, bool) {
+	b, err := os.ReadFile(claimPath(dir))
 	if err != nil {
 		return claimRecord{}, false
 	}
@@ -344,41 +371,63 @@ func (c *claimState) load(now time.Time) (claimRecord, bool) {
 		code, ok = normalizeCode(rec.Code)
 	}
 	if !ok || rec.Used || len(code) != claimLength || !now.Before(rec.Created.Add(claimLifetime)) || rec.Created.After(now.Add(time.Hour)) {
-		_ = removeClaimFile(claimPath(c.dir))
+		_ = removeClaimFile(claimPath(dir))
 		return claimRecord{}, false
 	}
 	rec.Code = code
 	return rec, true
 }
 
+// load is readClaimLocked under the lock.
+func (c *claimState) load(now time.Time) (claimRecord, bool) {
+	defer lockClaim(c.dir)()
+	return readClaimLocked(c.dir, now)
+}
+
 // derived returns the claim's keys, deriving them the first time.
 func (c *claimState) derived(now time.Time) (codeKeys, bool) {
+	keys, _, ok := c.derivedCode(now)
+	return keys, ok
+}
+
+// derivedCode is derived with the claim the keys belong to. PBKDF2 runs
+// outside claim.lock (it takes a second on the CardputerZero).
+func (c *claimState) derivedCode(now time.Time) (codeKeys, string, bool) {
 	rec, ok := c.load(now)
 	if !ok {
-		return codeKeys{}, false
+		return codeKeys{}, "", false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.usedCode == rec.Code {
-		return codeKeys{}, false
+		return codeKeys{}, "", false
 	}
 	if c.code != rec.Code {
 		c.code, c.keys = rec.Code, deriveCode(rec.Code)
 	}
-	return c.keys, true
+	return c.keys, rec.Code, true
 }
+
+// claimCompared runs between the comparison of a proof and its
+// consumption (a variable for tests).
+var claimCompared = func() {}
 
 // take accepts the claim's proof once. The claim is marked used on disk
 // before it is deleted, so it cannot work again even when the deletion
-// fails; when neither can be saved the sign-in is refused.
+// fails; when neither can be saved the sign-in is refused. The proof is
+// consumed only while claim.json still holds the claim it was compared
+// with.
 func (c *claimState) take(proof string, now time.Time) bool {
-	rec, ok := c.load(now)
-	if !ok {
-		return false
-	}
-	keys, ok := c.derived(now)
+	keys, code, ok := c.derivedCode(now)
 	if !ok || subtle.ConstantTimeCompare([]byte(keys.Proof), []byte(proof)) != 1 {
 		return false
+	}
+	claimCompared()
+	unlock := lockClaim(c.dir)
+	defer unlock()
+	rec, ok := readClaimLocked(c.dir, now)
+	if !ok || rec.Code != code {
+		return false // replaced (or used) since: the proof was for the one before
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -406,6 +455,7 @@ func writeClaim(dir, code string, now time.Time) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	defer lockClaim(dir)()
 	b, _ := json.Marshal(claimRecord{Code: c, Created: now.UTC()})
 	return writeFileAtomic(claimPath(dir), b)
 }
