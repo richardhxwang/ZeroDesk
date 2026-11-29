@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net"
@@ -21,7 +22,8 @@ import (
 // origin. ZeroDesk therefore answers only to its own names: localhost and
 // loopback addresses, the device's current IP addresses, its hostname and
 // <hostname>.local, zagent.local, zerodesk.local while this device holds it
-// (lanname.go), its own secure-address names (<id>.<domain> and
+// (lanname.go), its Tailscale name as tailscaled reports it, its own
+// secure-address names (<id>.<domain> and
 // <label>.<id>.<domain>, https_names.go), and names the owner adds in Settings (for a reverse proxy or
 // a custom domain).
 //
@@ -109,6 +111,9 @@ func (hp *hostPolicy) allowed(host string) bool {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == zagentHost || lanName.holdsName(host) || httpsNames.allows(host) {
 		return true
 	}
+	if strings.HasSuffix(host, ".ts.net") && tailnetName.is(host) {
+		return true
+	}
 	hp.mu.Lock()
 	defer hp.mu.Unlock()
 	if ip := net.ParseIP(host); ip != nil {
@@ -126,6 +131,45 @@ func (hp *hostPolicy) allowed(host string) bool {
 		}
 	}
 	return false
+}
+
+// ---- the device's Tailscale name ----
+//
+// Settings › Connectors › Tailscale shows the device's MagicDNS name
+// (<machine>.<tailnet>.ts.net); the guard accepts exactly the name
+// tailscaled reports for this device. It is asked at most every
+// tailnetNameEvery, when a request for a .ts.net name arrives.
+
+const (
+	tailnetNameEvery = 30 * time.Second
+	tailnetNameWait  = 3 * time.Second
+)
+
+var tailnetName = &tailnetNamer{lookup: func(ctx context.Context) (string, error) {
+	st, err := tsStatus(ctx)
+	return st.DNSName, err
+}}
+
+type tailnetNamer struct {
+	mu     sync.Mutex
+	name   string
+	at     time.Time
+	lookup func(ctx context.Context) (string, error)
+}
+
+func (t *tailnetNamer) is(host string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.at.IsZero() || time.Since(t.at) >= tailnetNameEvery {
+		ctx, cancel := context.WithTimeout(context.Background(), tailnetNameWait)
+		name, err := t.lookup(ctx)
+		cancel()
+		if err != nil {
+			name = ""
+		}
+		t.name, t.at = strings.TrimSuffix(strings.ToLower(name), "."), time.Now()
+	}
+	return t.name != "" && host == t.name
 }
 
 func (hp *hostPolicy) list() []string {
