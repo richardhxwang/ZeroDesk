@@ -102,6 +102,11 @@ The values in angle brackets above are placeholders. Read the real values from t
 | 4 | `package_installed` | ZeroDesk is already installed from a distribution package (`zerodesk-linux`) | Do not force it; tell the user to upgrade with the package manager |
 | 5 | `service_failed` | Installed, but the service did not start | Run `journalctl -u zerodesk -n 50` on the device and report it |
 | 6 | `cert_timeout` | Running, but HTTPS was not ready in time; an HTTP link is printed | Report the link; HTTPS usually follows within minutes |
+| 7 | `signin_failed` | Running, but no sign-in link could be made | Run `zerodesk -signin-link` on the device once; if it fails too, report its message |
+| 8 | `options_failed` | The values given (`--https`, `--claim`, keys or tokens) could not be stored for the account; ZeroDesk was not started | Report the message above the lines; do not retry with the values printed anywhere |
+| 9 | `tunnel_failed` | Running and signed in, but `cloudflared` (needed for `--cloudflare-tunnel-token`) could not be installed | Report it; the user can install it later in Settings › Connectors › Cloudflare Tunnel |
+
+`ZERODESK_STATUS=ok` comes only with exit status 0.
 
 ## Report back to the user
 

@@ -33,9 +33,9 @@ button.go,a.go{display:block;text-align:center;text-decoration:none;font:inherit
 
 // qPageText is the pages' text in en, zh and ja.
 const qPageText = `var T={
-en:{busy:"Signing in…",ok:"Signed in",add:"Add to Your devices",addNote:"zerodesk.cc keeps it in this browser, encrypted.",go:"Continue",bad:"This sign-in link has expired or was already used.",open:"Open ZeroDesk",linking:"Connecting devices…",linked:"Devices connected",linkBad:"These devices could not be connected."},
-zh:{busy:"正在登录…",ok:"已登录",add:"添加到我的设备",addNote:"设备信息以加密形式保存在本浏览器的 zerodesk.cc 中。",go:"继续",bad:"此登录链接已过期或已使用。",open:"打开 ZeroDesk",linking:"正在连接设备…",linked:"设备已连接",linkBad:"无法连接这些设备。"},
-ja:{busy:"サインインしています…",ok:"サインインしました",add:"マイデバイスに追加",addNote:"zerodesk.cc がこのブラウザに暗号化して保存します。",go:"続ける",bad:"このサインインリンクは期限切れか、すでに使用されています。",open:"ZeroDesk を開く",linking:"デバイスを接続しています…",linked:"デバイスを接続しました",linkBad:"これらのデバイスを接続できませんでした。"}};
+en:{busy:"Signing in…",ok:"Signed in",add:"Add to Your devices",addNote:"zerodesk.cc keeps it in this browser. With an account key, an encrypted copy is also saved on zerodesk.cc.",go:"Continue",bad:"This sign-in link has expired or was already used.",open:"Open ZeroDesk",linking:"Connecting devices…",linked:"Devices connected",linkBad:"These devices could not be connected."},
+zh:{busy:"正在登录…",ok:"已登录",add:"添加到我的设备",addNote:"zerodesk.cc 会把它保存在本浏览器中；创建账户密钥后，还会在 zerodesk.cc 上保存一份加密副本。",go:"继续",bad:"此登录链接已过期或已使用。",open:"打开 ZeroDesk",linking:"正在连接设备…",linked:"设备已连接",linkBad:"无法连接这些设备。"},
+ja:{busy:"サインインしています…",ok:"サインインしました",add:"マイデバイスに追加",addNote:"zerodesk.cc はこのブラウザに保存します。アカウントキーを作成すると、暗号化したコピーも zerodesk.cc に保存されます。",go:"続ける",bad:"このサインインリンクは期限切れか、すでに使用されています。",open:"ZeroDesk を開く",linking:"デバイスを接続しています…",linked:"デバイスを接続しました",linkBad:"これらのデバイスを接続できませんでした。"}};
 var L=(navigator.language||"en").toLowerCase(),t=T[L.slice(0,2)]||T.en;
 document.documentElement.lang=L.slice(0,2);
 document.querySelectorAll("[data-t]").forEach(function(e){e.textContent=t[e.getAttribute("data-t")]});

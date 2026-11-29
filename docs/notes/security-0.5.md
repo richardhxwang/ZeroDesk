@@ -26,7 +26,7 @@ Up to 0.4, every browser signed in with the same device access token, kept in a 
 
 Open ZeroDesk and connect again: type the code shown in the browser on the CardputerZero, then press OK. Or use the access token. Scripts that send the access token in the `X-ZeroDesk-Token` header keep working.
 
-Connections are still plain HTTP on your local network. HTTPS for local connections is planned.
+Since 0.5, a device can have an HTTPS address that browsers trust, also on a local network: by default a name under zerodesk.cc, or under your own domain, or from your own issuing server (Settings › General › Secure Address; see [the README](../../README.md#install) and [docs/PRIVACY.md](../PRIVACY.md)). Port 8686 then answers both HTTPS and HTTP. A browser signed in over HTTP moves to the HTTPS address with a one-time key once that address answers; if it does not (some routers block public names that point to local addresses), the page stays on HTTP. With **Off**, connections are plain HTTP: use ZeroDesk only on networks you trust.
 
 ---
 
@@ -56,4 +56,4 @@ ZeroDesk 0.5 改变了浏览器的登录方式。之前登录过的浏览器需�
 
 打开 ZeroDesk 重新连接：把浏览器上显示的连接码输入 CardputerZero，再按 OK；也可以改用访问令牌。用 `X-ZeroDesk-Token` 请求头发送访问令牌的脚本不受影响。
 
-局域网里的连接目前仍是 HTTP，局域网 HTTPS 已在计划中。
+从 0.5 起，设备可以获得浏览器信任的 HTTPS 地址，局域网里也一样：默认是 zerodesk.cc 下的名字，也可以使用自有域名或自建签发服务器（设置 › 通用 › 安全地址；见 [README](../../README.zh-CN.md#安装) 和 [docs/PRIVACY.zh-CN.md](../PRIVACY.zh-CN.md)）。此后 8686 端口同时接受 HTTPS 和 HTTP。通过 HTTP 登录的浏览器会在 HTTPS 地址能够访问后，用一次性密钥转到该地址；无法访问时（有些路由器会拦截指向内网地址的公网域名），页面继续使用 HTTP。选择「关闭」时连接使用 HTTP，请只在你信任的网络里使用 ZeroDesk。

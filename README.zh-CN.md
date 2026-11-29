@@ -176,7 +176,7 @@ zerodesk.cc 解决三个设备自己解决不了的问题：
 2. **第一次登录。** 刚装好的设备通常没有屏幕和键盘，你也不必知道它的地址或访问口令：zerodesk.cc 在你的浏览器里生成一条带认领钥匙的安装命令，设备装好后会主动报到，浏览器随即自动登录。
 3. **一个入口。** 添加过的设备会出现在 zerodesk.cc 的「你的设备」里，下次点一下即可进入。
 
-zerodesk.cc 没有账号，不收集个人信息，只经手随机设备 ID 和加密后的数据。它能看到什么、保存多久，以及如何自己核对，见 [docs/PRIVACY.zh-CN.md](docs/PRIVACY.zh-CN.md)。zerodesk.cc 暂时不可用时，已签发的证书照常有效，设备也照常可以通过 HTTP 访问。
+zerodesk.cc 没有账号，不收集个人信息。它保存设备的随机 ID、DNS 记录（也就是设备的地址）和证书；同步「你的设备」时只保存密文。它能看到什么、保存多久，以及如何自己核对，见 [docs/PRIVACY.zh-CN.md](docs/PRIVACY.zh-CN.md)。zerodesk.cc 暂时不可用时，已签发的证书照常有效，设备也照常可以通过 HTTP 访问。
 
 ### 通过 zerodesk.cc 添加设备
 
@@ -277,7 +277,7 @@ zerodesk.cc 没有账号，不收集个人信息，只经手随机设备 ID 和�
 - **创建账户密钥：** 页面显示一串账户密钥，只显示这一次，请存进密码管理器或打印出来。在另一个浏览器里选 **使用我的账户密钥**，输入它即可取回列表。
 - **添加通行密钥：** 创建账户密钥后，可以再添加一个通行密钥（passkey），以后用指纹、面容或设备密码代替输入账户密钥。
 
-列表在你的浏览器里加密后才保存到 zerodesk.cc，服务读不到其中内容。
+当前浏览器里的列表包含各设备的访问口令，以原样保存在浏览器的本地存储中，请只在你自己的浏览器配置里使用；同步到 zerodesk.cc 的副本在你的浏览器里加密后才上传，服务读不到其中内容。
 
 ### 不经过 zerodesk.cc 安装
 
@@ -398,7 +398,7 @@ CardputerZero 上的命令名是 `zerodesk-cp0`。
 
 在手机上最快的方法：在设备的启动器里打开 **ZeroDesk**，用手机相机扫屏幕上的二维码。这个二维码只能用一次，每两分钟会换一个。
 
-1. **打开地址。** 在电脑的浏览器里访问 **http://zerodesk.local**。同一个网络里有不止一台 ZeroDesk 时，只有其中一台用这个名字，其他的仍用自己的名字，比如 **http://cardputerzero.local**。启动器里的 ZeroDesk 会显示这台设备用的是哪个地址。如果打不开，就改用设备的 IP 地址（启动器里的 **IP Panel** App 会显示）：`http://<IP 地址>`。
+1. **打开地址。** 在电脑的浏览器里访问 **http://zerodesk.local**。同一个网络里有不止一台 ZeroDesk 时，只有其中一台用这个名字，其他的仍用自己的名字，比如 **http://cardputerzero.local**。页面会先跳转到设备自己的地址（例如 `http://192.168.1.23`），再开始登录，所以不会在 `zerodesk.local` 这个共用名字上登录。启动器里的 ZeroDesk 会显示这台设备用的是哪个地址。如果打不开，就改用设备的 IP 地址（启动器里的 **IP Panel** App 会显示）：`http://<IP 地址>`。
 2. **看验证码。** 浏览器会显示一个四位数验证码。
 
    ![浏览器提示在设备上确认](docs/media/pair-browser.jpg)
@@ -419,7 +419,7 @@ CardputerZero 上的命令名是 `zerodesk-cp0`。
 
 最简单的方法是在设备的终端里执行 `sudo zerodesk -signin-link`，在电脑的浏览器里打开它打印的链接。
 
-也可以打开 `http://zerodesk.local:8686`（网络里另一台 ZeroDesk 已经在用这个名字，或者页面打不开时，改用 `http://<设备名或 IP 地址>:8686`），输入访问口令。访问口令在运行 ZeroDesk 的那个账户的 `~/.config/zerodesk/token` 里，在设备上以该账户执行：
+也可以打开 `http://zerodesk.local:8686`，它会跳转到设备自己的地址（网络里另一台 ZeroDesk 已经在用这个名字，或者页面打不开时，改用 `http://<设备名或 IP 地址>:8686`），输入访问口令。访问口令在运行 ZeroDesk 的那个账户的 `~/.config/zerodesk/token` 里，在设备上以该账户执行：
 
 ```bash
 cat ~/.config/zerodesk/token
@@ -454,7 +454,7 @@ Linux 设备没有自己的屏幕来确认验证码，所以不提供四位数�
 
 ## 连接器
 
-**设置 → 连接器** 把 ZeroDesk 和它替你使用的服务连起来。安装软件时会要求输入设备账户的密码（就是你用 `sudo` 时输入的那个）；软件包从厂商的官方软件源下载，签名密钥先与厂商公布的指纹核对。密钥和令牌保存在设备上权限为 0600 的文件里，不会出现在命令行、日志或浏览器里。
+**设置 → 连接器** 把 ZeroDesk 和它替你使用的服务连起来。安装软件时会要求输入设备账户的密码（就是你用 `sudo` 时输入的那个）；软件包从厂商的官方软件源下载，签名密钥先与厂商公布的指纹核对。密钥和令牌保存在设备上权限为 0600 的文件里，不会写进日志或发到浏览器；ZeroDesk 把它们交给其他程序时，通过环境变量或标准输入传递。安装时用参数（`--tailscale-authkey`、`--cloudflare-tunnel-token`、`--cloudflare-dns-token`、`--claim`）提供的值例外：它们出现在你粘贴的那一条命令里，安装程序只读取一次就移入 0600 文件，但这条命令会留在终端的历史记录中。用完后可以从历史记录里删除，例如在 bash 中用 `history` 找到那一行的编号，再执行 `history -d <编号>`；也可以改在 **设置 → 连接器** 里粘贴。
 
 ### 1Password
 
@@ -462,7 +462,7 @@ ZeroDesk 把设备的访问口令存在 1Password 里，不用再去设备上查
 
 1. 在每台设备上打开 **设置 → 连接器**。如果没有 1Password CLI，点 **安装**（从 1Password 官方软件源安装：Debian、Ubuntu、Raspberry Pi OS、Fedora、RHEL、openSUSE；其他系统点 **下载** 打开 1Password 的下载页面）。
 2. 粘贴一个 [1Password 服务账号](https://developer.1password.com/docs/service-accounts/) 令牌，点 **连接**，选一个该服务账号可以写入的保险库。
-3. 设备会把自己的访问口令存进这个保险库，是一个名为 `ZeroDesk — <主机名>` 的登录项目，带 `zerodesk` 标签和设备的地址。选 **全部退出** 后会把新口令存进去。
+3. 设备会把自己的访问口令存进这个保险库，是一个名为 `ZeroDesk — <主机名>` 的登录项目，带 `zerodesk` 标签和一个按设备 ID 区分的标签（同名的两台设备不会互相覆盖），并保存设备能被访问的地址（HTTPS 地址，以及局域网的 IPv4 和 IPv6 地址）；地址变化时会自动更新。选 **全部退出** 后会把新口令存进去。
 4. 在你正在用的桌面上，**设置 → 设备 → 1Password → 显示设备** 会列出保险库里的设备。点 **连接** 时由设备自己从 1Password 读取访问口令，口令不会到达浏览器。
 
 登录页面也可以配合 1Password 浏览器扩展使用，由它从这个项目填入访问口令。
@@ -478,7 +478,7 @@ ZeroDesk 把设备的访问口令存在 1Password 里，不用再去设备上查
 - 点 **登录**，再点出现的 **登录链接**，在电脑的浏览器里登录 Tailscale。页面显示 **等待在浏览器中完成登录**，登录后自动更新；
 - 在 **身份验证密钥** 里粘贴密钥，点 **登录**。
 
-连上后，卡片里显示 Tailnet 名称、设备的 `100.x.y.z` 地址和 MagicDNS 名称，用这个地址就能从任何地方打开 ZeroDesk。使用 zerodesk.cc 的 HTTPS 地址时，这个地址也会得到一个 HTTPS 名字，例如 `https://100-64-1-2.k3x9m2q7p4ab.zerodesk.cc:8686`。
+卡片里分两行显示 **账户**（是否已登录）和 **连接**（已连接、正在启动或已停止）；连接已停止时点 **连接** 即可恢复。连上后，卡片里还显示 Tailnet 名称、设备的 `100.x.y.z` 地址和 MagicDNS 名称，用这个地址就能从任何地方打开 ZeroDesk。使用 zerodesk.cc 的 HTTPS 地址时，这个地址也会得到一个 HTTPS 名字，例如 `https://100-64-1-2.k3x9m2q7p4ab.zerodesk.cc:8686`。
 
 ### 端口转发
 
@@ -593,6 +593,8 @@ Linux 设备：用安装命令安装的，再执行一次安装命令即可（�
 
 ## 卸载
 
+使用 zerodesk.cc、自有域名或自建签发服务器的 HTTPS 地址时，请在卸载**之前**执行 `sudo zerodesk -https off`。它会请正在运行的 ZeroDesk 删除这台设备的名字和 DNS 记录，并说明结果；暂时无法删除时会列出剩下的内容并以状态 3 退出，ZeroDesk 运行期间会继续重试最长 7 天。不执行的话，zerodesk.cc 上的记录会在设备 180 天没有联系后自动删除。
+
 CardputerZero：
 
 ```bash
@@ -604,7 +606,7 @@ Linux 设备：
 - 用安装命令或 `.tar.gz` 安装的：`sudo /usr/local/lib/zerodesk/uninstall.sh`
 - 用安装包安装的：用包管理器卸载 `zerodesk-linux`，例如 `sudo apt remove zerodesk-linux`、`sudo dnf remove zerodesk-linux`。
 
-如果还想删除访问口令、证书、已连接的设备和 App 数据，以运行 ZeroDesk 的账户执行：`rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`。使用 zerodesk.cc 的 HTTPS 地址时，卸载前先执行 `sudo zerodesk -https off`，设备在 zerodesk.cc 的名字和 DNS 记录会立即删除；不执行的话，它们会在 180 天没有联系后自动删除。
+如果还想删除访问口令、证书、已连接的设备和 App 数据，以运行 ZeroDesk 的账户执行：`rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`。
 
 ## 开发者
 

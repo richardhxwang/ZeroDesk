@@ -176,7 +176,7 @@ zerodesk.cc solves three things a device cannot solve on its own:
 2. **The first sign-in.** A new device often has no screen or keyboard, and you need neither its address nor its access token: zerodesk.cc makes an install command with a claim key in your browser, the device reports back once it is installed, and your browser signs in.
 3. **One place to start.** Devices you add appear in **Your devices** on zerodesk.cc; open one with a click next time.
 
-zerodesk.cc has no accounts and collects no personal information. It handles random device IDs and encrypted data only. What it sees, how long it keeps it and how to check this yourself: [docs/PRIVACY.md](docs/PRIVACY.md). If zerodesk.cc is down, certificates already issued keep working and devices stay reachable over HTTP.
+zerodesk.cc has no accounts and collects no personal information. It keeps each device's random ID, its DNS records (that is, its addresses) and its certificate; for a synced "Your devices" list it keeps only ciphertext. What it sees, how long it keeps it and how to check this yourself: [docs/PRIVACY.md](docs/PRIVACY.md). If zerodesk.cc is down, certificates already issued keep working and devices stay reachable over HTTP.
 
 ### Add a device through zerodesk.cc
 
@@ -277,7 +277,7 @@ The list is kept in this browser only. To use it in other browsers, open **Accou
 - **Create an account key:** the page shows the key once. Save it in your password manager or print it. In another browser, choose **Use my account key** and enter it to get the list back.
 - **Add a passkey:** after creating an account key you can add a passkey, and use your fingerprint, face or device password instead of typing the key.
 
-The list is encrypted in your browser before it is saved on zerodesk.cc; the service cannot read it.
+The list in this browser holds the devices' access tokens as they are, in the browser's local storage, so use it only in your own browser profile. The copy synced to zerodesk.cc is encrypted in your browser before upload; the service cannot read it.
 
 ### Install without zerodesk.cc
 
@@ -398,7 +398,7 @@ Without a sign-in code from zerodesk.cc, you can sign in directly on the same ne
 
 On a phone, the quickest way: open **ZeroDesk** in the device's launcher and scan the code on its screen with your phone's camera. The code works once and changes every two minutes.
 
-1. **Open the address.** In the browser on your computer, go to **http://zerodesk.local**. With more than one ZeroDesk on the network, only one of them has that name; the others keep their own, such as **http://cardputerzero.local**. The ZeroDesk entry in the launcher shows which address this device has. If that page does not open, use the device's IP address instead (the launcher's **IP Panel** app shows it): `http://<ip-address>`.
+1. **Open the address.** In the browser on your computer, go to **http://zerodesk.local**. With more than one ZeroDesk on the network, only one of them has that name; the others keep their own, such as **http://cardputerzero.local**. The page first moves to the device's own address (for example `http://192.168.1.23`) and signs in there, never on the shared name `zerodesk.local`. The ZeroDesk entry in the launcher shows which address this device has. If that page does not open, use the device's IP address instead (the launcher's **IP Panel** app shows it): `http://<ip-address>`.
 2. **Read the code.** The browser shows a four-digit code.
 
    ![The browser asks to confirm on the device](docs/media/pair-browser.jpg)
@@ -419,7 +419,7 @@ Signed in before 0.5? Connect again once: [docs/notes/security-0.5.md](docs/note
 
 The simplest way: run `sudo zerodesk -signin-link` in the device's terminal and open the link it prints in your computer's browser.
 
-Or open `http://zerodesk.local:8686` (if another ZeroDesk on the network already has that name, or the page does not open: `http://<device-name-or-address>:8686`) and enter the access token. It is in `~/.config/zerodesk/token` of the account ZeroDesk runs as; on the device, as that account, run:
+Or open `http://zerodesk.local:8686`, which moves to the device's own address (if another ZeroDesk on the network already has that name, or the page does not open: `http://<device-name-or-address>:8686`) and enter the access token. It is in `~/.config/zerodesk/token` of the account ZeroDesk runs as; on the device, as that account, run:
 
 ```bash
 cat ~/.config/zerodesk/token
@@ -454,7 +454,7 @@ A plain `http://` address outside your local network, Tailscale or this device i
 
 ## Connectors
 
-**Settings → Connectors** links ZeroDesk to services it uses for you. Installing software asks for the device account's password (the one you use with `sudo`); packages come from each vendor's own repository, and the signing key is checked against the vendor's published fingerprint first. Keys and tokens are kept on the device in files readable by its account alone (mode 0600), and never appear on a command line, in a log or in the browser.
+**Settings → Connectors** links ZeroDesk to services it uses for you. Installing software asks for the device account's password (the one you use with `sudo`); packages come from each vendor's own repository, and the signing key is checked against the vendor's published fingerprint first. Keys and tokens are kept on the device in files readable by its account alone (mode 0600), never logged or sent to the browser; ZeroDesk hands them to other programs through their environment or input. Values given as install options (`--tailscale-authkey`, `--cloudflare-tunnel-token`, `--cloudflare-dns-token`, `--claim`) are the exception: they are in the one command you paste, which the installer reads once and moves into 0600 files, but the command stays in your terminal's history. Clear it afterwards (in bash, find its number with `history`, then run `history -d <number>`), or paste the values in **Settings → Connectors** instead.
 
 ### 1Password
 
@@ -462,7 +462,7 @@ ZeroDesk keeps device access tokens in 1Password, so you never have to look one 
 
 1. On each device, open **Settings → Connectors**. If the 1Password CLI is missing, click **Install** (from 1Password's own package repository: Debian, Ubuntu, Raspberry Pi OS, Fedora, RHEL, openSUSE; elsewhere **Download** opens 1Password's download page).
 2. Paste a [1Password service account](https://developer.1password.com/docs/service-accounts/) token, click **Connect** and choose a vault the service account can write to.
-3. The device saves its access token in that vault as a Login item, `ZeroDesk — <hostname>`, tagged `zerodesk`, with its addresses. **Sign Out All** saves the new token there.
+3. The device saves its access token in that vault as a Login item, `ZeroDesk — <hostname>`, tagged `zerodesk` and with a tag for its device ID (so two devices with the same name never overwrite each other), with the addresses it can be reached at (its HTTPS addresses, and its local IPv4 and IPv6 addresses); they are updated when they change. **Sign Out All** saves the new token there.
 4. On the desktop you use, **Settings → Devices → 1Password → Show Devices** lists the devices in the vault. **Connect** reads the token from 1Password on the device itself; it never reaches your browser.
 
 The sign-in page also works with the 1Password browser extension, which can fill in the token from that item.
@@ -478,7 +478,7 @@ Makes a device reachable from any network without opening a port. Your computer 
 - click **Sign In**, then the **Sign-in link** that appears, and sign in to Tailscale in your computer's browser. The card shows **Waiting for sign-in in the browser** and updates by itself; or
 - paste a key under **Auth key** and click **Sign In**.
 
-When connected, the card shows the tailnet, the device's `100.x.y.z` address and its MagicDNS name; use that address to open ZeroDesk from anywhere. With zerodesk.cc's HTTPS addresses, it also gets an HTTPS name, for example `https://100-64-1-2.k3x9m2q7p4ab.zerodesk.cc:8686`.
+The card shows **Account** (signed in or not) and **Connection** (Connected, Starting or Stopped) on separate rows; when it is stopped, click **Connect** to bring it back. When connected, it also shows the tailnet, the device's `100.x.y.z` address and its MagicDNS name; use that address to open ZeroDesk from anywhere. With zerodesk.cc's HTTPS addresses, it also gets an HTTPS name, for example `https://100-64-1-2.k3x9m2q7p4ab.zerodesk.cc:8686`.
 
 ### Port forwarding
 
@@ -593,6 +593,8 @@ On a Linux device installed with the install command, run the install command ag
 
 ## Uninstall
 
+With an HTTPS address from zerodesk.cc, your own domain or your own issuing server, run `sudo zerodesk -https off` **before** uninstalling. It asks the running ZeroDesk to remove this device's names and DNS records and says how that went; if something cannot be removed yet, it lists what is left and exits with status 3, and ZeroDesk keeps retrying for up to 7 days while it runs. Without it, zerodesk.cc removes the records once the device has been out of contact for 180 days.
+
 CardputerZero:
 
 ```bash
@@ -604,7 +606,7 @@ Linux device:
 - Installed with the install command or a `.tar.gz`: `sudo /usr/local/lib/zerodesk/uninstall.sh`
 - Installed from a package: remove `zerodesk-linux` with your package manager, for example `sudo apt remove zerodesk-linux` or `sudo dnf remove zerodesk-linux`.
 
-To also remove the access token, certificate, connected devices and app data, run as the account ZeroDesk runs as: `rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`. With zerodesk.cc's HTTPS addresses, run `sudo zerodesk -https off` before uninstalling to remove the device's name and DNS records at once; otherwise they are removed after 180 days without contact.
+To also remove the access token, certificate, connected devices and app data, run as the account ZeroDesk runs as: `rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`. 
 
 ## For developers
 
