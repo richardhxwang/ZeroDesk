@@ -138,7 +138,7 @@ This page uses two words for two kinds of machine:
 
 Devices:
 
-- **Linux device:** a 64-bit x86 or ARM machine with systemd or OpenRC (Debian, Ubuntu, Fedora, openSUSE, Arch, Alpine and others). A graphical desktop is optional. Linux devices are new in 0.5.0, which is a pre-release (0.5.0-beta) for now; [Tested systems](#tested-systems) lists what has been tested and what has not yet.
+- **Linux device:** a 64-bit x86 or ARM machine with systemd or OpenRC (Debian, Ubuntu, Fedora, openSUSE, Arch, Alpine and others). A graphical desktop is optional. To open the device's desktop apps from **Apps**, it needs a graphical session and `gio` or `gtk-launch`; most desktop installs have them, and on a minimal Debian or Ubuntu, for example, `sudo apt install libglib2.0-bin` adds `gio`. Without either, opening an app says the device has no desktop launcher. Linux devices are new in 0.5.0, which is a pre-release (0.5.0-beta) for now; [Tested systems](#tested-systems) lists what has been tested and what has not yet.
 - **CardputerZero:** its standard system (the image with the APPLaunch launcher, Debian 13); see [CardputerZero](#cardputerzero).
 - **Network:** the device and the computer on the same network; or, for a device elsewhere, a cloud server's internet address, or Tailscale, port forwarding or Cloudflare Tunnel from [Connectors](#connectors).
 

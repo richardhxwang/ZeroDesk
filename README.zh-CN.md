@@ -138,7 +138,7 @@ ZeroDesk 运行在 Linux 电脑、云服务器（VPS）和树莓派上，也运�
 
 设备的要求：
 
-- **Linux 设备：** 64 位 x86 或 ARM，使用 systemd 或 OpenRC 的发行版（Debian、Ubuntu、Fedora、openSUSE、Arch、Alpine 等）。不一定要有图形桌面。0.5.0 起支持 Linux 设备，目前是预发布版（0.5.0-beta）；哪些已经测试、哪些尚未测试，见[已测试的系统](#已测试的系统)。
+- **Linux 设备：** 64 位 x86 或 ARM，使用 systemd 或 OpenRC 的发行版（Debian、Ubuntu、Fedora、openSUSE、Arch、Alpine 等）。不一定要有图形桌面。要在 **应用** 里打开设备上的桌面 App，设备需要有图形会话，以及 `gio` 或 `gtk-launch`；大多数装了桌面的系统已经自带，最小化安装的 Debian 或 Ubuntu 可以执行例如 `sudo apt install libglib2.0-bin` 来装上 `gio`。两者都没有时，打开 App 会提示设备没有桌面启动器。0.5.0 起支持 Linux 设备，目前是预发布版（0.5.0-beta）；哪些已经测试、哪些尚未测试，见[已测试的系统](#已测试的系统)。
 - **CardputerZero：** 标准系统（带 APPLaunch 启动器的 Debian 13 镜像），见 [CardputerZero](#cardputerzero)。
 - **网络：** 设备和电脑在同一个网络里；或者设备在别处时，使用云服务器的公网地址，或[连接器](#连接器)里的 Tailscale、端口转发或 Cloudflare Tunnel。
 
