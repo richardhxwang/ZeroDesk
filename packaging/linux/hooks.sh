@@ -556,13 +556,15 @@ zd_validate_options() {
 # folders are the user's, so root writing there could be led by a link the
 # user planted to any file on the system. `sh -c ZD_STORE_SH sh <cfg> <file>`
 # writes standard input to <file> (under <cfg>, ~/.config/zerodesk) through
-# a private temporary file and a rename; refuses links and other non-folders
-# on the way and a <file> that is not a regular file.
+# a private temporary file and a rename; refuses anything on the way that is
+# not a folder (a link to one is the user's own business: ~/.config often is
+# one) and a <file> that is a link or not a regular file.
 ZD_STORE_SH='umask 077
 cfg=$1 f=$2
 dir() {
-	if [ -L "$1" ] || { [ -e "$1" ] && [ ! -d "$1" ]; }; then echo "zerodesk: $1 is not a folder" >&2; exit 1; fi
-	[ -d "$1" ] || mkdir -m 0700 "$1" || exit 1
+	[ -d "$1" ] && return 0
+	if [ -e "$1" ] || [ -L "$1" ]; then echo "zerodesk: $1 is not a folder" >&2; exit 1; fi
+	mkdir -m 0700 "$1" || exit 1
 }
 dir "${cfg%/*}"; dir "$cfg"; dir "${f%/*}"
 chmod 0700 "$cfg" "${f%/*}" || exit 1

@@ -392,13 +392,17 @@ run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_setup insta
 check "options: written by the user (runuser), through a private temp file: a planted claim.json.tmp link leads nowhere" \
 	eval 'rc_is 0 && has "$R/calls" "runuser -u alice -- env HOME=/home/alice /bin/sh -c" && [ "$(cat "$R/victim")" = victim ] && [ "$(ls -l "$R/victim" | cut -c1-10)" = "-rw-r--r--" ] && has "$cfg/https/claim.json" "$SECRET_CLAIM"'
 newroot
-cfg=$R/home/alice/.config/zerodesk
-mkdir -p "$cfg" "$R/elsewhere"; chmod 0755 "$R/elsewhere"
-ln -s "$R/elsewhere" "$cfg/https"
+mkdir -p "$R/home/alice/.config/zerodesk"; : > "$R/home/alice/.config/zerodesk/https"
+printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_setup install"
+check "options: https/ is not a folder: refused, not started (rc 4)" \
+	eval 'rc_is 4 && has "$R/out" "not a folder" && hasnt "$R/calls" "systemctl start"'
+newroot
+mkdir -p "$R/home/alice/dotfiles/config"; ln -s "$R/home/alice/dotfiles/config" "$R/home/alice/.config"
 printf 'https=off\n' > "$R/opts"
 run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_setup install"
-check "options: https/ is a link: refused, nothing written or chmod-ed there, not started (rc 4)" \
-	eval 'rc_is 4 && [ -z "$(ls "$R/elsewhere")" ] && [ "$(ls -ld "$R/elsewhere" | cut -c1-10)" = "drwxr-xr-x" ] && has "$R/out" "not a folder" && hasnt "$R/calls" "systemctl start"'
+check "options: a ~/.config that links to the user's own folder is fine" \
+	eval 'rc_is 0 && has "$R/home/alice/dotfiles/config/zerodesk/https/settings.json" "{\"mode\":\"off\"}"'
 newroot
 cfg=$R/home/alice/.config/zerodesk
 mkdir -p "$cfg/connectors"; echo x > "$R/victim"
