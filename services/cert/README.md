@@ -180,9 +180,22 @@ sudo systemctl restart zerodesk     # on a CardputerZero: zerodesk-cp0
 Without it the device receives the staging chain, refuses to load it and
 asks for it again at its next check, so it stays on HTTP.
 
+The device's test variables are `ZERODESK_ACME_DIRECTORY`,
+`ZERODESK_CERT_SERVER` (in ZeroDesk mode, the issuing service to register
+with instead of zerodesk.cc) and `ZERODESK_ENTRY_PAGE` (in ZeroDesk mode, the
+page a sign-in returns to). Set them only in the service's environment, as
+above. The service records them in `~/.config/zerodesk/https/testbed.json`
+when it starts, and `zerodesk -signin-code`, `-signin-link`, `-claim`,
+`-https` and the CardputerZero screen take them from there once the service
+has run with them, so the installer and commands run by hand need nothing
+extra. A variable set in a command's own environment wins over the recorded
+one.
+
 Switch `CERT_ACME_DIRECTORY` to `production` once a staging certificate
 works, and remove that line from the test devices (`sudo systemctl edit
-zerodesk`, then restart). Each directory gets its own account file.
+zerodesk`, then restart). At that start the service writes `testbed.json`
+again, or deletes it when none of these variables is set. Each directory
+gets its own account file.
 
 ## Let's Encrypt limits
 
