@@ -18,7 +18,10 @@ type Device struct {
 	LastSeen     time.Time `json:"last_seen"`
 	LastCert     time.Time `json:"last_cert,omitempty"` // when the newest certificate was issued
 	NotAfter     time.Time `json:"not_after,omitempty"` // expiry of the newest certificate
-	Records      []Record  `json:"records,omitempty"`   // A/AAAA records last written for this device
+	// The CA directory that issued the certificate LastCert and NotAfter
+	// describe. Empty for records written before it was kept.
+	LastCertCA string   `json:"last_cert_ca,omitempty"`
+	Records    []Record `json:"records,omitempty"` // A/AAAA records last written for this device
 	// The newest chain the CA returned (public, like every certificate in
 	// the CT logs) and the CA directory it came from. It is handed out
 	// again when the same key asks for the same names, so a response lost

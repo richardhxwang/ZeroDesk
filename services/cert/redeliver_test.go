@@ -42,10 +42,89 @@ func TestCertificateRedeliveredToSameKey(t *testing.T) {
 	if r := e.do("POST", "/v1/devices/"+id+"/certificate", secret, "", map[string]string{"csr": csr}); r.status != 429 {
 		t.Fatalf("other names: %d %s", r.status, r.body)
 	}
-	// A different CA (staging to production) never re-delivers.
+	// A different CA (staging to production) never re-delivers: it
+	// issues a new chain.
 	e.srv.IssuerID = "https://other.example/directory"
-	if r := e.certFor(id, secret, key); r.status != 429 {
+	r := e.certFor(id, secret, key)
+	if r.status != 200 {
 		t.Fatalf("other CA: %d %s", r.status, r.body)
+	}
+	if r.json(t)["certificate"] == first.json(t)["certificate"] {
+		t.Fatal("other CA re-delivered the old chain")
+	}
+	if n := e.issuer.callCount(); n != 2 {
+		t.Fatalf("CA called %d times, want 2", n)
+	}
+}
+
+// After the service moves from the staging directory to production, a
+// device holding a staging certificate gets a production one at once
+// instead of waiting out the 7-day rule; after that the rule applies to
+// the production certificate.
+func TestStagingCertificateReplacedAfterSwitch(t *testing.T) {
+	e := newEnv(t)
+	e.srv.IssuerID = letsEncryptStaging
+	id, secret := e.register("198.51.100.1")
+	if r := e.requestCertWith(id, secret, p256(t)); r.status != 200 {
+		t.Fatalf("staging: %d %s", r.status, r.body)
+	}
+	e.clock.Add(time.Hour)
+	if r := e.requestCertWith(id, secret, p256(t)); r.status != 429 {
+		t.Fatalf("second staging: %d %s", r.status, r.body)
+	}
+
+	e.srv.IssuerID = letsEncryptProduction
+	// One request per device at a time still holds.
+	e.issuer.setDelay(300 * time.Millisecond)
+	done := make(chan resp, 1)
+	go func() { done <- e.requestCertWith(id, secret, p256(t)) }()
+	time.Sleep(100 * time.Millisecond)
+	if r := e.requestCertWith(id, secret, p256(t)); r.status != 429 {
+		t.Fatalf("concurrent production: %d %s", r.status, r.body)
+	}
+	if r := <-done; r.status != 200 {
+		t.Fatalf("production after the switch: %d %s", r.status, r.body)
+	}
+	e.issuer.setDelay(0)
+	if n := e.issuer.callCount(); n != 2 {
+		t.Fatalf("CA called %d times, want 2", n)
+	}
+	d, err := e.srv.Store.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.LastCertCA != letsEncryptProduction {
+		t.Fatalf("last_cert_ca = %q", d.LastCertCA)
+	}
+	// The production certificate is held to the 7-day rule.
+	if r := e.requestCertWith(id, secret, p256(t)); r.status != 429 {
+		t.Fatalf("second production: %d %s", r.status, r.body)
+	}
+}
+
+// Records written before last_cert_ca was kept: the chain's directory
+// stands in for it; a record naming no directory gets one certificate.
+func TestReissueRuleForOlderRecords(t *testing.T) {
+	e := newEnv(t)
+	e.srv.IssuerID = letsEncryptProduction
+	id, secret := e.register("198.51.100.1")
+	if r := e.requestCertWith(id, secret, p256(t)); r.status != 200 {
+		t.Fatalf("first: %d %s", r.status, r.body)
+	}
+	if _, err := e.srv.Store.Update(id, func(d *Device) { d.LastCertCA = "" }); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.requestCertWith(id, secret, p256(t)); r.status != 429 {
+		t.Fatalf("chain from this CA: %d %s", r.status, r.body)
+	}
+	if _, err := e.srv.Store.Update(id, func(d *Device) { d.LastCertCA, d.Chain, d.ChainCA = "", "", "" }); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.requestCertWith(id, secret, p256(t)); r.status != 200 {
+		t.Fatalf("no directory recorded: %d %s", r.status, r.body)
+	}
+	if r := e.requestCertWith(id, secret, p256(t)); r.status != 429 {
+		t.Fatalf("after that one: %d %s", r.status, r.body)
 	}
 }
 
