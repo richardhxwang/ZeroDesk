@@ -206,22 +206,65 @@ type httpsView struct {
 	NotAfter    time.Time         `json:"not_after"`
 	CodeService string            `json:"-"` // where codes are posted, "" for none
 	Entry       string            `json:"entry"`
+	CertProblem string            `json:"-"` // why cert.pem is not served (diskCert)
 }
 
-func loadLeaf(dir string) *x509.Certificate {
-	b, err := os.ReadFile(filepath.Join(dir, "cert.pem"))
+// diskCert is cert.pem with key.pem, checked the way the listener would
+// serve them. The status, the renewal and the listener all use it, so a
+// certificate that cannot be served is never reported as ready.
+type diskCert struct {
+	pair    *tls.Certificate // nil: nothing that can be served
+	problem string           // why cert.pem cannot be used, "" when there is none or it is fine
+}
+
+func (d diskCert) leaf() *x509.Certificate {
+	if d.pair == nil {
+		return nil
+	}
+	return d.pair.Leaf
+}
+
+// acceptTestCerts: a test bed that expects certificates from a CA's
+// staging environment, which browsers do not trust.
+func acceptTestCerts() bool { return os.Getenv("ZERODESK_ACME_DIRECTORY") == "staging" }
+
+// testCertificate reports a chain from a CA's test environment (Let's
+// Encrypt staging names its CAs "(STAGING) …").
+func testCertificate(certs [][]byte) bool {
+	for _, der := range certs {
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			continue
+		}
+		if strings.HasPrefix(c.Issuer.CommonName, "(STAGING)") || strings.HasPrefix(c.Subject.CommonName, "(STAGING)") {
+			return true
+		}
+	}
+	return false
+}
+
+func loadDiskCert(dir string) diskCert {
+	certPEM, err := os.ReadFile(filepath.Join(dir, "cert.pem"))
 	if err != nil {
-		return nil
+		return diskCert{}
 	}
-	block, _ := pem.Decode(b)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return nil
-	}
-	leaf, err := x509.ParseCertificate(block.Bytes)
+	keyPEM, err := os.ReadFile(filepath.Join(dir, "key.pem"))
 	if err != nil {
-		return nil
+		return diskCert{problem: "cert.pem has no key.pem"}
 	}
-	return leaf
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return diskCert{problem: "cert.pem does not match key.pem"}
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return diskCert{problem: "cert.pem is damaged"}
+	}
+	pair.Leaf = leaf
+	if testCertificate(pair.Certificate) && !acceptTestCerts() {
+		return diskCert{problem: "the certificate is from the issuing service's test environment, which browsers do not trust"}
+	}
+	return diskCert{pair: &pair}
 }
 
 // preferredHost: the apex when the device is public, else the name of the
@@ -251,7 +294,9 @@ func loadHTTPSView(dir string, now time.Time) httpsView {
 	}
 	v.ID, v.Domain, v.Names, v.Public, v.Reachable, v.Port = id.ID, rep.Domain, rep.Names, rep.Public, rep.Reachable, rep.Port
 	v.Host = preferredHost(rep)
-	leaf := loadLeaf(dir)
+	dc := loadDiskCert(dir)
+	leaf := dc.leaf()
+	v.CertProblem = dc.problem
 	if leaf != nil {
 		v.NotAfter = leaf.NotAfter
 	}
@@ -336,13 +381,20 @@ func checkChain(chainPEM, keyPEM []byte, names []string) (tls.Certificate, error
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	for _, n := range names {
-		if err := leaf.VerifyHostname(strings.Replace(n, "*.", "x.", 1)); err != nil {
-			return tls.Certificate{}, fmt.Errorf("the certificate does not cover %s", n)
-		}
+	if err := checkNames(leaf, names); err != nil {
+		return tls.Certificate{}, err
 	}
 	pair.Leaf = leaf
 	return pair, nil
+}
+
+func checkNames(leaf *x509.Certificate, names []string) error {
+	for _, n := range names {
+		if err := leaf.VerifyHostname(strings.Replace(n, "*.", "x.", 1)); err != nil {
+			return fmt.Errorf("the certificate does not cover %s", n)
+		}
+	}
+	return nil
 }
 
 // ---- the manager ----
@@ -415,18 +467,12 @@ func (m *httpsManager) loadCert() {
 		domain = rep.Domain
 	}
 	httpsNames.set(id.ID, domain)
-	certPEM, err1 := os.ReadFile(filepath.Join(m.dir, "cert.pem"))
-	keyPEM, err2 := os.ReadFile(filepath.Join(m.dir, "key.pem"))
-	if err1 != nil || err2 != nil || domain == "" {
+	dc := loadDiskCert(m.dir)
+	if dc.pair == nil || domain == "" || checkNames(dc.pair.Leaf, certNames(id.ID, domain)) != nil {
 		m.cert.Store(nil)
 		return
 	}
-	pair, err := checkChain(certPEM, keyPEM, certNames(id.ID, domain))
-	if err != nil {
-		m.cert.Store(nil)
-		return
-	}
-	m.cert.Store(&pair)
+	m.cert.Store(dc.pair)
 }
 
 // getCertificate serves the current certificate; renewals replace it
@@ -623,7 +669,7 @@ func (m *httpsManager) stepService(ctx context.Context, set httpsSettings, now t
 // ensureCert asks for a certificate when needCert says so, through issue.
 func (m *httpsManager) ensureCert(now time.Time, id, domain string, issue func(csrPEM string) ([]byte, error)) error {
 	want := certNames(id, domain)
-	if !needCert(loadLeaf(m.dir), want, now) {
+	if !needCert(loadDiskCert(m.dir).leaf(), want, now) {
 		if m.cert.Load() == nil {
 			m.changed()
 		}
@@ -855,6 +901,8 @@ func (m *httpsManager) status() httpsStatus {
 		st.State, st.Error = "error", set.Problem
 	case st.Ready:
 		st.State = "ready"
+	case st.Error == "" && st.CertProblem != "":
+		st.State, st.Error = "error", st.CertProblem
 	case st.Error != "":
 		st.State = "error"
 	default:
