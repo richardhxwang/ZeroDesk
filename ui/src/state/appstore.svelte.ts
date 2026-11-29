@@ -68,8 +68,20 @@ export const store_state = $state({
 	apps: [] as StoreApp[],
 	tasks: {} as Record<string, StoreTask>,
 	/** an install that failed, shown as an alert by the App Store window */
-	alert: null as { title: string; message: string; job?: string } | null,
+	alert: null as StoreAlert | null,
 });
+
+export type StoreAlert = { title: string; message: string; job?: string };
+
+/** failures after the one shown, each shown in turn once the one before is read */
+const alerts: StoreAlert[] = [];
+
+/** Show a failure, or keep it until the alert before it has been read. */
+export function show_alert(a: StoreAlert) {
+	if (a.job && (store_state.alert?.job === a.job || alerts.some((x) => x.job === a.job))) return;
+	if (store_state.alert) alerts.push(a);
+	else store_state.alert = a;
+}
 
 /** apps asking for the password, before the device has the job */
 const asking = new Set<string>();
@@ -98,9 +110,9 @@ function apply(jobs: Job[]) {
 				const key = j.action === 'uninstall' ? 'store.uninstalled_note' : j.action === 'update' ? 'store.updated_note' : 'store.installed_note';
 				notify('appstore', j.name, t(key, { name: j.name }));
 			}
-			if (j.state === 'failed' && !store_state.alert) {
+			if (j.state === 'failed') {
 				const key = j.action === 'uninstall' ? 'store.uninstall_failed_title' : 'store.failed_title';
-				store_state.alert = { title: t(key, { name: j.name }), message: j.error || t('store.failed'), job: j.id };
+				show_alert({ title: t(key, { name: j.name }), message: j.error || t('store.failed'), job: j.id });
 			}
 		}
 	}
@@ -128,10 +140,10 @@ export async function watch_jobs() {
 	if (busy()) timer = setTimeout(watch_jobs, 1000);
 }
 
-/** The alert of a failed job was read: the device can forget the job. */
+/** The alert of a failed job was read: the device can forget the job, and the next failure shows. */
 export function dismiss_alert() {
 	const job = store_state.alert?.job;
-	store_state.alert = null;
+	store_state.alert = alerts.shift() ?? null;
 	if (job) api(`/api/store/jobs/${job}`, { method: 'DELETE' }).catch(() => {});
 }
 
@@ -148,7 +160,7 @@ export async function enqueue(app: StoreApp, name: string, action: StoreAction =
 			{ title: t('admin.install_title'), action: t('admin.install_ok'), app: { name, icon: app.icon }, source: 'App Store', short: t(action === 'update' ? 'store.update' : 'phone.install') },
 		);
 	} catch (e) {
-		if (!(e instanceof Cancelled)) store_state.alert = { title: t('store.failed_title', { name }), message: (e as Error).message };
+		if (!(e instanceof Cancelled)) show_alert({ title: t('store.failed_title', { name }), message: (e as Error).message });
 		delete store_state.tasks[app.id];
 		return;
 	} finally {

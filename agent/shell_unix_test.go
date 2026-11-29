@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -44,6 +45,34 @@ func TestTerminalShellWithoutSHELLOrBash(t *testing.T) {
 	t.Setenv("SHELL", ash)
 	if got := terminalShell(); got != ash {
 		t.Fatalf("terminalShell = %q, want $SHELL", got)
+	}
+}
+
+// Settings names the shell the Terminal really starts when zsh is not
+// chosen: ash on Alpine, not "bash".
+func TestShellAnswerNamesTheLoginShell(t *testing.T) {
+	home := t.TempDir()
+	old := shellHome
+	shellHome = func() string { return home }
+	t.Cleanup(func() { shellHome = old })
+	fakeBin(t, nil)
+	oldBash := bashPath
+	t.Cleanup(func() { bashPath = oldBash })
+	bashPath = filepath.Join(t.TempDir(), "no-bash")
+	ash := filepath.Join(t.TempDir(), "ash")
+	writeFile(t, ash, "#!/bin/sh\n")
+	if err := os.Chmod(ash, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", ash)
+	rec := httptest.NewRecorder()
+	handleShellGet(rec, httptest.NewRequest("GET", "/api/shell", nil))
+	var got struct {
+		State      shellState `json:"state"`
+		LoginShell string     `json:"login_shell"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.LoginShell != "ash" || got.State.Shell != "bash" {
+		t.Fatalf("GET /api/shell = %d %s, want login_shell ash", rec.Code, rec.Body)
 	}
 }
 

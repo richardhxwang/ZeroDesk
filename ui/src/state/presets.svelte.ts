@@ -213,6 +213,8 @@ export const PROMPT_ADDON: Record<Prompt, string> = {
 
 export const shell = $state({
 	state: { shell: 'bash', prompt: '', tools: [] } as ShellState,
+	/** what the Terminal starts when zsh is not chosen ("bash" in the state): ash on Alpine */
+	login: 'bash',
 	/** zsh is installed on the device */
 	zsh: false,
 	/** zsh is installed or this machine's package manager can install it */
@@ -224,8 +226,9 @@ export const shell = $state({
 });
 
 export async function load_shell(): Promise<void> {
-	const d = await api<{ state: ShellState; zsh: boolean; zsh_installable?: boolean }>('/api/shell');
+	const d = await api<{ state: ShellState; zsh: boolean; zsh_installable?: boolean; login_shell?: string }>('/api/shell');
 	shell.state = { ...d.state, tools: d.state.tools ?? [] };
+	shell.login = d.login_shell || 'bash'; // older agents: bash
 	shell.zsh = d.zsh;
 	shell.zsh_installable = d.zsh_installable ?? true; // older agents: apt
 	shell.loaded = true;
@@ -252,8 +255,9 @@ export async function set_shell(next: ShellState, what: string): Promise<boolean
 			});
 			shell.zsh = true;
 		}
-		const d = await post<{ state: ShellState; zsh: boolean }>('/api/shell', next);
+		const d = await post<{ state: ShellState; zsh: boolean; login_shell?: string }>('/api/shell', next);
 		shell.state = { ...d.state, tools: d.state.tools ?? [] };
+		if (d.login_shell) shell.login = d.login_shell;
 		shell.zsh = d.zsh;
 		return true;
 	} catch (e) {
@@ -273,6 +277,13 @@ export async function set_shell(next: ShellState, what: string): Promise<boolean
  * downloaded until Download and Use. The preview has its own Light/Dark,
  * apart from Appearance.
  */
+/**
+ * How many times a scheme or a font has been chosen. A download that ends
+ * after a newer choice (another scheme, the built-in one, removing it) is
+ * kept on the device but not put to use.
+ */
+const choice = { theme: 0, font: 0 };
+
 export const trial = $state({
 	/** a scheme or font picked but not downloaded yet */
 	pending: null as { kind: 'theme' | 'font'; id: string } | null,
@@ -282,6 +293,8 @@ export const trial = $state({
 
 /** Start the pane afresh: nothing pending, the preview in Appearance's mode. */
 export function reset_trial(scheme: Mode) {
+	choice.theme++;
+	choice.font++;
 	trial.pending = null;
 	trial.preview_mode = scheme;
 }
@@ -293,6 +306,7 @@ export function shown_theme(): string {
 
 export function pick_theme(id: string) {
 	if (presets.busy[id]) return;
+	choice.theme++;
 	const th = presets.themes.find((p) => p.id === id);
 	if (th && !th.installed) {
 		trial.pending = { kind: 'theme', id };
@@ -305,6 +319,7 @@ export function pick_theme(id: string) {
 
 export function pick_font(id: string) {
 	if (presets.busy[id]) return;
+	choice.font++;
 	const f = presets.fonts.find((p) => p.id === id);
 	if (f && !f.installed) {
 		trial.pending = { kind: 'font', id };
@@ -318,7 +333,12 @@ export function pick_font(id: string) {
 export async function download_pending() {
 	const p = trial.pending;
 	if (!p || presets.busy[p.id]) return;
-	if (!(await get_preset(p.id))) return;
+	const n = ++choice[p.kind];
+	const in_use = () => (p.kind === 'theme' ? preferences.term_theme : preferences.term_font);
+	const before = in_use();
+	const ok = await get_preset(p.id);
+	// chosen since (another scheme or font, the built-in one): that choice stays
+	if (!ok || choice[p.kind] !== n || in_use() !== before) return;
 	if (trial.pending?.id === p.id) trial.pending = null;
 	if (p.kind === 'theme') preferences.term_theme = p.id;
 	else preferences.term_font = p.id;
@@ -326,11 +346,16 @@ export async function download_pending() {
 
 /** Remove a downloaded scheme or font; one in use falls back to the built-in scheme or the system font. */
 export async function remove_downloaded(kind: 'theme' | 'font', id: string) {
-	if (kind === 'theme' && preferences.term_theme === id) preferences.term_theme = 'zerodesk';
-	if (kind === 'font' && preferences.term_font === id) preferences.term_font = 'system';
 	try {
 		await remove_preset(id);
 	} catch (e) {
+		// still on the device: it stays in use
 		presets.failed[id] = (e as Error).message;
+		return;
 	}
+	// a download of it still waiting to be used is not used any more
+	choice[kind]++;
+	if (trial.pending?.id === id) trial.pending = null;
+	if (kind === 'theme' && preferences.term_theme === id) preferences.term_theme = 'zerodesk';
+	if (kind === 'font' && preferences.term_font === id) preferences.term_font = 'system';
 }

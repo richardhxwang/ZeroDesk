@@ -2,6 +2,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import UnpluginIcons from 'unplugin-icons/vite';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
+import type { ClientRequest, IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { defineConfig, type ProxyOptions } from 'vite';
 
 // Hash of the built-in icons: their URLs carry it (?v=) so browsers cache them for good.
@@ -14,12 +15,32 @@ const ICON_V = iconHash.digest('hex').slice(0, 10);
 const DEVICE = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.ZERODESK_DEVICE ?? 'http://cardputerzero.local:8686';
 
 // The device refuses a POST whose Origin is not its own (agent/hosts.go): the
-// dev server's requests carry the device's origin, as a page served by it would.
+// dev server's own pages' requests carry the device's origin, as a page served
+// by it would. Only those: a request from anywhere else keeps its Origin (and
+// its Sec-Fetch-Site), so the device still refuses it.
 const DEVICE_ORIGIN = new URL(DEVICE).origin;
+
+/** Whether a request to the dev server comes from one of its own pages. */
+function from_dev_page(headers: IncomingHttpHeaders): boolean {
+	const origin = headers.origin;
+	const host = headers.host;
+	if (typeof origin !== 'string' || !host) return false;
+	const site = headers['sec-fetch-site'];
+	if (site !== undefined && site !== 'same-origin') return false;
+	try {
+		const u = new URL(origin);
+		return (u.protocol === 'http:' || u.protocol === 'https:') && u.host.toLowerCase() === host.toLowerCase();
+	} catch {
+		return false; // "null": a sandboxed frame or a file
+	}
+}
+
 const same_origin: ProxyOptions['configure'] = (proxy) => {
-	proxy.on('proxyReq', (req) => {
-		if (req.getHeader('origin')) req.setHeader('origin', DEVICE_ORIGIN);
-	});
+	const rewrite = (out: ClientRequest, req: IncomingMessage) => {
+		if (!out.headersSent && out.getHeader('origin') && from_dev_page(req.headers)) out.setHeader('origin', DEVICE_ORIGIN);
+	};
+	proxy.on('proxyReq', rewrite);
+	proxy.on('proxyReqWs', rewrite);
 };
 
 export default defineConfig({
@@ -43,11 +64,11 @@ export default defineConfig({
 	server: {
 		proxy: {
 			'/api': { target: DEVICE, changeOrigin: true, configure: same_origin },
-			'/ws': { target: DEVICE, ws: true, changeOrigin: true, rewriteWsOrigin: true },
+			'/ws': { target: DEVICE, ws: true, changeOrigin: true, configure: same_origin },
 			// web-app windows (docs/APP-SPEC.md) are served under /x/<capability>/
-			'/x/': { target: DEVICE, ws: true, changeOrigin: true, rewriteWsOrigin: true, configure: same_origin },
+			'/x/': { target: DEVICE, ws: true, changeOrigin: true, configure: same_origin },
 			// windows of other devices connected to that device (agent/peers.go)
-			'/p/': { target: DEVICE, ws: true, changeOrigin: true, rewriteWsOrigin: true, configure: same_origin },
+			'/p/': { target: DEVICE, ws: true, changeOrigin: true, configure: same_origin },
 		},
 	},
 });

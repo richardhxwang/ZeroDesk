@@ -13,6 +13,7 @@ tests/e2e/run.sh terminal t3     # only terminal.mjs, tests whose name starts wi
 |---|---|
 | `split.mjs` | splitting and closing panes keeps the other panes' shells and scrollback |
 | `store.mjs` | App Store: a second Get waits (Waiting) while one installs, clicking Waiting cancels it, installs run one after another, a failed install shows an alert that does not move the page. Catalogue and install responses are mocked in the page |
+| `desk.mjs` | Finder opens a virtual screen only for a device without web apps (a failed list request opens nothing); Update All asks for the password once and hands every update over; every failed install shows its alert in turn and is cleared on the device; Flathub shows a failed update check with Retry and reads a category page by page; an SVG app icon reaches another desktop as a PNG; a scheme download ending after another choice does not take over, a failed Remove keeps the scheme, the Shell setting names the login shell. All device replies are mocked: run it against an agent in CardputerZero mode, e.g. `go run . -addr 127.0.0.1:18791 -also '' -no-auth -platform cp0` then `node desk.mjs 18791` |
 | `terminal.mjs` | tab and pane closing and where the keyboard goes, the find bar (count, highlights, Next/Previous from a selection), fit of the last row, closing a pane while xterm loads, ⌘D from the find bar |
 
 Each test prints `PASS` or `FAIL` with what it saw; the exit code is non-zero if any failed. Checks that a fix depends on were first run against the build before the fix and seen to fail.

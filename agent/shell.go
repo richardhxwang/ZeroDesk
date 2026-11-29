@@ -85,12 +85,25 @@ func terminalShell() string {
 			return z
 		}
 	}
+	return loginShell()
+}
+
+// loginShell is what the Terminal runs when zsh is not chosen ("bash" in
+// shell.json): $SHELL, the passwd entry's shell, /bin/bash, then /bin/sh.
+func loginShell() string {
 	for _, s := range []string{os.Getenv("SHELL"), passwdShell(os.Getuid()), bashPath} {
 		if usableShell(s) {
 			return s
 		}
 	}
 	return "/bin/sh"
+}
+
+// shellAnswer is GET and POST /api/shell's answer. login_shell names the
+// shell the Terminal starts when zsh is not chosen (ash on Alpine), so
+// Settings shows that name rather than "bash".
+func shellAnswer() map[string]any {
+	return map[string]any{"state": loadShellState(), "zsh": zshPath() != "", "zsh_installable": zshInstallable(), "login_shell": filepath.Base(loginShell())}
 }
 
 // bashPath and passwdFile are /bin/bash and /etc/passwd except in tests.
@@ -145,7 +158,7 @@ func usableShell(p string) bool {
 func handleShellGet(w http.ResponseWriter, r *http.Request) {
 	shellMu.Lock()
 	defer shellMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"state": loadShellState(), "zsh": zshPath() != "", "zsh_installable": zshInstallable()})
+	writeJSON(w, http.StatusOK, shellAnswer())
 }
 
 // POST /api/shell {shell, prompt, tools}: what is on; the add-ons it needs
@@ -162,7 +175,7 @@ func handleShellSet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"state": loadShellState(), "zsh": zshPath() != "", "zsh_installable": zshInstallable()})
+	writeJSON(w, http.StatusOK, shellAnswer())
 }
 
 // packageInstallers are the system package managers zsh can be installed
