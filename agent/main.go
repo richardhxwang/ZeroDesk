@@ -86,10 +86,14 @@ func main() {
 	httpsDomain := flag.String("domain", "", "with -https domain: the zone on Cloudflare")
 	cfDNSToken := flag.String("cloudflare-dns-token", "", "with -https domain: a Cloudflare API token for that zone (DNS:Edit); - reads it from standard input")
 	certServer := flag.String("cert-server", "", "with -https server: the issuing server's https URL")
+	checkToken := flag.String("check-token", "", "read a value on standard input and exit 0 when this device accepts it as a cloudflare-tunnel token or tailscale auth key, 1 when not")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version)
 		return
+	}
+	if *checkToken != "" {
+		os.Exit(runCheckToken(os.Stdin, os.Stderr, *checkToken))
 	}
 	if *signinCode || *claim || *signinLinkFlag || *httpsMode != "" {
 		// these work on the service account's files, also under sudo
@@ -97,6 +101,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "zerodesk:", err)
 			os.Exit(1)
 		}
+		adoptTestBedEnv(httpsDir()) // cli_testbed.go
 	}
 	if *signinCode {
 		os.Exit(runSigninCodeMachine(os.Stdout, *signinWait, *machine))
@@ -119,6 +124,7 @@ func main() {
 	// the launcher entry: same binary, started as zerodesk-cp0-screen (the
 	// package) or zerodesk-screen (a development install), or with `screen`
 	if b := filepath.Base(os.Args[0]); b == "zerodesk-cp0-screen" || b == "zerodesk-screen" || flag.Arg(0) == "screen" {
+		adoptTestBedEnv(httpsDir()) // cli_testbed.go
 		os.Exit(runDeviceScreen(*fbPath, strings.ToLower(*kbdName)))
 	}
 	// backends of the bundled hardware apps: `zerodesk hw <app>` (hw.go)
@@ -139,6 +145,9 @@ func main() {
 		}
 	}
 
+	if err := publishTestBedEnv(httpsDir()); err != nil { // cli_testbed.go
+		log.Printf("https: cannot publish the test-bed settings: %v", err)
+	}
 	s := &server{
 		token:      token,
 		noAuth:     *noAuth,

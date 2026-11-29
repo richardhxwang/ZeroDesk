@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/url"
 	"os"
@@ -216,6 +217,44 @@ type liveCode struct {
 	Proof   string    `json:"proof"`
 	Expires time.Time `json:"expires"`
 	Source  string    `json:"src"` // "screen", "cli"
+	codeBinding
+}
+
+// codeBinding is what a sign-in code was made for: the code service it was
+// posted to, the device identity whose addresses its blob holds, and the
+// site where it is entered. A code is shown and accepted only while the
+// device is still there (currentCodeBinding): switching to another
+// issuing service, own domain or Off (or a new identity) ends every code
+// made before, and the screen makes a new one for the new site.
+type codeBinding struct {
+	Service string `json:"svc,omitempty"`
+	Device  string `json:"dev,omitempty"`
+	Site    string `json:"site,omitempty"`
+}
+
+// valid: a binding codes can be made for (there is a code service).
+func (b codeBinding) valid() bool { return b.Service != "" && b.Device != "" && b.Site != "" }
+
+// currentCodeBinding is the binding codes are made for now: from the
+// settings and the identity on disk, "" fields when there is no code
+// service (Off, own domain, not registered). The view's CodeService, ID
+// and codeSite are the same values while the secure address is ready.
+func currentCodeBinding(dir string) codeBinding {
+	set := loadHTTPSSettings(dir)
+	if set.Mode != httpsModeZeroDesk && set.Mode != httpsModeServer {
+		return codeBinding{}
+	}
+	id, ok, _ := readIdentity(dir)
+	if !ok {
+		return codeBinding{}
+	}
+	return codeBinding{Service: set.apiBase(), Device: id.ID, Site: entrySite(set.entryPage())}
+}
+
+// viewBinding is the binding of what a view shows: the site the screen
+// names next to a code, and where the CLI posts one.
+func viewBinding(v httpsView) codeBinding {
+	return codeBinding{Service: v.CodeService, Device: v.ID, Site: v.codeSite()}
 }
 
 var codesMu sync.Mutex // within one process; codes.lock across processes
@@ -275,16 +314,45 @@ func addCode(dir string, c liveCode, now time.Time) error {
 	return writeCodes(dir, append(readCodes(dir, now), c))
 }
 
-// codeFor returns a live code from source with at least minLeft to go.
+// codeFor returns a live code from source with at least minLeft to go,
+// made for what the device is now (currentCodeBinding).
 func codeFor(dir, source string, now time.Time, minLeft time.Duration) (liveCode, bool) {
+	return codeForBinding(dir, source, currentCodeBinding(dir), now, minLeft)
+}
+
+// codeForBinding returns a live code from source, made for b, with at least
+// minLeft to go. Codes made for another binding than the device's current
+// one are dropped.
+func codeForBinding(dir, source string, b codeBinding, now time.Time, minLeft time.Duration) (liveCode, bool) {
 	defer lockCodes(dir)()
-	list := readCodes(dir, now)
+	list := dropUnbound(dir, readCodes(dir, now), currentCodeBinding(dir))
+	if !b.valid() {
+		return liveCode{}, false
+	}
 	for i := len(list) - 1; i >= 0; i-- {
-		if list[i].Source == source && list[i].Expires.Sub(now) >= minLeft {
+		if list[i].Source == source && list[i].codeBinding == b && list[i].Expires.Sub(now) >= minLeft {
 			return list[i], true
 		}
 	}
 	return liveCode{}, false
+}
+
+// dropUnbound removes the codes made for another binding than cur (the
+// device switched service or identity since) from list and from
+// codes.json. Links and codes without a binding (from a version before
+// codes had one, at most codeLifetime old) stay. Call it with codes.lock
+// held.
+func dropUnbound(dir string, list []liveCode, cur codeBinding) []liveCode {
+	keep := list[:0:0]
+	for _, c := range list {
+		if c.Source == linkSource || c.codeBinding == (codeBinding{}) || cur.valid() && c.codeBinding == cur {
+			keep = append(keep, c)
+		}
+	}
+	if len(keep) != len(list) {
+		_ = writeCodes(dir, keep)
+	}
+	return keep
 }
 
 // takeProof checks proof against the live codes and the claim, in constant
@@ -294,7 +362,9 @@ func takeProof(dir, proof string, now time.Time, claim *claimState) (string, boo
 		return "", false
 	}
 	unlock := lockCodes(dir)
-	list := readCodes(dir, now)
+	// a code made before the device switched service or identity no
+	// longer signs in
+	list := dropUnbound(dir, readCodes(dir, now), currentCodeBinding(dir))
 	hit := -1
 	for i, c := range list {
 		if c.Source != linkSource && subtle.ConstantTimeCompare([]byte(c.Proof), []byte(proof)) == 1 {
@@ -380,14 +450,30 @@ type claimState struct {
 var claimMu sync.Mutex // within one process; claim.lock across processes
 
 // lockClaim serialises reading, writing and consuming claim.json with the
-// other processes (flock on claim.lock). The returned func unlocks.
+// other processes (flock on claim.lock). The returned func unlocks. When
+// the file lock cannot be taken it goes on with the in-process lock only:
+// the service still signs a browser in with a claim it can read.
 func lockClaim(dir string) func() {
+	unlock, _ := lockClaimStrict(dir)
+	return unlock
+}
+
+// lockClaimStrict is lockClaim that also says when claim.lock could not be
+// taken (the returned func then releases the in-process lock only). A
+// writer of claim.json stops there: replacing the file without the lock
+// can race with a sign-in that consumes the claim before it.
+func lockClaimStrict(dir string) (func(), error) {
 	claimMu.Lock()
-	_ = os.MkdirAll(dir, 0o700)
+	var lockErr error
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		lockErr = err
+	}
 	f, err := os.OpenFile(filepath.Join(dir, "claim.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err == nil && syscall.Flock(int(f.Fd()), syscall.LOCK_EX) != nil {
+	if err != nil {
+		lockErr, f = err, nil
+	} else if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		f.Close()
-		f = nil
+		lockErr, f = err, nil
 	}
 	return func() {
 		if f != nil {
@@ -395,7 +481,7 @@ func lockClaim(dir string) func() {
 			f.Close()
 		}
 		claimMu.Unlock()
-	}
+	}, lockErr
 }
 
 // readClaimLocked reads claim.json; an expired or used claim is deleted.
@@ -487,16 +573,24 @@ func (c *claimState) take(proof string, now time.Time) bool {
 	return true
 }
 
-// writeClaim stores a claim code from the installer (0600).
+// errNotAClaim: the value is not a claim code.
+var errNotAClaim = errors.New("a claim code is 16 characters")
+
+// writeClaim stores a claim code from the installer (0600) under
+// claim.lock; it fails, writing nothing, when the lock cannot be taken.
 func writeClaim(dir, code string, now time.Time) error {
 	c, ok := normalizeCode(code)
 	if !ok || len(c) != claimLength {
-		return errors.New("a claim code is 16 characters")
+		return errNotAClaim
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	defer lockClaim(dir)()
+	unlock, err := lockClaimStrict(dir)
+	defer unlock()
+	if err != nil {
+		return fmt.Errorf("the claim is not stored: %s cannot be locked (%v)", filepath.Join(dir, "claim.lock"), err)
+	}
 	b, _ := json.Marshal(claimRecord{Code: c, Created: now.UTC()})
 	return writeFileAtomic(claimPath(dir), b)
 }

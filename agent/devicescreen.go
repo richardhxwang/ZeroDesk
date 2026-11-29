@@ -438,25 +438,41 @@ type codeKeeper struct {
 	mu     sync.Mutex
 	busy   bool
 	failed time.Time
+	bound  codeBinding // what the last try was for: a new binding tries at once
+	issue  func(ctx context.Context, dir string) error
 }
 
-func (k *codeKeeper) current() string {
-	dir := httpsDir()
+// current is the code to show next to the site of hv (viewBinding): only
+// a code made for that site, code service and identity. After a switch of
+// the issuing service the old code is not shown with the new site's name;
+// a new one is made at once and shown when it is posted.
+func (k *codeKeeper) current(dir string, hv httpsView) string {
 	now := time.Now()
-	lc, ok := codeFor(dir, "screen", now, 0)
+	b := viewBinding(hv)
+	if !hv.Ready || !b.valid() {
+		return ""
+	}
+	lc, ok := codeForBinding(dir, "screen", b, now, 0)
 	if ok && lc.Expires.Sub(now) >= time.Minute {
 		return formatCode(lc.Code)
 	}
 	k.mu.Lock()
-	start := !k.busy && now.Sub(k.failed) > time.Minute
+	start := !k.busy && (now.Sub(k.failed) > time.Minute || k.bound != b)
 	if start {
-		k.busy = true
+		k.busy, k.bound = true, b
 	}
+	issue := k.issue
 	k.mu.Unlock()
+	if issue == nil {
+		issue = func(ctx context.Context, dir string) error {
+			_, err := issueSigninCode(ctx, dir, "screen", func(b string) certService { return newCertClient(b) })
+			return err
+		}
+	}
 	if start {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			_, err := issueSigninCode(ctx, dir, "screen", func(b string) certService { return newCertClient(b) })
+			err := issue(ctx, dir)
 			cancel()
 			k.mu.Lock()
 			k.busy = false
@@ -635,8 +651,11 @@ func runDeviceScreen(fbPath, kbdMatch string) int {
 					info.Host, info.Port, info.Secure = hv.Host, portOfInt(hv.Port), hv.URL
 				}
 			}
+			// the code and the site it is entered at come from one view
 			if hv := loadHTTPSView(httpsDir(), time.Now()); hv.codeSite() != "" {
-				info.Code, info.Site = screenCodes.current(), hv.codeSite()
+				if code := screenCodes.current(httpsDir(), hv); code != "" {
+					info.Code, info.Site = code, hv.codeSite()
+				}
 			}
 		}
 		img, err := renderScreen(geo.width, geo.height, info)
