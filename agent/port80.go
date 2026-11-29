@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -193,6 +194,16 @@ func (sv serving) mainPort() string {
 	return p
 }
 
+// port is the -addr port as a number (8686 when it cannot be read).
+func (sv serving) port() int {
+	_, p, err := net.SplitHostPort(sv.Main)
+	n, err2 := strconv.Atoi(p)
+	if err != nil || err2 != nil {
+		return 8686
+	}
+	return n
+}
+
 // probeAddr is where to check that the main listener answers on this device.
 func (sv serving) probeAddr() string {
 	host, port, err := net.SplitHostPort(sv.Main)
@@ -213,18 +224,23 @@ func portSuffix(port string) string {
 	return ":" + port
 }
 
+// servingPath is in the user's runtime directory, or in the config
+// directory when there is none (a system service on a server has no login
+// session, so /run/user/<uid> may not exist); the CLI finds it the same way.
 func servingPath() string {
-	return filepath.Join(filepath.Dir(pairingFlagPath()), "zerodesk-serving")
+	dir := filepath.Dir(pairingFlagPath())
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		dir = configDir()
+	}
+	return filepath.Join(dir, "zerodesk-serving")
 }
 
 // publishServing writes servingPath; the screen reads it with readServing.
 func publishServing() {
 	b, _ := json.Marshal(currentServing())
-	tmp := servingPath() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, servingPath())
+	path := servingPath()
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	_ = writeFileAtomic(path, b)
 }
 
 // readServing returns what the running service published; false when it

@@ -1001,11 +1001,12 @@ func TestSigninLinkCommandAndKeys(t *testing.T) {
 	}
 	// the plain link names a private address first, a public one gets the warning
 	priv := []netip.Addr{netip.MustParseAddr("203.0.113.9"), netip.MustParseAddr("192.168.1.5")}
-	if got := plainLinkBase(priv, 8686); got != "http://192.168.1.5:8686/" || plainIsPublic(priv) {
+	all := serving{Main: ":8686"}
+	if got, public := plainLinkBase(all, priv); got != "http://192.168.1.5:8686/" || public {
 		t.Fatal(got)
 	}
 	pub := []netip.Addr{netip.MustParseAddr("203.0.113.9")}
-	if got := plainLinkBase(pub, 8686); got != "http://203.0.113.9:8686/" || !plainIsPublic(pub) {
+	if got, public := plainLinkBase(all, pub); got != "http://203.0.113.9:8686/" || !public {
 		t.Fatal(got)
 	}
 }

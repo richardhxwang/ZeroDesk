@@ -428,7 +428,7 @@ func newHTTPSManager(dir string) *httpsManager {
 	m := &httpsManager{
 		dir:        dir,
 		now:        time.Now,
-		addrs:      func() []netip.Addr { return reportAddrs(interfaceAddrs()) },
+		addrs:      func() []netip.Addr { return listenedAddrs(mainListenAddr(), reportAddrs(interfaceAddrs())) },
 		port:       mainListenPort,
 		newService: func(base string) certService { return newCertClient(base) },
 		newDomain:  newCloudflareDomain,
@@ -438,6 +438,18 @@ func newHTTPSManager(dir string) *httpsManager {
 	m.set = loadHTTPSSettings(dir)
 	m.loadCert()
 	return m
+}
+
+// listenedAddrs keeps the addresses the listener at addr takes
+// connections on: names for the others would lead nowhere.
+func listenedAddrs(addr string, list []netip.Addr) []netip.Addr {
+	var out []netip.Addr
+	for _, a := range list {
+		if _, ok := listensOn(addr, a.String()); ok {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func mainListenPort() int {

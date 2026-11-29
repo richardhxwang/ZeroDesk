@@ -45,8 +45,9 @@ func issueSigninCode(ctx context.Context, dir, source string, newSvc func(string
 }
 
 // signinLink is a one-time link to the device itself: its HTTPS name when
-// ready, else http://<address>:<port>. public is true for a plain-HTTP link
-// to a public address (not encrypted over the internet).
+// ready, else http://<address>:<port> on a socket the running service
+// listens on. public is true for a plain-HTTP link that leaves the local
+// networks (not encrypted over the internet).
 func signinLink(dir string, now time.Time) (link string, public bool, err error) {
 	key, err := newLinkKey(dir, now)
 	if err != nil {
@@ -55,35 +56,46 @@ func signinLink(dir string, now time.Time) (link string, public bool, err error)
 	if v := loadHTTPSView(dir, now); v.Ready {
 		return v.URL + "q/" + key, false, nil
 	}
-	return plainLinkBase(reportAddrs(interfaceAddrs()), mainListenPort()) + "q/" + key, plainIsPublic(reportAddrs(interfaceAddrs())), nil
+	base, public := plainLinkBase(cliServing(), reportAddrs(interfaceAddrs()))
+	return base + "q/" + key, public, nil
 }
 
-// plainLinkBase: the first private IPv4, else the first public one, else
-// <hostname>.local.
-func plainLinkBase(addrs []netip.Addr, port int) string {
-	for _, want := range []int{0, 1, 2} {
+// cliServing is where the running service listens, as it published it;
+// the defaults when it published nothing (not running yet).
+func cliServing() serving {
+	if sv, ok := readServing(); ok {
+		return sv
+	}
+	return serving{Main: mainListenAddr()}
+}
+
+// plainLinkBase: the first address ZeroDesk takes connections on, private
+// IPv4 first, then Tailscale, public IPv4 and global IPv6; else this
+// machine itself (127.0.0.1) when it listens there only, else
+// <hostname>.local. public: the address is not on a local network.
+func plainLinkBase(sv serving, addrs []netip.Addr) (string, bool) {
+	for class := 0; class <= 3; class++ {
 		for _, a := range addrs {
-			if a.Is4() && reportClass(a) == want {
-				return "http://" + a.String() + portSuffixHTTPS(port) + "/"
+			if reportClass(a) != class {
+				continue
 			}
+			port, ok := sv.linkPort(a.String())
+			if !ok {
+				continue
+			}
+			host := a.String()
+			if a.Is6() {
+				host = "[" + host + "]"
+			}
+			return "http://" + host + portSuffix(port) + "/", class >= 2
 		}
+	}
+	if port, ok := sv.linkPort("127.0.0.1"); ok {
+		// only this machine: the link works through ssh -L
+		return "http://127.0.0.1" + portSuffix(port) + "/", true
 	}
 	host, _ := os.Hostname()
-	return "http://" + strings.ToLower(host) + ".local" + portSuffixHTTPS(port) + "/"
-}
-
-func plainIsPublic(addrs []netip.Addr) bool {
-	for _, a := range addrs {
-		if a.Is4() && (reportClass(a) == 0 || reportClass(a) == 1) {
-			return false
-		}
-	}
-	for _, a := range addrs {
-		if a.Is4() && reportClass(a) == 2 {
-			return true
-		}
-	}
-	return false
+	return "http://" + strings.TrimSuffix(strings.ToLower(host), ".local") + ".local" + portSuffix(sv.mainPort()) + "/", false
 }
 
 func cliLang() string {
@@ -174,7 +186,7 @@ func runSigninCodeMachine(out io.Writer, wait time.Duration, machine bool) int {
 	}
 	port := v.Port
 	if port == 0 {
-		port = mainListenPort()
+		port = cliServing().port()
 	}
 	rc := 3
 	res := signinResult{reachable: "unknown", https: "not_ready"}
@@ -241,7 +253,7 @@ func printSigninLink(out io.Writer, t cliText, port int, afterCode bool) (string
 
 // runSigninLink is `zerodesk -signin-link`.
 func runSigninLink(out io.Writer) int {
-	port := mainListenPort()
+	port := cliServing().port()
 	if v := loadHTTPSView(httpsDir(), time.Now()); v.Port != 0 {
 		port = v.Port
 	}
