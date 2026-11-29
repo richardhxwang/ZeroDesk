@@ -245,6 +245,9 @@ func (s *server) guard(next http.Handler) http.Handler {
 			http.Error(w, "ZeroDesk does not answer to this name. Add it in Settings › General › Names.", http.StatusMisdirectedRequest)
 			return
 		}
+		if lanName.holdsName(hostOnly(r.Host)) && redirectFromSharedName(w, r) {
+			return
+		}
 		// /x/ on ZeroDesk's own names is web-app content: its sandboxed
 		// frames send Origin "null", and every request there is checked
 		// against its capability. On zagent.local the same path goes to
@@ -258,6 +261,34 @@ func (s *server) guard(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// redirectFromSharedName sends a page opened at zerodesk.local on to this
+// device's own address, before anyone signs in (lanname.go). API calls and
+// WebSockets are left alone: scripts using the access token keep working,
+// and a session cookie is not accepted there anyway.
+func redirectFromSharedName(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead || upgradesToWebSocket(r) {
+		return false
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/ws/") {
+		return false
+	}
+	addr, ok := lanName.heldAddr()
+	if !ok {
+		return false
+	}
+	// the cookie a browser got here before this version goes away
+	if _, err := r.Cookie(sessionCookie); err == nil {
+		clearCookie(w, sessionCookie)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	host := addr.String()
+	if addr.Is6() {
+		host = "[" + host + "]"
+	}
+	http.Redirect(w, r, "http://"+host+portOf(r.Host)+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+	return true
 }
 
 // ---- Settings › General › Names ----

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -402,15 +403,29 @@ func sessionFrom(r *http.Request) (sessionRec, bool) {
 
 // ---- cookies ----
 
-func setSessionCookie(w http.ResponseWriter, tok string) {
+// setSessionCookie sets the session cookie, Secure when the browser came
+// over HTTPS: a browser then never sends it over plain HTTP, also not to
+// http://<the same name>:<port> (cookies are not kept per scheme or port).
+func setSessionCookie(w http.ResponseWriter, r *http.Request, tok string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    tok,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   r != nil && requestScheme(r) == "https",
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   int(sessionTTL / time.Second),
 	})
+}
+
+// errSharedName: no session is started on zerodesk.local (lanname.go).
+var errSharedName = errors.New("sign in at this device's own address, not at " + lanNameHost)
+
+// onSharedName: r came for zerodesk.local, a name that moves between
+// devices. A cookie set there would be sent to whichever device holds the
+// name next, so sessions are neither started nor accepted on it.
+func onSharedName(r *http.Request) bool {
+	return r != nil && strings.TrimSuffix(requestHost(r), ".") == lanNameHost
 }
 
 // setNotice leaves a reason for the sign-in page (readable by its script,
@@ -434,6 +449,9 @@ func (s *server) issueSession(w http.ResponseWriter, r *http.Request, method, pa
 	if s.sessions == nil { // -no-auth
 		return sessionRec{}, nil
 	}
+	if onSharedName(r) {
+		return sessionRec{}, errSharedName
+	}
 	s.credMu.Lock()
 	defer s.credMu.Unlock()
 	if check != nil && !check() {
@@ -453,6 +471,9 @@ func (s *server) issueSessionAfter(w http.ResponseWriter, r *http.Request, metho
 	if s.sessions == nil {
 		return sessionRec{}, nil
 	}
+	if onSharedName(r) {
+		return sessionRec{}, errSharedName
+	}
 	s.credMu.Lock()
 	defer s.credMu.Unlock()
 	tok, rec, err := s.sessions.createAfter(r, method, prior)
@@ -465,7 +486,7 @@ func (s *server) issueSessionAfter(w http.ResponseWriter, r *http.Request, metho
 
 // signedIn sets the new session's cookie and clears the old ones.
 func signedIn(w http.ResponseWriter, r *http.Request, tok string) {
-	setSessionCookie(w, tok)
+	setSessionCookie(w, r, tok)
 	clearCookie(w, legacyCookie)
 	clearCookie(w, noticeCookie)
 }

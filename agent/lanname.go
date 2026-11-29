@@ -49,10 +49,12 @@ import (
 //
 // While this device holds the name the Host guard accepts it (hosts.go),
 // /api/capabilities and /api/hosts report it and the device screen and the
-// pairing prompt show it (serving.Shared). Sessions stay per device: a
-// browser's zd_session cookie for zerodesk.local is unknown to another
-// device that takes the name over, which answers 401 like for any unknown
-// cookie.
+// pairing prompt show it (serving.Shared). No browser signs in on the name
+// itself: a cookie for zerodesk.local would go to whichever device holds
+// the name next, which could then use it against this device. A page
+// opened at zerodesk.local is sent on to this device's own address first
+// (http://<its address>:<port>/, hosts.go), sessions are not started there
+// and a zd_session cookie sent there is ignored (sessions.go, main.go).
 
 const (
 	lanNameHost      = "zerodesk.local"
@@ -81,6 +83,14 @@ func (n *lanNamer) holds() string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.name
+}
+
+// heldAddr is the address the shared name leads to while this device
+// holds it.
+func (n *lanNamer) heldAddr() (netip.Addr, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.addr, n.name != "" && n.addr.IsValid()
 }
 
 // holdsName reports whether host (no port, any case, trailing dot allowed)
