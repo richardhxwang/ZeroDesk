@@ -41,10 +41,20 @@ type dnsRecord struct {
 	Content string
 }
 
+// dnsZone is a zone at the DNS provider: its ID and its name (example.com).
+type dnsZone struct{ ID, Name string }
+
 type domainService interface {
 	// SyncRecords makes the A/AAAA records at <id>.<domain> and below
-	// exactly want (nil removes them all).
-	SyncRecords(ctx context.Context, id, domain string, want []dnsRecord) error
+	// exactly want, in the zone that holds domain (looked up), and returns
+	// that zone.
+	SyncRecords(ctx context.Context, id, domain string, want []dnsRecord) (dnsZone, error)
+	// RemoveRecords deletes the A/AAAA records at <id>.<domain> and below
+	// from the zone with ID zone: an error when this token cannot use that
+	// zone or it does not hold domain. With zone "" (a record from before
+	// zones were kept) it uses the zone it looks up. It returns the zone it
+	// used and how many records it deleted.
+	RemoveRecords(ctx context.Context, zone, id, domain string) (dnsZone, int, error)
 	// Issue runs ACME DNS-01 for the CSR and returns the chain, leaf first.
 	Issue(ctx context.Context, csrPEM string) ([]byte, error)
 }
@@ -59,11 +69,14 @@ func newLocalHTTPSID() string {
 
 // domainRecords are the names and records for addrs under id.domain: one
 // per address, and the apex for the device's public addresses. The apex has
-// one port in its URL: it points at the device's own public addresses
-// (reached at ZeroDesk's port), and at the router's forwarded address
-// (wan, reached at the router's port) only when there are none. publicAt is
-// the first address the apex points at.
-func domainRecords(id, domain string, addrs []netip.Addr, wan netip.Addr) (names map[string]string, public, publicAt string, recs []dnsRecord) {
+// one port in its URL. The device's own public addresses are reached at
+// ZeroDesk's port (port), the router's forwarded address (wan) at the
+// router's (publicPort): when the two differ, the apex points at the own
+// addresses, and at wan only when there are none; when they are the same
+// port, it points at all of them (an IPv4 router forwarding 8686 to 8686
+// keeps the A record next to the device's own AAAA). publicAt is the first
+// address the apex points at.
+func domainRecords(id, domain string, addrs []netip.Addr, wan netip.Addr, port, publicPort int) (names map[string]string, public, publicAt string, recs []dnsRecord) {
 	names = map[string]string{}
 	apex := id + "." + domain
 	own := false
@@ -72,6 +85,7 @@ func domainRecords(id, domain string, addrs []netip.Addr, wan netip.Addr) (names
 			own = true
 		}
 	}
+	samePort := publicPort == 0 || publicPort == port
 	for _, a := range addrs {
 		t := "A"
 		if a.Is6() {
@@ -80,7 +94,7 @@ func domainRecords(id, domain string, addrs []netip.Addr, wan netip.Addr) (names
 		n := addrLabel(a) + "." + apex
 		names[a.String()] = n
 		recs = append(recs, dnsRecord{t, n, a.String()})
-		if c := reportClass(a); (c == 2 || c == 3) && (a != wan || !own) {
+		if c := reportClass(a); (c == 2 || c == 3) && (a != wan || !own || samePort) {
 			if public == "" {
 				public, publicAt = apex, a.String()
 			}
@@ -98,10 +112,15 @@ func (m *httpsManager) stepDomain(ctx context.Context, set httpsSettings, now ti
 	id, ok := m.identity()
 	if !ok || id.Domain != set.Domain || id.Server != "" {
 		id = httpsIdentity{ID: newLocalHTTPSID(), Domain: set.Domain}
-		if err := saveJSON(filepath.Join(m.dir, "device.json"), id); err != nil {
+		if err := m.whileCurrent(set, func() error {
+			if err := saveJSON(filepath.Join(m.dir, "device.json"), id); err != nil {
+				return err
+			}
+			_ = os.Remove(filepath.Join(m.dir, "cert.pem"))
+			return nil
+		}); err != nil {
 			return err
 		}
-		_ = os.Remove(filepath.Join(m.dir, "cert.pem"))
 	}
 	var ds domainService
 	getDS := func() (domainService, error) {
@@ -123,21 +142,35 @@ func (m *httpsManager) stepDomain(ctx context.Context, set httpsSettings, now ti
 		if err != nil {
 			return err
 		}
-		names, public, publicAt, recs := domainRecords(id.ID, set.Domain, list, wan)
-		rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		err = d.SyncRecords(rctx, id.ID, set.Domain, recs)
-		cancel()
+		names, public, publicAt, recs := domainRecords(id.ID, set.Domain, list, wan, port, publicPort)
+		// the records are written only while set is still the saved
+		// setting, and the zone they are in is kept with the identity
+		// before a change can look for it (https_round.go)
+		err = m.whileCurrent(set, func() error {
+			rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+			defer cancel()
+			zone, err := d.SyncRecords(rctx, id.ID, set.Domain, recs)
+			if err != nil {
+				return fmt.Errorf("DNS records: %w", err)
+			}
+			if id.Zone != "" && zone.ID != id.Zone {
+				// the domain is now found in another zone: the records in the
+				// zone they were published in are removed first, or they
+				// would be left behind
+				if err := m.removeFromZone(rctx, id.Domain, id.Zone, id.ID, []string{id.Token, token}); err != nil {
+					return fmt.Errorf("DNS records: the records in the zone they were published in before: %w", err)
+				}
+			}
+			m.rememberPublishedLocked(id, token, zone.ID)
+			rep = httpsReport{ID: id.ID, Domain: set.Domain, Names: names, Public: public, Addresses: addrs, Port: port, PublicPort: publicPort, Mapped: mapped, PublicAt: publicAt, ReportedAt: now}
+			return saveJSON(filepath.Join(m.dir, "state.json"), rep)
+		})
 		if err != nil {
-			return fmt.Errorf("DNS records: %w", err)
-		}
-		m.rememberToken(id, token)
-		rep = httpsReport{ID: id.ID, Domain: set.Domain, Names: names, Public: public, Addresses: addrs, Port: port, PublicPort: publicPort, Mapped: mapped, PublicAt: publicAt, ReportedAt: now}
-		if err := saveJSON(filepath.Join(m.dir, "state.json"), rep); err != nil {
 			return err
 		}
 		m.changed()
 	}
-	return m.ensureCert(now, id.ID, set.Domain, func(csr string) ([]byte, error) {
+	return m.ensureCert(set, now, id.ID, set.Domain, func(csr string) ([]byte, error) {
 		d, err := getDS()
 		if err != nil {
 			return nil, err
@@ -152,6 +185,44 @@ func (m *httpsManager) stepDomain(ctx context.Context, set httpsSettings, now ti
 	})
 }
 
+// removeFromZone deletes id's records under domain from the zone with ID
+// zone, with the first of tokens that can (https_cleanup.go uses it too).
+// With zone "" (a record from before zones were kept), an empty answer
+// from the zone it looks up only confirms the removal when that zone is
+// the domain itself: the domain may be a zone of its own that the token
+// cannot see, holding the records.
+func (m *httpsManager) removeFromZone(ctx context.Context, domain, zone, id string, tokens []string) error {
+	var first error
+	tried := map[string]bool{}
+	for _, tok := range tokens {
+		if tok == "" || tried[tok] {
+			continue
+		}
+		tried[tok] = true
+		ds, err := m.newDomain(domain, tok)
+		if err == nil {
+			var z dnsZone
+			var n int
+			dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			z, n, err = ds.RemoveRecords(dctx, zone, id, domain)
+			cancel()
+			if err == nil && zone == "" && n == 0 && !strings.EqualFold(z.Name, domain) {
+				err = fmt.Errorf("no records of this device were found in the zone %s, and %s may be a zone of its own that this token cannot see", z.Name, domain)
+			}
+		}
+		if err == nil {
+			return nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	if first == nil {
+		first = errors.New("no Cloudflare API token for " + domain)
+	}
+	return first
+}
+
 // rememberToken keeps token in device.json once it worked for the
 // identity's zone (https_cleanup.go removes the records with it), unless
 // the identity was replaced or removed meanwhile.
@@ -161,16 +232,30 @@ func (m *httpsManager) rememberToken(id httpsIdentity, token string) {
 	}
 	unlock := lockHTTPS(m.dir)
 	defer unlock()
+	m.rememberPublishedLocked(id, token, "")
+}
+
+// rememberPublishedLocked keeps token, and zone when it is not "" (the zone
+// the records were written to), with the identity in device.json, unless
+// the identity was replaced or removed meanwhile. Call it with state.lock
+// held.
+func (m *httpsManager) rememberPublishedLocked(id httpsIdentity, token, zone string) {
 	cur, ok, err := readIdentity(m.dir)
 	if err != nil || !ok || cur.ID != id.ID || cur.Domain != id.Domain {
 		return
 	}
-	if cur.Token == token {
+	next := cur
+	if token != "" {
+		next.Token = token
+	}
+	if zone != "" {
+		next.Zone = zone
+	}
+	if next == cur {
 		return
 	}
-	cur.Token = token
-	if err := saveJSON(filepath.Join(m.dir, "device.json"), cur); err != nil {
-		log.Printf("https: cannot keep the Cloudflare token with the identity: %v", err)
+	if err := saveJSON(filepath.Join(m.dir, "device.json"), next); err != nil {
+		log.Printf("https: cannot keep the Cloudflare token and zone with the identity: %v", err)
 	}
 }
 
@@ -184,7 +269,8 @@ type cloudflareDomain struct {
 	dir    string
 	hc     *http.Client
 	api    string
-	zoneID string
+	// the zone found for domain (zone), kept for this value's calls
+	zoneID, zoneName string
 }
 
 func newCloudflareDomain(domain, token string) (domainService, error) {
@@ -234,24 +320,56 @@ func (c *cloudflareDomain) call(ctx context.Context, method, path string, body, 
 }
 
 // zone finds the Cloudflare zone holding the domain: the domain itself or
-// one of its parents (home.example.com lives in example.com).
-func (c *cloudflareDomain) zone(ctx context.Context) (string, error) {
+// one of its parents (home.example.com lives in example.com), the most
+// specific one this token can see.
+func (c *cloudflareDomain) zone(ctx context.Context) (dnsZone, error) {
 	if c.zoneID != "" {
-		return c.zoneID, nil
+		return dnsZone{c.zoneID, c.zoneName}, nil
 	}
 	labels := strings.Split(c.domain, ".")
 	for i := 0; i+1 < len(labels); i++ {
-		var zones []struct{ ID string }
+		var zones []struct{ ID, Name string }
 		name := strings.Join(labels[i:], ".")
 		if err := c.call(ctx, http.MethodGet, "/zones?name="+url.QueryEscape(name), nil, &zones); err != nil {
-			return "", err
+			return dnsZone{}, err
 		}
-		if len(zones) > 0 {
-			c.zoneID = zones[0].ID
-			return c.zoneID, nil
+		if len(zones) > 0 && zones[0].ID != "" {
+			c.zoneID, c.zoneName = zones[0].ID, name
+			return dnsZone{c.zoneID, c.zoneName}, nil
 		}
 	}
-	return "", fmt.Errorf("cloudflare: no zone for %s that this token can see", c.domain)
+	return dnsZone{}, fmt.Errorf("cloudflare: no zone for %s that this token can see", c.domain)
+}
+
+// zoneByID is the zone with ID id, when this token can use it and it holds
+// the domain.
+func (c *cloudflareDomain) zoneByID(ctx context.Context, id string) (dnsZone, error) {
+	if !validZoneID(id) {
+		return dnsZone{}, fmt.Errorf("cloudflare: %q is no zone ID", id)
+	}
+	var z struct{ ID, Name string }
+	if err := c.call(ctx, http.MethodGet, "/zones/"+id, nil, &z); err != nil {
+		return dnsZone{}, fmt.Errorf("the zone this device's records were published in cannot be used with this token (%w)", err)
+	}
+	name := strings.TrimSuffix(strings.ToLower(z.Name), ".")
+	if z.ID != id || name == "" || (c.domain != name && !strings.HasSuffix(c.domain, "."+name)) {
+		return dnsZone{}, fmt.Errorf("cloudflare: the zone %s does not hold %s", z.Name, c.domain)
+	}
+	return dnsZone{id, name}, nil
+}
+
+// validZoneID: what Cloudflare's zone IDs look like (32 hex digits), so it
+// can go into a URL path as it is.
+func validZoneID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if c := id[i]; !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') && !(c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 type cfRecord struct {
@@ -264,16 +382,39 @@ type cfRecord struct {
 	Comment string `json:"comment,omitempty"`
 }
 
-func (c *cloudflareDomain) SyncRecords(ctx context.Context, id, domain string, want []dnsRecord) error {
+func (c *cloudflareDomain) SyncRecords(ctx context.Context, id, domain string, want []dnsRecord) (dnsZone, error) {
 	z, err := c.zone(ctx)
 	if err != nil {
-		return err
+		return dnsZone{}, err
 	}
+	_, err = c.syncIn(ctx, z.ID, id, domain, want)
+	return z, err
+}
+
+func (c *cloudflareDomain) RemoveRecords(ctx context.Context, zone, id, domain string) (dnsZone, int, error) {
+	var z dnsZone
+	var err error
+	if zone == "" {
+		z, err = c.zone(ctx)
+	} else {
+		z, err = c.zoneByID(ctx, zone)
+	}
+	if err != nil {
+		return dnsZone{}, 0, err
+	}
+	n, err := c.syncIn(ctx, z.ID, id, domain, nil)
+	return z, n, err
+}
+
+// syncIn makes the A/AAAA records at <id>.<domain> and below in zone z
+// exactly want; it returns how many it deleted.
+func (c *cloudflareDomain) syncIn(ctx context.Context, z, id, domain string, want []dnsRecord) (int, error) {
+	deleted := 0
 	apex := id + "." + domain
 	var existing []cfRecord
 	q := "/zones/" + z + "/dns_records?per_page=500&name.endswith=" + url.QueryEscape(apex)
 	if err := c.call(ctx, http.MethodGet, q, nil, &existing); err != nil {
-		return err
+		return 0, err
 	}
 	key := func(t, n, v string) string { return t + " " + strings.ToLower(n) + " " + v }
 	wanted := map[string]bool{}
@@ -292,8 +433,9 @@ func (c *cloudflareDomain) SyncRecords(ctx context.Context, id, domain string, w
 			continue
 		}
 		if err := c.call(ctx, http.MethodDelete, "/zones/"+z+"/dns_records/"+r.ID, nil, nil); err != nil {
-			return err
+			return deleted, err
 		}
+		deleted++
 	}
 	for _, r := range want {
 		k := key(r.Type, r.Name, r.Content)
@@ -302,11 +444,11 @@ func (c *cloudflareDomain) SyncRecords(ctx context.Context, id, domain string, w
 		}
 		rec := cfRecord{Type: r.Type, Name: r.Name, Content: r.Content, TTL: 60, Comment: "zerodesk"}
 		if err := c.call(ctx, http.MethodPost, "/zones/"+z+"/dns_records", rec, nil); err != nil {
-			return err
+			return deleted, err
 		}
 		have[k] = true
 	}
-	return nil
+	return deleted, nil
 }
 
 // ---- ACME through lego ----
