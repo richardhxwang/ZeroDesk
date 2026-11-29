@@ -1,0 +1,198 @@
+/* ZeroDesk docs: the zerodesk.cc palette (white page, ink, neutral greys)
+   with ink as the accent. No blue, no gradients, system fonts. */
+
+:root {
+  --zd-page: #ffffff;
+  --zd-card: #f5f5f7;
+  --zd-ink: #1c1b19;
+  --zd-body: #3a3a3c;
+  --zd-sub: #5c5c60;
+  --zd-hint: #6e6e73;
+  --zd-line: rgba(28, 27, 25, 0.1);
+  --zd-soft: rgba(28, 27, 25, 0.06);
+  --zd-warm: #8a4b1f;
+  --zd-warm-soft: rgba(138, 75, 31, 0.08);
+
+  --vp-font-family-base: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui,
+    "PingFang SC", "Hiragino Sans", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --vp-font-family-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.dark {
+  --zd-page: #1c1b19;
+  --zd-card: #2a2a2c;
+  --zd-ink: #f5f5f7;
+  --zd-body: #d9d9de;
+  --zd-sub: #a1a1a6;
+  --zd-hint: #8e8e93;
+  --zd-line: rgba(245, 245, 247, 0.12);
+  --zd-soft: rgba(245, 245, 247, 0.08);
+  --zd-warm: #e0a77a;
+  --zd-warm-soft: rgba(224, 167, 122, 0.1);
+}
+
+:root,
+.dark {
+  --vp-c-bg: var(--zd-page);
+  --vp-c-bg-alt: var(--zd-page);
+  --vp-c-bg-elv: var(--zd-page);
+  --vp-c-bg-soft: var(--zd-card);
+  --vp-c-divider: var(--zd-line);
+  --vp-c-gutter: var(--zd-line);
+  --vp-c-border: var(--zd-line);
+  --vp-c-text-1: var(--zd-ink);
+  --vp-c-text-2: var(--zd-sub);
+  --vp-c-text-3: var(--zd-hint);
+
+  --vp-c-brand-1: var(--zd-ink);
+  --vp-c-brand-2: var(--zd-body);
+  --vp-c-brand-3: var(--zd-ink);
+  --vp-c-brand-soft: var(--zd-soft);
+
+  --vp-c-default-soft: var(--zd-soft);
+  --vp-c-tip-1: var(--zd-ink);
+  --vp-c-tip-soft: var(--zd-soft);
+  --vp-c-note-1: var(--zd-ink);
+  --vp-c-note-soft: var(--zd-soft);
+  --vp-c-important-1: var(--zd-ink);
+  --vp-c-important-soft: var(--zd-soft);
+  --vp-c-warning-1: var(--zd-warm);
+  --vp-c-warning-soft: var(--zd-warm-soft);
+  --vp-c-caution-1: var(--zd-warm);
+  --vp-c-caution-soft: var(--zd-warm-soft);
+  --vp-c-danger-1: var(--zd-warm);
+  --vp-c-danger-soft: var(--zd-warm-soft);
+
+  --vp-button-brand-text: var(--zd-page);
+  --vp-button-brand-hover-text: var(--zd-page);
+  --vp-button-brand-active-text: var(--zd-page);
+
+  --vp-code-color: var(--zd-ink);
+  --vp-code-bg: var(--zd-soft);
+  --vp-code-link-color: var(--zd-ink);
+  --vp-code-link-hover-color: var(--zd-body);
+  --vp-code-block-bg: var(--zd-card);
+  --vp-code-lang-color: var(--zd-sub);
+  --vp-code-copy-code-bg: var(--zd-card);
+  --vp-code-copy-code-hover-bg: var(--zd-page);
+
+  --vp-sidebar-bg-color: var(--zd-page);
+  --vp-nav-bg-color: var(--zd-page);
+  --vp-local-nav-bg-color: var(--zd-page);
+  --vp-input-bg-color: var(--zd-card);
+  --vp-input-switch-bg-color: var(--zd-soft);
+  --vp-home-hero-name-color: var(--zd-ink);
+}
+
+body {
+  background: var(--vp-c-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Text: links are ink, underlined; the accent is weight, not colour. */
+.vp-doc a {
+  color: var(--zd-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--zd-hint);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.2s ease;
+}
+.vp-doc a:hover {
+  color: var(--zd-ink);
+  text-decoration-color: var(--zd-ink);
+}
+.vp-doc a.header-anchor {
+  text-decoration: none;
+}
+.vp-doc h1 {
+  letter-spacing: -0.02em;
+}
+.vp-doc h2 {
+  letter-spacing: -0.01em;
+}
+.vp-doc strong {
+  color: var(--zd-ink);
+}
+
+/* Media: the recordings are 960x600; give them a quiet frame. */
+.vp-doc img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 20px 0;
+  border-radius: 12px;
+  border: 1px solid var(--zd-line);
+  background: var(--zd-card);
+}
+
+/* Code: wrap long commands instead of scrolling inside the block. */
+.vp-doc div[class*='language-'] pre,
+.vp-doc div[class*='language-'] code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.vp-doc div[class*='language-'] pre {
+  overflow-x: hidden;
+}
+.vp-doc div[class*='language-'] {
+  border-radius: 12px;
+}
+.vp-doc :not(pre) > code {
+  overflow-wrap: anywhere;
+}
+
+/* Tables: fit the column, wrap long cells; no horizontal scrollbar. */
+.vp-doc table {
+  display: table;
+  width: 100%;
+  table-layout: auto;
+  overflow: visible;
+}
+.vp-doc th,
+.vp-doc td {
+  overflow-wrap: anywhere;
+}
+
+/* Panels scroll without a visible scrollbar. */
+.VPSidebar,
+.VPDocAsideOutline,
+.aside-container,
+.VPNavScreen,
+.VPLocalSearchBox .results,
+.vp-doc table {
+  scrollbar-width: none;
+}
+.VPSidebar::-webkit-scrollbar,
+.aside-container::-webkit-scrollbar,
+.VPNavScreen::-webkit-scrollbar,
+.VPLocalSearchBox .results::-webkit-scrollbar {
+  display: none;
+}
+
+/* Active sidebar entry and outline: ink and weight. */
+.VPSidebarItem.is-active > .item .text {
+  font-weight: 600;
+}
+.VPSidebarItem .text {
+  line-height: 1.45;
+}
+
+/* Search results: a highlighted result is shown by background, not blue. */
+.VPLocalSearchBox .result.selected {
+  --vp-local-search-result-selected-border: var(--zd-ink);
+}
+
+/* Focus rings follow the ink. */
+:focus-visible {
+  outline-color: var(--zd-ink);
+}
+
+/* Outline: long headings wrap instead of being cut off. */
+.VPDocAsideOutline .outline-link {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.4;
+  padding: 4px 0;
+}
