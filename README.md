@@ -637,9 +637,40 @@ The full privacy notes (what the service sees, how long it keeps it, what is pub
 
 ## Update
 
-On a CardputerZero, open **App Store → Updates** in ZeroDesk, or the Store on the device: both update ZeroDesk like any other app. For the GitHub edition, download the newer package and install it the same way.
+Every way of updating below keeps your settings, signed-in browsers, connected devices and app data. To see which version a device runs, open **About This Device**, or run `zerodesk -version` (on a CardputerZero `zerodesk-cp0 -version`).
 
-On a Linux device installed with the install command, run the install command again (without `--claim`). Installed from a package: download the newer package and [install it the same way](#install-a-package-by-hand). Your settings, signed-in browsers, connected devices and app data are kept.
+ZeroDesk 0.5.0 is a pre-release for now (0.5.0-beta, on GitHub only). It is the first version for Linux devices.
+
+**Linux device installed with the install command** (through zerodesk.cc or from GitHub, and a Raspberry Pi set up with `zerodesk.txt`): run the install command again on the device, without `--claim` or other values:
+
+```bash
+curl -fsSL https://zerodesk.cc/install | sudo sh
+```
+
+`https://zerodesk.cc/install` redirects to the installer of the current release, today `https://github.com/richardhxwang/ZeroDesk/releases/download/v0.5.0-beta/install.sh`; that GitHub address always installs 0.5.0-beta. Running the command again:
+
+- replaces the program and the service file, and keeps the account ZeroDesk runs as (`--user <name>` changes it);
+- keeps the Secure Address mode and everything stored before; you do not need to repeat `--https`, `--domain`, `--cert-server` or the tokens, and a value you do give replaces the stored one;
+- needs no claim key: browsers already signed in stay signed in;
+- restarts a running ZeroDesk on the new version once it has finished, and prints a new one-time sign-in link (and a sign-in code, as at the first install) and the `ZERODESK_*` lines. A ZeroDesk that was stopped stays stopped, and the command ends with `ZERODESK_ERROR=service_failed`; add `--start` to start it.
+
+If ZeroDesk was installed from a package, the command stops with `ZERODESK_ERROR=package_installed` and changes nothing: update the package instead.
+
+**Linux device installed from a package:** download the newer package from the **Releases** page and install it with the same command as the first time:
+
+| Distribution | Command |
+|---|---|
+| Debian, Ubuntu, Raspberry Pi OS | `sudo apt install ./zerodesk-linux_<version>-<rev>_<arch>.deb` |
+| Fedora, RHEL, Rocky, Alma | `sudo dnf install ./zerodesk-linux-<version>-<rev>.<arch>.rpm` |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./zerodesk-linux-<version>-<rev>.<arch>.rpm` |
+| Arch Linux | `sudo pacman -U ./zerodesk-linux-<version>-<rev>-<arch>.pkg.tar.zst` |
+| Alpine | `sudo apk add --allow-untrusted ./zerodesk-linux_<version>-r<rev>_<arch>.apk` |
+
+The package keeps the account and the Secure Address mode, and restarts a running ZeroDesk on the new version once the package manager has finished. It prints no sign-in link; run `sudo zerodesk -signin-link` when you need one.
+
+**CardputerZero, Store edition:** the CardputerZero Store offers 0.4.3 until 0.5.0 is final; the 0.5.0 beta is not in the Store. When the Store has a newer version than the one installed, update it in ZeroDesk's **App Store → Updates** or in the Store on the device, like any other app.
+
+**CardputerZero, GitHub edition:** download the newer `zerodesk-cp0_<version>-<rev>+full_arm64.deb` from the **Releases** page (for 0.5.0-beta, `zerodesk-cp0_0.5.0-beta-1+full_arm64.deb`), copy it to the device and run `sudo apt install ./zerodesk-cp0_<version>-<rev>+full_arm64.deb` in its terminal. The Store edition can replace it: App Store → Updates offers the Store's version when it is newer than the installed one, and installing it there switches the device to the Store edition.
 
 ## Uninstall
 

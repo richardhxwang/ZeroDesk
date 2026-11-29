@@ -637,9 +637,40 @@ CardputerZero 的硬件 App 以原生窗口运行，带有真正的控件：摄�
 
 ## 更新
 
-在 CardputerZero 上，打开 ZeroDesk 的 **App Store → 更新**，或者在设备上打开商店：两种方式都能像更新其他 App 一样更新 ZeroDesk。GitHub 版请下载新的安装包，按同样的方法安装。
+下面每种更新方式都会保留你的设置、已登录的浏览器、已连接的设备和 App 数据。要查看设备运行的版本，打开 **关于本机**，或执行 `zerodesk -version`（CardputerZero 上为 `zerodesk-cp0 -version`）。
 
-Linux 设备：用安装命令安装的，再执行一次安装命令即可（不用加 `--claim`）；用安装包安装的，下载新的安装包，按[同样的方法](#用安装包手动安装)安装。你的设置、已登录的浏览器、已连接的设备和 App 数据都会保留。
+ZeroDesk 0.5.0 目前是预发布版（0.5.0-beta，只在 GitHub 上发布），也是第一个支持 Linux 设备的版本。
+
+**用安装命令安装的 Linux 设备**（通过 zerodesk.cc 或从 GitHub 安装，以及用 `zerodesk.txt` 设置的树莓派）：在设备上再执行一次安装命令，不用加 `--claim` 或其他值：
+
+```bash
+curl -fsSL https://zerodesk.cc/install | sudo sh
+```
+
+`https://zerodesk.cc/install` 会跳转到当前版本的安装脚本，目前是 `https://github.com/richardhxwang/ZeroDesk/releases/download/v0.5.0-beta/install.sh`；这个 GitHub 地址始终安装 0.5.0-beta。再次执行安装命令时：
+
+- 替换程序和服务文件，沿用 ZeroDesk 当前运行的账户（用 `--user <账户名>` 可以更换）；
+- 保留安全地址的方式和之前保存的所有内容，不用再写 `--https`、`--domain`、`--cert-server` 或各项令牌；写了的值会替换已保存的值；
+- 不需要认领钥匙：已登录的浏览器保持登录；
+- 正在运行的 ZeroDesk 会在安装完成后以新版本重新启动，终端打印新的一次性登录链接（以及登录码，和第一次安装时一样）和 `ZERODESK_*` 各行。原来已停止的 ZeroDesk 保持停止，命令最后显示 `ZERODESK_ERROR=service_failed`；加 `--start` 即可启动它。
+
+如果 ZeroDesk 是用安装包安装的，这条命令会以 `ZERODESK_ERROR=package_installed` 停止，不做任何更改：请改为更新安装包。
+
+**用安装包安装的 Linux 设备：** 在 **Releases** 页面下载新的安装包，用第一次安装时的命令安装：
+
+| 发行版 | 命令 |
+|---|---|
+| Debian、Ubuntu、Raspberry Pi OS | `sudo apt install ./zerodesk-linux_<版本>-<修订号>_<架构>.deb` |
+| Fedora、RHEL、Rocky、Alma | `sudo dnf install ./zerodesk-linux-<版本>-<修订号>.<架构>.rpm` |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./zerodesk-linux-<版本>-<修订号>.<架构>.rpm` |
+| Arch Linux | `sudo pacman -U ./zerodesk-linux-<版本>-<修订号>-<架构>.pkg.tar.zst` |
+| Alpine | `sudo apk add --allow-untrusted ./zerodesk-linux_<版本>-r<修订号>_<架构>.apk` |
+
+安装包会保留运行账户和安全地址的方式，正在运行的 ZeroDesk 会在包管理器完成后以新版本重新启动。安装包不打印登录链接，需要时执行 `sudo zerodesk -signin-link`。
+
+**CardputerZero 商店版：** 在 0.5.0 正式发布之前，CardputerZero 商店提供的是 0.4.3；0.5.0 的 beta 版不在商店里。商店里有比已安装版本更新的版本时，在 ZeroDesk 的 **App Store → 更新** 里，或在设备上的商店里，像更新其他 App 一样更新。
+
+**CardputerZero GitHub 版：** 在 **Releases** 页面下载新的 `zerodesk-cp0_<version>-<rev>+full_arm64.deb`（0.5.0-beta 是 `zerodesk-cp0_0.5.0-beta-1+full_arm64.deb`），复制到设备上，在它的终端里执行 `sudo apt install ./zerodesk-cp0_<version>-<rev>+full_arm64.deb`。商店版可以取代它：商店里的版本比已安装的版本新时，App Store → 更新 会提供它，在那里安装后设备就改用商店版。
 
 ## 卸载
 
