@@ -353,7 +353,6 @@ const tests = {
 		await ctx.route('**/api/webapps', (r) => {
 			hits++;
 			if (mode === 'fail') return r.abort('connectionreset');
-			if (mode === 'old') return r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>ZeroDesk</title>' });
 			return r.fulfill({ json: [] });
 		});
 		await p.goto(BASE, { waitUntil: 'networkidle' });
@@ -376,7 +375,9 @@ const tests = {
 		// an agent from before web apps: its page fallback answers, the virtual screen opens
 		const o = await page({}, { 'zerodesk:dock-pins': { apps: [{ id: 'foo', name: 'Foo' }] } });
 		await o.ctx.route('**/api/apps', (r) => r.fulfill({ json: [{ id: 'foo', name: 'Foo', terminal: false, hasIcon: false }] }));
-		await o.ctx.route('**/api/webapps', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>ZeroDesk</title>' }));
+		const old_page = await (await fetch(`${BASE}/no-such-page`)).text(); // the page fallback
+		expect(old_page.includes('<div id="root"></div>'), 'the agent serves its web UI page for a route it does not have');
+		await o.ctx.route('**/api/webapps', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: old_page }));
 		await o.p.goto(BASE, { waitUntil: 'networkidle' });
 		await close_windows(o.p);
 		const n0 = await o.p.locator('section.window').count();
