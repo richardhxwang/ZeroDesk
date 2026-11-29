@@ -153,7 +153,7 @@ func cliTextFor(lang string) cliText {
 			orLink:       "或在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
 			portClosed:   "无法从互联网访问端口 %d。请在服务商的防火墙（安全组）中开放该端口。",
 			notReady:     "HTTPS 尚未就绪。",
-			plainPublic:  "此链接经互联网传输时未加密；请在自己的网络中使用，或在自己的电脑上运行 %s <服务器>，保持运行，然后打开 %s。若 ssh 提示本地端口已被占用并退出，请勿打开该链接。若还能访问另一台设备：趁它的隧道仍在运行，打开它的页面，在 ZeroDesk 菜单中选择“退出登录”，等出现登录页面后，关闭通过该隧道打开的所有页面，然后关闭该隧道，再重新运行此命令。若已无法访问那台设备：关闭通过该隧道打开的所有页面，关闭该隧道并重新运行此命令，然后在从未打开过 127.0.0.1 的浏览器配置文件中打开此链接，或先关闭所有已打开的无痕窗口，再在新的无痕窗口中打开。",
+			plainPublic:  "此链接经互联网传输时未加密；请在自己的网络中使用，或在自己的电脑上运行 %s <服务器>，保持运行，然后打开 %s。若 ssh 提示本地端口已被占用并退出，请勿打开该链接：关闭通过另一个隧道打开的所有页面，关闭该隧道并重新运行此命令，然后在从未打开过 127.0.0.1 的浏览器配置文件中打开此链接，或先关闭所有已打开的无痕窗口，再在新的无痕窗口中打开。",
 			applied:      "已切换安全地址方式。",
 			notConfirmed: "正在运行的 ZeroDesk 服务未确认此更改（服务可能未运行），本命令已自行完成切换。",
 			removed:      "已从 %s 删除本设备的名称和 DNS 记录。",
@@ -172,7 +172,7 @@ func cliTextFor(lang string) cliText {
 			orLink:       "またはワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
 			portClosed:   "インターネットからポート %d に接続できません。プロバイダのファイアウォール（セキュリティグループ）で開放してください。",
 			notReady:     "HTTPS はまだ準備中です。",
-			plainPublic:  "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、自分のパソコンで %s <サーバー> を実行したままにして %s を開いてください。ssh がローカルポートを使用できずに終了した場合は、そのリンクを開かないでください。もう一方のデバイスにまだ接続できる場合は、そのトンネルが動いているうちにそのページを開き、ZeroDesk メニューで「ログアウト」を選んでサインインページが表示されるまで待ち、そのトンネル経由で開いたページをすべて閉じてから、そのトンネルを閉じてこのコマンドをもう一度実行してください。そのデバイスにもう接続できない場合は、そのトンネル経由で開いたページをすべて閉じ、トンネルを閉じてこのコマンドをもう一度実行し、127.0.0.1 を一度も開いていないブラウザプロファイルでこのリンクを開くか、開いているプライベートウィンドウをすべて閉じてから新しいプライベートウィンドウで開いてください。",
+			plainPublic:  "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、自分のパソコンで %s <サーバー> を実行したままにして %s を開いてください。ssh がローカルポートを使用できずに終了した場合は、そのリンクを開かないでください。もう一方のトンネル経由で開いたページをすべて閉じ、そのトンネルを閉じてこのコマンドをもう一度実行し、127.0.0.1 を一度も開いていないブラウザプロファイルでこのリンクを開くか、開いているプライベートウィンドウをすべて閉じてから新しいプライベートウィンドウで開いてください。",
 			applied:      "セキュアアドレスの方式を切り替えました。",
 			notConfirmed: "実行中の ZeroDesk サービスから確認がありませんでした（停止している可能性があります）。このコマンドで切り替えを行いました。",
 			removed:      "%s からこのデバイスの名前と DNS レコードを削除しました。",
@@ -191,7 +191,7 @@ func cliTextFor(lang string) cliText {
 		orLink:       "Or open this one-time sign-in link (10 minutes, works once): %s",
 		portClosed:   "Port %d can't be reached from the internet. Open it in your provider's firewall (security group).",
 		notReady:     "HTTPS is not ready yet.",
-		plainPublic:  "This link is not encrypted over the internet; use it on your own network, or on your computer run %s <server>, keep it running, and open %s. If ssh exits because the local port is in use, do not open that link. If the other device can still be reached: while its tunnel still runs, open its page, choose Log Out in the ZeroDesk menu and wait for its sign-in page; then close every page opened through that tunnel, close that tunnel and run this command again. If that device can no longer be reached: close every page opened through that tunnel, close the tunnel, run this command again and open this link in a browser profile that has never opened 127.0.0.1, or in a new private window after closing every private window already open.",
+		plainPublic:  "This link is not encrypted over the internet; use it on your own network, or on your computer run %s <server>, keep it running, and open %s. If ssh exits because the local port is in use, do not open that link: close every page opened through the other tunnel, close that tunnel, run this command again, and open this link in a browser profile that has never opened 127.0.0.1, or in a new private window after closing every private window already open.",
 		applied:      "The secure address mode is switched.",
 		notConfirmed: "The running ZeroDesk service did not confirm the change (it may not be running); this command switched it itself.",
 		removed:      "Removed this device's names and DNS records from %s.",
@@ -315,14 +315,14 @@ func printSigninLink(out io.Writer, t cliText, afterCode bool) (string, int) {
 // apart), so a second port would hand one device's session cookie to the
 // other. For the same reason, when the port is taken by another tunnel,
 // closing it is not enough: the browser keeps that device's session cookie
-// for 127.0.0.1 and would send it to this device with the link. The hint
-// has the user choose Log Out there first (handleLogout revokes the
-// session and clears the cookie) and close every page opened through that
-// tunnel (an open desktop keeps polling and would send its cookie here),
-// or, when that device cannot be reached any more, close those pages and
-// open the link in a profile without cookies for 127.0.0.1 (a private
-// window only after closing the private windows already open, which share
-// one cookie jar).
+// for 127.0.0.1 (possibly in another window or profile than the one in
+// use), and an open desktop page keeps polling and would send it here.
+// Signing out there only revokes the cookie of the window it is done in,
+// so the hint gives one way out that does not depend on where the user was
+// signed in: close the pages opened through the other tunnel and the
+// tunnel, then open the link in a profile without cookies for 127.0.0.1
+// (a private window only after closing the private windows already open,
+// which share one cookie jar).
 type sshHint struct {
 	Command, Arg, URL string
 }

@@ -156,8 +156,8 @@ func TestPrintedSSHHint(t *testing.T) {
 		key := link[strings.LastIndex(link, "/q/")+3:]
 		text := out.String()
 		want := "or on your computer run ssh -o ExitOnForwardFailure=yes -o ClearAllForwardings=no -L " + c.arg + " <server>, keep it running, and open " + c.url + key +
-			". If ssh exits because the local port is in use, do not open that link. If the other device can still be reached: while its tunnel still runs, open its page, choose Log Out in the ZeroDesk menu and wait for its sign-in page; then close every page opened through that tunnel, close that tunnel and run this command again." +
-			" If that device can no longer be reached: close every page opened through that tunnel, close the tunnel, run this command again and open this link in a browser profile that has never opened 127.0.0.1, or in a new private window after closing every private window already open.\n"
+			". If ssh exits because the local port is in use, do not open that link: close every page opened through the other tunnel, close that tunnel, run this command again," +
+			" and open this link in a browser profile that has never opened 127.0.0.1, or in a new private window after closing every private window already open.\n"
 		if !strings.Contains(text, want) {
 			t.Errorf("%s: missing %q in\n%s", c.main, want, text)
 		}
@@ -172,32 +172,32 @@ func TestPrintedSSHHint(t *testing.T) {
 			t.Errorf("%s:\n%s", c.main, text)
 		}
 	}
-	// every language names the menu item as the desktop shows it, says
-	// to sign out before closing the tunnel, and offers a private window
-	quote := map[string][2]string{"en": {"Log Out", ""}, "zh": {"“", "”"}, "ja": {"「", "」"}}
-	private := map[string]string{"en": "private window", "zh": "无痕窗口", "ja": "プライベートウィンドウ"}
+	// every language gives the same single way out, in this order: close
+	// the pages opened through the other tunnel, close that tunnel, then a
+	// cookie-free profile or a new private window opened only after closing
+	// the private windows already open. It never relies on signing out there
+	// (that revokes only the cookie of the window it is done in).
+	steps := map[string][]string{
+		"en": {"close every page opened through the other tunnel", "close that tunnel", "run this command again", "never opened 127.0.0.1", "after closing every private window already open"},
+		"zh": {"关闭通过另一个隧道打开的所有页面", "关闭该隧道", "重新运行此命令", "从未打开过 127.0.0.1", "先关闭所有已打开的无痕窗口", "再在新的无痕窗口中打开"},
+		"ja": {"もう一方のトンネル経由で開いたページをすべて閉じ", "そのトンネルを閉じて", "このコマンドをもう一度実行し", "127.0.0.1 を一度も開いていない", "開いているプライベートウィンドウをすべて閉じてから", "新しいプライベートウィンドウで開いて"},
+	}
 	for _, lang := range []string{"en", "zh", "ja"} {
 		tl := cliTextFor(lang)
 		if strings.Count(tl.plainPublic, "%s") != 2 || strings.Contains(tl.plainPublic, "-L") {
 			t.Errorf("%s hint: %s", lang, tl.plainPublic)
 		}
-		label := uiLabel(t, lang, "menu.logout")
-		named := label
-		if lang != "en" {
-			named = quote[lang][0] + label + quote[lang][1]
+		at := 0
+		for _, step := range steps[lang] {
+			k := strings.Index(tl.plainPublic[at:], step)
+			if k < 0 {
+				t.Errorf("%s hint: step %q missing or out of order: %s", lang, step, tl.plainPublic)
+				break
+			}
+			at += k + len(step)
 		}
-		logOut := strings.Index(tl.plainPublic, named)
-		closeAt := strings.LastIndex(tl.plainPublic, map[string]string{"en": "close that tunnel", "zh": "关闭该隧道", "ja": "そのトンネルを閉じて"}[lang])
-		if logOut < 0 || closeAt < logOut || !strings.Contains(tl.plainPublic, "ZeroDesk") || !strings.Contains(tl.plainPublic, private[lang]) {
-			t.Errorf("%s hint (menu item %q): %s", lang, named, tl.plainPublic)
-		}
-		// both ways out close the pages opened through the old tunnel (an
-		// open desktop keeps polling and would carry its cookie to this
-		// device), and the unreachable case asks for a cookie-free profile
-		pages := map[string]string{"en": "close every page opened through that tunnel", "zh": "关闭通过该隧道打开的所有页面", "ja": "そのトンネル経由で開いたページをすべて閉じ"}[lang]
-		fresh := map[string]string{"en": "never opened 127.0.0.1", "zh": "从未打开过 127.0.0.1", "ja": "127.0.0.1 を一度も開いていない"}[lang]
-		if n := strings.Count(tl.plainPublic, pages); n != 2 || !strings.Contains(tl.plainPublic, fresh) {
-			t.Errorf("%s hint: %d mentions of %q, %q present=%v: %s", lang, n, pages, fresh, strings.Contains(tl.plainPublic, fresh), tl.plainPublic)
+		if label := uiLabel(t, lang, "menu.logout"); strings.Contains(tl.plainPublic, label) {
+			t.Errorf("%s hint still relies on %q: %s", lang, label, tl.plainPublic)
 		}
 	}
 }
