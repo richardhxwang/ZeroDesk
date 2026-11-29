@@ -2,12 +2,13 @@ import { devpath } from '🍎/lib/base.ts';
 import type { ITheme } from '@xterm/xterm';
 import { api, post } from '🍎/lib/api.ts';
 import { as_admin } from './admin.svelte.ts';
+import { preferences } from './preferences.svelte.ts';
 import { t } from './i18n.svelte.ts';
 
 // Downloadable Terminal presets (agent/presets.go). The list, with a few
 // colours per scheme for the tiles, comes from the device; a preset's files
-// are downloaded to the device the first time someone picks it, and from then
-// on every browser that signs in to it can use them.
+// are downloaded to the device once someone confirms it, and from then on
+// every browser that signs in to it can use them.
 
 export type Mode = 'light' | 'dark';
 
@@ -260,5 +261,76 @@ export async function set_shell(next: ShellState, what: string): Promise<boolean
 		return false;
 	} finally {
 		shell.busy = '';
+	}
+}
+
+/* ---- Settings › Terminal: try before downloading ---- */
+
+/**
+ * Settings › Terminal's picking state, shared by the preview, the scheme
+ * grid and the font list. A scheme or font that is not on the device is
+ * only `pending` when picked: the preview shows the scheme, and nothing is
+ * downloaded until Download and Use. The preview has its own Light/Dark,
+ * apart from Appearance.
+ */
+export const trial = $state({
+	/** a scheme or font picked but not downloaded yet */
+	pending: null as { kind: 'theme' | 'font'; id: string } | null,
+	/** the preview's own Light/Dark */
+	preview_mode: 'light' as Mode,
+});
+
+/** Start the pane afresh: nothing pending, the preview in Appearance's mode. */
+export function reset_trial(scheme: Mode) {
+	trial.pending = null;
+	trial.preview_mode = scheme;
+}
+
+/** The scheme the preview shows: the one waiting to be downloaded, or the one in use. */
+export function shown_theme(): string {
+	return trial.pending?.kind === 'theme' ? trial.pending.id : preferences.term_theme;
+}
+
+export function pick_theme(id: string) {
+	if (presets.busy[id]) return;
+	const th = presets.themes.find((p) => p.id === id);
+	if (th && !th.installed) {
+		trial.pending = { kind: 'theme', id };
+		if (!th.preview[trial.preview_mode]) trial.preview_mode = trial.preview_mode === 'dark' ? 'light' : 'dark';
+		return;
+	}
+	trial.pending = null;
+	preferences.term_theme = id;
+}
+
+export function pick_font(id: string) {
+	if (presets.busy[id]) return;
+	const f = presets.fonts.find((p) => p.id === id);
+	if (f && !f.installed) {
+		trial.pending = { kind: 'font', id };
+		return;
+	}
+	trial.pending = null;
+	preferences.term_font = id;
+}
+
+/** Download and Use: download what is pending and apply it. A failure shows on the item. */
+export async function download_pending() {
+	const p = trial.pending;
+	if (!p || presets.busy[p.id]) return;
+	if (!(await get_preset(p.id))) return;
+	if (trial.pending?.id === p.id) trial.pending = null;
+	if (p.kind === 'theme') preferences.term_theme = p.id;
+	else preferences.term_font = p.id;
+}
+
+/** Remove a downloaded scheme or font; one in use falls back to the built-in scheme or the system font. */
+export async function remove_downloaded(kind: 'theme' | 'font', id: string) {
+	if (kind === 'theme' && preferences.term_theme === id) preferences.term_theme = 'zerodesk';
+	if (kind === 'font' && preferences.term_font === id) preferences.term_font = 'system';
+	try {
+		await remove_preset(id);
+	} catch (e) {
+		presets.failed[id] = (e as Error).message;
 	}
 }

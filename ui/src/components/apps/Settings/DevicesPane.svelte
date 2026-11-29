@@ -79,7 +79,7 @@
 
 	async function connect(e: SubmitEvent) {
 		e.preventDefault();
-		if (adding || !address.trim() || !token.trim()) return;
+		if (adding || !address.trim() || (!token.trim() && via !== 'ssh')) return;
 		adding = true;
 		error = '';
 		try {
@@ -108,6 +108,7 @@
 		ssh_auth: 'devices.err_ssh_auth',
 		ssh_unreachable: 'devices.err_ssh_unreachable',
 		ssh_missing: 'devices.err_ssh_missing',
+		ssh_no_token: 'devices.err_ssh_no_token',
 		ssh_failed: 'devices.err_ssh_failed',
 		op_token: 'conn.err_op_token',
 		op_missing: 'conn.err_op_missing',
@@ -235,11 +236,12 @@
 		{/if}
 		<label class="row">
 			<span class="label">{t('devices.token')}</span>
-			<input class="field" bind:value={token} placeholder={t('devices.token_ph')} autocomplete="off" spellcheck="false" type="password" />
+			<!-- over SSH the device's token is read there with the same keys (agent/sshtunnel.go) -->
+			<input class="field" bind:value={token} placeholder={via === 'ssh' ? t('devices.token_ssh_ph') : t('devices.token_ph')} autocomplete="off" spellcheck="false" type="password" />
 		</label>
 		<div class="row end">
 			{#if error}<span class="err grow">{error}</span>{/if}
-			<button class="btn primary" type="submit" disabled={adding || !address.trim() || !token.trim()}>{adding ? t('devices.adding') : t('devices.add')}</button>
+			<button class="btn primary" type="submit" disabled={adding || !address.trim() || (!token.trim() && via !== 'ssh')}>{adding ? t('devices.adding') : t('devices.add')}</button>
 		</div>
 	</form>
 

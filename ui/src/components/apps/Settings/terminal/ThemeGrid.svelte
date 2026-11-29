@@ -1,15 +1,13 @@
 <script lang="ts">
 	import { t } from '🍎/state/i18n.svelte.ts';
-	import { preferences } from '🍎/state/preferences.svelte.ts';
-	import { get_preset, presets, type Mode } from '🍎/state/presets.svelte.ts';
+	import { pick_theme, presets, shown_theme, trial, type Mode } from '🍎/state/presets.svelte.ts';
 	import { ZERODESK } from './schemes.ts';
 
 	// Settings › Terminal › Colours: the built-in scheme and the downloadable ones.
+	// Picking one not on the device only shows it in the preview (TermPreview
+	// asks before downloading); the mark follows the scheme the preview shows.
 
-	async function pick_theme(id: string) {
-		if (presets.busy[id]) return;
-		if (id === 'zerodesk' || (await get_preset(id))) preferences.term_theme = id;
-	}
+	const shown = $derived(shown_theme());
 </script>
 
 {#snippet swatch(preview: Partial<Record<Mode, string[]>>)}
@@ -36,12 +34,18 @@
 
 <h2>{t('settings.term_colors')}</h2>
 <div class="themes">
-	<button class="theme" class:on={preferences.term_theme === 'zerodesk'} onclick={() => pick_theme('zerodesk')}>
+	<button class="theme" class:on={shown === 'zerodesk'} onclick={() => pick_theme('zerodesk')}>
 		<span class="swatch">{@render swatch(ZERODESK)}</span>
 		<span class="cap"><b>ZeroDesk</b></span>
 	</button>
 	{#each presets.themes as th (th.id)}
-		<button class="theme" class:on={preferences.term_theme === th.id} onclick={() => pick_theme(th.id)} title={presets.failed[th.id] ?? th.name}>
+		<button
+			class="theme"
+			class:on={shown === th.id}
+			class:trial={trial.pending?.id === th.id}
+			onclick={() => pick_theme(th.id)}
+			title={presets.failed[th.id] ?? th.name}
+		>
 			<span class="swatch">
 				{@render swatch(th.preview)}
 				{@render cloud(th.id, th.installed)}
@@ -127,6 +131,13 @@
 			box-shadow:
 				0 0 0 2px var(--zd-window-bg),
 				0 0 0 4px var(--zd-text);
+		}
+
+		/* picked, not downloaded yet */
+		&.trial .swatch {
+			box-shadow:
+				0 0 0 2px var(--zd-window-bg),
+				0 0 0 4px var(--zd-text-tertiary);
 		}
 
 		&.ghost .swatch {

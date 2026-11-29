@@ -46,6 +46,7 @@ var (
 // Codes of SSH failures (peerError codes, turned into sentences by the page).
 const (
 	sshErrMissing  = "ssh_missing"     // no ssh client on this machine
+	sshErrNoToken  = "ssh_no_token"    // signed in, but that account has no ZeroDesk token
 	sshErrHostKey  = "ssh_host_key"    // host key unknown or changed
 	sshErrAuth     = "ssh_auth"        // the key was not accepted
 	sshErrUnreach  = "ssh_unreachable" // no SSH answer at that address
@@ -162,6 +163,63 @@ func (t sshTarget) args(local string) []string {
 		a = append(a, "-l", t.User)
 	}
 	return append(a, "--", t.Host)
+}
+
+// sshTokenCommand prints ZeroDesk's access token for the account ssh signs
+// in as (the remote shell expands $HOME). It is a fixed string: nothing from
+// the browser is part of it.
+const sshTokenCommand = `cat -- "$HOME/.config/zerodesk/token"`
+
+var sshTokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{16,256}$`)
+
+// errSSHNoToken: signed in, but that account has no ZeroDesk token (ZeroDesk
+// runs as another user there, or is not installed).
+var errSSHNoToken = errors.New("signed in, but that account has no ZeroDesk access token: sign in as the user ZeroDesk runs as, or enter the token")
+
+// readToken signs in to the device with the same options as a tunnel and
+// reads ZeroDesk's access token there, so a device reached over SSH needs
+// nothing copied by hand. The token is read from ssh's output only.
+var sshReadToken = func(ctx context.Context, t sshTarget) (string, error) {
+	path, err := exec.LookPath("ssh")
+	if err != nil {
+		return "", &peerError{sshErrMissing, errors.New("this machine has no ssh client (install openssh-client)")}
+	}
+	args := t.args("")
+	// the same options, without the forward: run one fixed command instead
+	keep := args[:0:0]
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "-N", "-T":
+			continue
+		case "-L":
+			i++
+			continue
+		case "-o":
+			if strings.HasPrefix(args[i+1], "ExitOnForwardFailure") {
+				i++
+				continue
+			}
+		}
+		keep = append(keep, args[i])
+	}
+	cmd := exec.CommandContext(ctx, path, append(append([]string{"-T"}, keep...), sshTokenCommand)...)
+	stderr := &capBuffer{max: sshMaxStderr}
+	var out capBuffer
+	out.max = 1024
+	cmd.Stdout, cmd.Stderr = &out, stderr
+	sshProcAttr(cmd)
+	if err := cmd.Run(); err != nil {
+		// 255 is ssh's own failure; any other status is the command's (no token file)
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() == 255 || ctx.Err() != nil {
+			return "", classifySSH(stderr.String())
+		}
+		return "", &peerError{sshErrNoToken, errSSHNoToken}
+	}
+	tok := strings.TrimSpace(out.String())
+	if !sshTokenRe.MatchString(tok) {
+		return "", &peerError{sshErrNoToken, errSSHNoToken}
+	}
+	return tok, nil
 }
 
 // ---- the tunnels ----

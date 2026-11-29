@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import { preferences } from '🍎/state/preferences.svelte.ts';
-	import { load_presets, load_shell } from '🍎/state/presets.svelte.ts';
+	import { load_presets, load_shell, reset_trial } from '🍎/state/presets.svelte.ts';
 	import FontCard from './terminal/FontCard.svelte';
 	import ShellCards from './terminal/ShellCards.svelte';
 	import TermPreview from './terminal/TermPreview.svelte';
@@ -10,12 +10,18 @@
 	import ThemeGrid from './terminal/ThemeGrid.svelte';
 
 	// Settings › Terminal. Colour schemes and fonts that are not on the device
-	// yet sit among the others with a small cloud mark; picking one downloads
-	// it (agent/presets.go) and applies it. Each part is its own component in
-	// ./terminal/; none adds a wrapper, so they stay direct children of
-	// Settings' content column.
+	// yet sit among the others with a small cloud mark. Picking a scheme shows
+	// it in the preview first; nothing is downloaded (agent/presets.go) until
+	// Download and Use. Downloaded ones can be removed again. The preview has
+	// its own Light/Dark switch, apart from Appearance. Each part is its own
+	// component in ./terminal/, sharing that state through presets.svelte.ts;
+	// none adds a wrapper, so they stay direct children of Settings' content
+	// column.
 
 	let error = $state('');
+
+	// nothing pending, and the preview starts in Appearance's mode, each time the pane opens
+	reset_trial(preferences.theme.scheme);
 
 	onMount(() => {
 		preferences.seen_terminal_settings = true;

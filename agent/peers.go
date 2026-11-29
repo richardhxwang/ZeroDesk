@@ -425,6 +425,17 @@ func (s *server) addPeer(ctx context.Context, body peerAddRequest) (peerView, *p
 		base = t.String()
 	}
 	token := strings.TrimSpace(body.Token)
+	if token == "" && isSSHAddress(base) {
+		// reached over SSH: the device's token is read there, with the same keys
+		t, _ := parseSSHTarget(base)
+		rctx, cancel := context.WithTimeout(ctx, sshReadyTimeout)
+		tok, err := sshReadToken(rctx, t)
+		cancel()
+		if err != nil {
+			return peerView{}, &peerAddFailure{http.StatusBadGateway, peerErrCode(err), err.Error()}
+		}
+		token = tok
+	}
 	if token == "" || len(token) > 256 {
 		return peerView{}, &peerAddFailure{http.StatusBadRequest, "no_token", "enter that device's access token"}
 	}

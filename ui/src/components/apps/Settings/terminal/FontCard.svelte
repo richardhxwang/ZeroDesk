@@ -1,26 +1,14 @@
 <script lang="ts">
 	import { format_bytes, t } from '🍎/state/i18n.svelte.ts';
 	import { preferences } from '🍎/state/preferences.svelte.ts';
-	import { get_preset, local_font_available, presets, remove_preset, type PresetFont } from '🍎/state/presets.svelte.ts';
+	import { download_pending, local_font_available, pick_font, presets, remove_downloaded, trial } from '🍎/state/presets.svelte.ts';
 
 	// Settings › Terminal › Font: the system font, the downloadable ones and a font installed on the computer.
+	// Picking one not on the device asks first, under its row; downloaded ones can be removed.
 
 	const local_missing = $derived(
 		preferences.term_font === 'local' && !!preferences.term_font_local.trim() && !local_font_available(preferences.term_font_local),
 	);
-
-	async function pick_font(id: string) {
-		if (presets.busy[id]) return;
-		if (id === 'system' || id === 'local' || (await get_preset(id))) preferences.term_font = id;
-	}
-
-	async function remove_font(f: PresetFont) {
-		try {
-			await remove_preset(f.id);
-		} catch (e) {
-			presets.failed[f.id] = (e as Error).message;
-		}
-	}
 </script>
 
 {#snippet cloud(id: string, installed: boolean)}
@@ -44,13 +32,28 @@
 				{#if presets.failed[f.id]}<small class="err">{t('settings.download_failed')}</small>
 				{:else if f.nerd}<small>{t('settings.term_nerd')}</small>{/if}
 			</span>
-			{#if f.installed && f.nerd && preferences.term_font !== f.id}
-				<button class="link" onclick={(e) => (e.stopPropagation(), remove_font(f))}>{t('settings.remove')}</button>
+			{#if f.installed}
+				<button class="link" onclick={(e) => (e.stopPropagation(), remove_downloaded('font', f.id))}>{t('settings.remove')}</button>
 			{/if}
 			{#if !f.installed && !presets.busy[f.id]}<span class="size">{format_bytes(f.size)}</span>{/if}
 			{@render cloud(f.id, f.installed)}
 			{#if preferences.term_font === f.id}<i class="f7-icons check">checkmark_alt</i>{/if}
 		</div>
+		{#if trial.pending?.kind === 'font' && trial.pending.id === f.id}
+			{@const busy = !!presets.busy[f.id]}
+			<div class="row sub">
+				<span class="grow"><small>{t('settings.font_preview_later')}</small></span>
+				<!-- .pane takes no box; it brings Settings' shared buttons (settings.css) -->
+				<span class="pane"
+					><span class="acts">
+						<button class="btn" onclick={() => (trial.pending = null)} disabled={busy}>{t('settings.cancel')}</button>
+						<button class="btn primary" onclick={download_pending} disabled={busy}>
+							{#if busy}<span class="spinner" aria-hidden="true"></span>{/if}{t('settings.download_use')}
+						</button>
+					</span></span
+				>
+			</div>
+		{/if}
 	{/each}
 	<div class="row pick local" role="button" tabindex="0" onclick={() => pick_font('local')} onkeydown={(e) => e.key === 'Enter' && pick_font('local')}>
 		<span class="grow">
@@ -187,6 +190,46 @@
 			box-shadow:
 				var(--zd-control-shadow),
 				0 0 0 2px var(--zd-hairline-strong);
+		}
+	}
+
+	/* under a font row: confirm the download */
+	.row.sub {
+		flex-wrap: wrap;
+		row-gap: 8px;
+		animation: confirm-in 220ms var(--zd-ease-out);
+
+		/* never cut: on a narrow window the buttons move to a line of their own */
+		.grow {
+			flex: 1 0 auto;
+		}
+
+		small {
+			color: var(--zd-text-secondary);
+			font-size: 12px;
+			white-space: nowrap;
+		}
+
+		.acts {
+			display: flex;
+			gap: 12px;
+			margin-left: auto;
+		}
+
+		/* Settings' buttons, laid out to hold a spinner */
+		.btn {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			flex: none;
+			white-space: nowrap;
+		}
+	}
+
+	@keyframes confirm-in {
+		from {
+			opacity: 0;
+			transform: translateY(-4px);
 		}
 	}
 

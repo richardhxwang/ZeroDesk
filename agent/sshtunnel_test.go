@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -432,5 +433,58 @@ func TestHTTPSPeerVerifiesTheCertificate(t *testing.T) {
 	}
 	if plain != 0 {
 		t.Fatal("a request went over plain HTTP")
+	}
+}
+
+// A device reached over SSH needs no token copied by hand: it is read there
+// with the same keys, by one fixed command, never through a forward.
+func TestSSHReadsTheDevicesToken(t *testing.T) {
+	dir := t.TempDir()
+	args := filepath.Join(dir, "args")
+	write := func(body string) {
+		script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + args + "\n" + body
+		if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	target, err := parseSSHTarget("ssh://zd@box.example:2222")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	write("echo ' 0123456789abcdef01234567 '\n")
+	tok, err := sshReadToken(context.Background(), target)
+	if err != nil || tok != "0123456789abcdef01234567" {
+		t.Fatalf("token %q, %v", tok, err)
+	}
+	b, _ := os.ReadFile(args)
+	got := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if got[len(got)-1] != sshTokenCommand || got[len(got)-2] != "box.example" || got[len(got)-3] != "--" {
+		t.Errorf("ssh ran %q", got)
+	}
+	for _, a := range got {
+		if a == "-L" || a == "-N" || strings.HasPrefix(a, "ExitOnForwardFailure") {
+			t.Errorf("token read asked for a forward: %q", got)
+		}
+	}
+	if !strings.Contains(string(b), "BatchMode=yes") || !strings.Contains(string(b), "StrictHostKeyChecking=yes") {
+		t.Errorf("token read may prompt: %q", got)
+	}
+
+	// signed in, but ZeroDesk runs as another account there
+	write("echo 'cat: /home/zd/.config/zerodesk/token: No such file or directory' >&2\nexit 1\n")
+	if _, err := sshReadToken(context.Background(), target); peerErrCode(err) != sshErrNoToken {
+		t.Errorf("no token file: %v (%s)", err, peerErrCode(err))
+	}
+	// anything that is not a token is not one
+	write("echo 'Welcome to the server'\n")
+	if _, err := sshReadToken(context.Background(), target); peerErrCode(err) != sshErrNoToken {
+		t.Errorf("banner taken for a token: %v", err)
+	}
+	// ssh itself failed: its own reason
+	write("echo 'zd@box.example: Permission denied (publickey).' >&2\nexit 255\n")
+	if _, err := sshReadToken(context.Background(), target); peerErrCode(err) != sshErrAuth {
+		t.Errorf("refused key: %v (%s)", err, peerErrCode(err))
 	}
 }

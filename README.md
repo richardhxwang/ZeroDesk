@@ -243,7 +243,7 @@ A device elsewhere (a VPS, a computer at another place) can be connected in thre
 
 - **Tailscale:** enter its Tailscale address (`100.x.y.z`) or MagicDNS name.
 - **HTTPS:** behind a reverse proxy or Cloudflare Tunnel, enter its `https://` address. The certificate must be valid; add the name in that device's **Settings → General → Names**.
-- **SSH:** choose **Connect via → SSH** and enter `user@host` (or `user@host:2222`). The desktop you use opens an SSH tunnel to that device with its own user's SSH keys and `known_hosts`, and keeps it open while the device is connected. It never asks for a password or accepts an unknown host key: connect once with `ssh user@host` in Terminal first. **ZeroDesk port** is the port ZeroDesk listens on there (8686).
+- **SSH:** choose **Connect via → SSH** and enter `user@host` (or `user@host:2222`). The desktop you use opens an SSH tunnel to that device with its own user's SSH keys and `known_hosts`, and keeps it open while the device is connected. It never asks for a password or accepts an unknown host key: connect once with `ssh user@host` in Terminal first. **ZeroDesk port** is the port ZeroDesk listens on there (8686). Leave **Access token** empty to have it read over SSH: sign in as the user ZeroDesk runs as there, and nothing has to be copied by hand. Nothing needs to be open on that device except SSH.
 
 A plain `http://` address outside your local network, Tailscale or this machine is refused, because the access token would cross the Internet unencrypted.
 
