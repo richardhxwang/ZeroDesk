@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 )
@@ -47,8 +46,8 @@ type sessionRec struct {
 	DeviceID       string    `json:"device_id"`
 	OrganizationID string    `json:"organization_id,omitempty"`
 	Role           string    `json:"role"`
-	Method         string    `json:"method"`              // pair | qr | token | upgrade | zagent
-	ParentID       string    `json:"parent_id,omitempty"` // zagent: the session it was handed off from
+	Method         string    `json:"method"`              // pair | qr | token | upgrade | zagent | handoff | code | claim
+	ParentID       string    `json:"parent_id,omitempty"` // zagent, handoff: the session it was handed off from
 	UserAgent      string    `json:"user_agent,omitempty"`
 	IP             string    `json:"ip,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
@@ -178,14 +177,29 @@ func (st *sessionStore) writeSessions(set map[string]*sessionRec) error {
 
 func (st *sessionStore) saveLocked() error { return st.writeSessions(st.byHash) }
 
+// How a session ends with the one it was handed off from (ParentID):
+//
+//   - A Zagent session (zagent.local) ends with its parent however that
+//     ends, signed out or expired.
+//   - A hand-off between the plain and the secure address (method
+//     "handoff") is the same browser at another origin. It is signed out
+//     with its parent, but does not lapse with it: the browser moved on and
+//     no longer uses the parent, which expires unused while the hand-off
+//     stays in use.
+//
+// keep, if set, selects sessions that are never removed with another one
+// (Sign Out All keeps the browser that asked).
+const handoffMethod = "handoff"
+
 // withoutLocked returns the session set minus the sessions drop selects and
-// every session handed off from a removed one, and the removed ids.
-func (st *sessionStore) withoutLocked(drop func(rec *sessionRec) bool) (map[string]*sessionRec, []string) {
+// every session that ends with a removed one, and the removed ids. revoked
+// says whether drop signs sessions out (true) or only removes expired ones.
+func (st *sessionStore) withoutLocked(drop func(rec *sessionRec) bool, revoked bool, keep func(rec *sessionRec) bool) (map[string]*sessionRec, []string) {
 	next := make(map[string]*sessionRec, len(st.byHash))
-	gone := map[string]bool{}
+	gone := map[string]bool{} // removed id → signed out (true) or expired
 	for h, rec := range st.byHash {
 		if drop(rec) {
-			gone[rec.ID] = true
+			gone[rec.ID] = revoked
 		} else {
 			next[h] = rec
 		}
@@ -193,11 +207,16 @@ func (st *sessionStore) withoutLocked(drop func(rec *sessionRec) bool) (map[stri
 	for changed := true; changed; { // hand-offs of hand-offs
 		changed = false
 		for h, rec := range next {
-			if rec.ParentID != "" && gone[rec.ParentID] {
-				gone[rec.ID] = true
-				delete(next, h)
-				changed = true
+			signedOut, removed := gone[rec.ParentID]
+			if rec.ParentID == "" || !removed || keep != nil && keep(rec) {
+				continue
 			}
+			if rec.Method == handoffMethod && !signedOut {
+				continue // the parent only lapsed
+			}
+			gone[rec.ID] = signedOut
+			delete(next, h)
+			changed = true
 		}
 	}
 	ids := make([]string, 0, len(gone))
@@ -205,6 +224,11 @@ func (st *sessionStore) withoutLocked(drop func(rec *sessionRec) bool) (map[stri
 		ids = append(ids, id)
 	}
 	return next, ids
+}
+
+// expiredAt selects the sessions that have expired at now.
+func expiredAt(now time.Time) func(rec *sessionRec) bool {
+	return func(rec *sessionRec) bool { return !now.Before(rec.ExpiresAt) }
 }
 
 // create starts a session for the device owner and returns the cookie value.
@@ -223,14 +247,17 @@ func (st *sessionStore) createWith(r *http.Request, method, parent string) (stri
 	return st.createChecked(r, method, parent, parent)
 }
 
-// createAfter starts a session only while prior is signed in, checked in
-// the same step as the creation (a sign-out cannot fall in between), but
-// does not tie the two: the new session lives on its own (HTTP → HTTPS).
-func (st *sessionStore) createAfter(r *http.Request, method, prior string) (string, sessionRec, error) {
+// createHandoff starts the session for a browser moving between the plain
+// and the secure address, only while prior (the session it moves from) is
+// signed in, checked in the same step as the creation so a sign-out cannot
+// fall in between. The new session is signed out with prior (and with
+// whatever prior is signed out with), but outlives prior's expiry
+// (withoutLocked).
+func (st *sessionStore) createHandoff(r *http.Request, prior string) (string, sessionRec, error) {
 	if prior == "" {
 		return "", sessionRec{}, errNoParent
 	}
-	return st.createChecked(r, method, "", prior)
+	return st.createChecked(r, handoffMethod, prior, prior)
 }
 
 // createChecked starts a session recorded with parent, if alive (when not
@@ -260,7 +287,7 @@ func (st *sessionStore) createChecked(r *http.Request, method, parent, alive str
 		}
 	}
 	st.mu.Lock()
-	next, evicted := st.withoutLocked(func(rec *sessionRec) bool { return !now.Before(rec.ExpiresAt) })
+	next, evicted := st.withoutLocked(expiredAt(now), false, nil)
 	if alive != "" {
 		found := false
 		for _, p := range next {
@@ -349,11 +376,17 @@ func (st *sessionStore) has(id string) bool {
 	return false
 }
 
-// revokeWhere removes every session for which drop returns true, and the
+// revokeWhere signs out every session for which drop returns true, and the
 // sessions handed off from them. Nothing changes if it cannot be saved.
 func (st *sessionStore) revokeWhere(drop func(rec *sessionRec) bool) (int, error) {
+	return st.removeWhere(drop, true, nil)
+}
+
+// removeWhere is revokeWhere for signed-out (revoked) or expired sessions,
+// never removing what keep selects along with another session.
+func (st *sessionStore) removeWhere(drop func(rec *sessionRec) bool, revoked bool, keep func(rec *sessionRec) bool) (int, error) {
 	st.mu.Lock()
-	next, gone := st.withoutLocked(drop)
+	next, gone := st.withoutLocked(drop, revoked, keep)
 	if len(gone) > 0 {
 		if err := st.writeSessions(next); err != nil {
 			st.mu.Unlock()
@@ -371,10 +404,63 @@ func (st *sessionStore) revoke(id string) (bool, error) {
 	return n > 0, err
 }
 
+// revokeToken signs out the browser holding the cookie value tok: its
+// session, the sessions handed off from it, and the sessions it was itself
+// handed over from between the plain and the secure address (the same
+// browser at its other origin).
 func (st *sessionStore) revokeToken(tok string) error {
 	h := hashSessionToken(tok)
-	_, err := st.revokeWhere(func(rec *sessionRec) bool { return rec.Hash == h })
+	var chain map[string]bool
+	_, err := st.revokeWhere(func(rec *sessionRec) bool {
+		if chain == nil { // drop runs under st.mu: the set is read once, in the same step
+			chain = map[string]bool{}
+			for _, r := range st.byHash {
+				for cur := r; r.Hash == h && cur != nil && !chain[cur.ID]; cur = st.byIDLocked(cur.ParentID) {
+					chain[cur.ID] = true
+					if cur.Method != handoffMethod {
+						break
+					}
+				}
+			}
+		}
+		return chain[rec.ID]
+	})
 	return err
+}
+
+// revokeAllBut signs out every session but keep and the sessions handed off
+// from it (Sign Out All from a browser). keep stays signed in also when the
+// session it was handed off from is signed out.
+func (st *sessionStore) revokeAllBut(keep string) (int, error) {
+	var tree map[string]bool
+	inTree := func(rec *sessionRec) bool {
+		if tree == nil { // runs under st.mu
+			tree = map[string]bool{keep: true}
+			for changed := true; changed; {
+				changed = false
+				for _, r := range st.byHash {
+					if !tree[r.ID] && r.ParentID != "" && tree[r.ParentID] {
+						tree[r.ID] = true
+						changed = true
+					}
+				}
+			}
+		}
+		return tree[rec.ID]
+	}
+	return st.removeWhere(func(rec *sessionRec) bool { return !inTree(rec) }, true, inTree)
+}
+
+func (st *sessionStore) byIDLocked(id string) *sessionRec {
+	if id == "" {
+		return nil
+	}
+	for _, rec := range st.byHash {
+		if rec.ID == id {
+			return rec
+		}
+	}
+	return nil
 }
 
 func (st *sessionStore) notify(ids []string) {
@@ -418,14 +504,15 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, tok string) {
 	})
 }
 
-// errSharedName: no session is started on zerodesk.local (lanname.go).
-var errSharedName = errors.New("sign in at this device's own address, not at " + lanNameHost)
+// errSharedName: no session is started on a shared name (lanname.go).
+var errSharedName = errors.New("sign in at this device's own address, not at a name shared by several devices")
 
-// onSharedName: r came for zerodesk.local, a name that moves between
-// devices. A cookie set there would be sent to whichever device holds the
-// name next, so sessions are neither started nor accepted on it.
+// onSharedName: r came for a name that moves between devices
+// (zerodesk.local, or the name set with -lan-name). A cookie set there
+// would be sent to whichever device holds the name next, so sessions are
+// neither started nor accepted on it, for pages and API calls alike.
 func onSharedName(r *http.Request) bool {
-	return r != nil && strings.TrimSuffix(requestHost(r), ".") == lanNameHost
+	return r != nil && isSharedName(requestHost(r))
 }
 
 // setNotice leaves a reason for the sign-in page (readable by its script,
@@ -465,9 +552,9 @@ func (s *server) issueSession(w http.ResponseWriter, r *http.Request, method, pa
 	return rec, nil
 }
 
-// issueSessionAfter signs the browser behind r in while the session prior
-// is still signed in (sessionStore.createAfter).
-func (s *server) issueSessionAfter(w http.ResponseWriter, r *http.Request, method, prior string) (sessionRec, error) {
+// issueHandoff signs the browser behind r in while the session prior is
+// still signed in, tied to it (sessionStore.createHandoff).
+func (s *server) issueHandoff(w http.ResponseWriter, r *http.Request, prior string) (sessionRec, error) {
 	if s.sessions == nil {
 		return sessionRec{}, nil
 	}
@@ -476,7 +563,7 @@ func (s *server) issueSessionAfter(w http.ResponseWriter, r *http.Request, metho
 	}
 	s.credMu.Lock()
 	defer s.credMu.Unlock()
-	tok, rec, err := s.sessions.createAfter(r, method, prior)
+	tok, rec, err := s.sessions.createHandoff(r, prior)
 	if err != nil {
 		return sessionRec{}, err
 	}
@@ -500,14 +587,13 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, method str
 
 // sweepExpired removes expired sessions for good (and what they opened).
 func (st *sessionStore) sweepExpired() {
-	now := st.now()
-	expired := func(rec *sessionRec) bool { return !now.Before(rec.ExpiresAt) }
-	if _, err := st.revokeWhere(expired); err != nil {
+	expired := expiredAt(st.now())
+	if _, err := st.removeWhere(expired, false, nil); err != nil {
 		log.Printf("sessions: could not remove expired sessions: %v", err)
 		// Not saved, but they no longer sign anyone in (lookup checks the
 		// expiry): close what they opened anyway.
 		st.mu.Lock()
-		_, gone := st.withoutLocked(expired)
+		_, gone := st.withoutLocked(expired, false, nil)
 		st.mu.Unlock()
 		st.notify(gone)
 	}
@@ -575,11 +661,15 @@ func (s *server) handleSessionsReset(w http.ResponseWriter, r *http.Request) {
 	s.conns.closeOwner(tokenConnsOwner)
 	// the copy in 1Password, if connected, gets the new token (onepassword.go)
 	s.tokenReplaced()
-	// From a browser: keep that browser (and its Zagent hand-off). From a
-	// script (access token, no browser session): sign everyone out.
-	n, err := s.sessions.revokeWhere(func(rec *sessionRec) bool {
-		return cur.ID == "" || rec.ID != cur.ID && rec.ParentID != cur.ID
-	})
+	// From a browser: keep that browser (and its hand-offs). From a script
+	// (access token, no browser session): sign everyone out.
+	var n int
+	var err error
+	if cur.ID == "" {
+		n, err = s.sessions.revokeWhere(func(*sessionRec) bool { return true })
+	} else {
+		n, err = s.sessions.revokeAllBut(cur.ID)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "the access token was replaced, but other browsers could not be signed out: " + err.Error()})
 		return

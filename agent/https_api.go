@@ -86,7 +86,8 @@ func (s *server) moveToPlain(r *http.Request, session string) *httpsMove {
 // A browser signed in over HTTP asks for a key (POST /api/https/handoff)
 // and opens https://<name>:<port>/q/<key>, which signs it in there. The key
 // works once, for about a minute, and only while the session that asked
-// for it is still signed in.
+// for it is still signed in. The new session is signed out with that one
+// (sessions.go, createHandoff).
 
 const handoffLifetime = 60 * time.Second
 
@@ -168,7 +169,8 @@ func (s *server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 // signInWithHandoff is the /q/<key> path for a hand-off key. The key works
 // once, only on the address and with the scheme it was made for (TLS for
 // https), and only while the session that asked for it is still signed in
-// (checked together with the creation of the new session).
+// (checked together with the creation of the new session, which is then
+// signed out with it).
 func (s *server) signInWithHandoff(w http.ResponseWriter, r *http.Request, key string) bool {
 	hk, ok := s.handoffs.take(key, time.Now())
 	if !ok || s.sessions == nil {
@@ -182,7 +184,7 @@ func (s *server) signInWithHandoff(w http.ResponseWriter, r *http.Request, key s
 		log.Printf("https: hand-off key used on %q, not on the secure address it was made for", r.Host)
 		return false
 	}
-	if _, err := s.issueSessionAfter(w, r, "handoff", hk.parent); err != nil {
+	if _, err := s.issueHandoff(w, r, hk.parent); err != nil {
 		if !errors.Is(err, errNoParent) {
 			log.Printf("https: hand-off sign-in: %v", err)
 		}
