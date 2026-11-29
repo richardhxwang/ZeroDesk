@@ -7,9 +7,11 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,10 +29,12 @@ import (
 var errHTTPSNotReady = errors.New("the secure address is not ready")
 
 // issueSigninCode makes a code, posts {lookup, blob} and keeps it in
-// codes.json for the sign-in check.
+// codes.json for the sign-in check, bound to the code service, identity
+// and site it was made for (codeBinding).
 func issueSigninCode(ctx context.Context, dir, source string, newSvc func(string) certService) (liveCode, error) {
 	v := loadHTTPSView(dir, time.Now())
-	if !v.Ready || v.CodeService == "" {
+	b := viewBinding(v)
+	if !v.Ready || !b.valid() || b != currentCodeBinding(dir) {
 		return liveCode{}, errHTTPSNotReady
 	}
 	code := randomCodeChars(codeLength)
@@ -42,7 +46,7 @@ func issueSigninCode(ctx context.Context, dir, source string, newSvc func(string
 	if err := newSvc(v.CodeService).PostCode(ctx, keys.Lookup, blob); err != nil {
 		return liveCode{}, err
 	}
-	lc := liveCode{Code: code, Proof: keys.Proof, Expires: time.Now().Add(codeLifetime - 15*time.Second), Source: source}
+	lc := liveCode{Code: code, Proof: keys.Proof, Expires: time.Now().Add(codeLifetime - 15*time.Second), Source: source, codeBinding: b}
 	return lc, addCode(dir, lc, time.Now())
 }
 
@@ -136,6 +140,7 @@ func cliLang() string {
 type cliText struct {
 	enterCode, claimWait, link, orLink, portClosed, notReady, plainPublic   string
 	applied, notConfirmed, removed, notRemoved, stopped, superseded, failed string
+	unchecked, unknown                                                      string
 }
 
 func cliTextFor(lang string) cliText {
@@ -148,7 +153,7 @@ func cliTextFor(lang string) cliText {
 			orLink:       "或在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
 			portClosed:   "无法从互联网访问端口 %d。请在服务商的防火墙（安全组）中开放该端口。",
 			notReady:     "HTTPS 尚未就绪。",
-			plainPublic:  "此链接经互联网传输时未加密；请在自己的网络中使用，或通过 ssh -L %d:127.0.0.1:%d <服务器> 后打开 http://localhost:%d。",
+			plainPublic:  "此链接经互联网传输时未加密；请在自己的网络中使用，或在自己的电脑上运行 ssh -L %s <服务器> 后打开 %s。",
 			applied:      "已切换安全地址方式。",
 			notConfirmed: "正在运行的 ZeroDesk 服务未确认此更改（服务可能未运行），本命令已自行完成切换。",
 			removed:      "已从 %s 删除本设备的名称和 DNS 记录。",
@@ -156,6 +161,8 @@ func cliTextFor(lang string) cliText {
 			stopped:      "无法从 %s 删除本设备的名称和 DNS 记录（%s）。ZeroDesk 不再自动重试；再次运行此命令会重试一次。",
 			superseded:   "在此期间已保存另一项安全地址更改，本次更改未获确认。请重新运行此命令。",
 			failed:       "无法应用此更改：%s",
+			unchecked:    "此更改已生效，但无法确认旧名称是否已删除：%s",
+			unknown:      "无法确认设置已生效",
 		}
 	case "ja":
 		return cliText{
@@ -165,7 +172,7 @@ func cliTextFor(lang string) cliText {
 			orLink:       "またはワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
 			portClosed:   "インターネットからポート %d に接続できません。プロバイダのファイアウォール（セキュリティグループ）で開放してください。",
 			notReady:     "HTTPS はまだ準備中です。",
-			plainPublic:  "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、ssh -L %d:127.0.0.1:%d <サーバー> を実行して http://localhost:%d を開いてください。",
+			plainPublic:  "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、自分のパソコンで ssh -L %s <サーバー> を実行して %s を開いてください。",
 			applied:      "セキュアアドレスの方式を切り替えました。",
 			notConfirmed: "実行中の ZeroDesk サービスから確認がありませんでした（停止している可能性があります）。このコマンドで切り替えを行いました。",
 			removed:      "%s からこのデバイスの名前と DNS レコードを削除しました。",
@@ -173,6 +180,8 @@ func cliTextFor(lang string) cliText {
 			stopped:      "%s からこのデバイスの名前と DNS レコードを削除できませんでした（%s）。ZeroDesk は自動では再試行しません。このコマンドをもう一度実行すると再試行します。",
 			superseded:   "この間に別のセキュアアドレスの変更が保存されたため、今回の変更は確認されていません。コマンドをもう一度実行してください。",
 			failed:       "変更を適用できませんでした：%s",
+			unchecked:    "変更は有効になりましたが、古い名前が削除されたか確認できません：%s",
+			unknown:      "設定が有効になったことを確認できません",
 		}
 	}
 	return cliText{
@@ -182,7 +191,7 @@ func cliTextFor(lang string) cliText {
 		orLink:       "Or open this one-time sign-in link (10 minutes, works once): %s",
 		portClosed:   "Port %d can't be reached from the internet. Open it in your provider's firewall (security group).",
 		notReady:     "HTTPS is not ready yet.",
-		plainPublic:  "This link is not encrypted over the internet; use it on your own network, or through ssh -L %d:127.0.0.1:%d <server> and http://localhost:%d.",
+		plainPublic:  "This link is not encrypted over the internet; use it on your own network, or run ssh -L %s <server> on your computer and open %s.",
 		applied:      "The secure address mode is switched.",
 		notConfirmed: "The running ZeroDesk service did not confirm the change (it may not be running); this command switched it itself.",
 		removed:      "Removed this device's names and DNS records from %s.",
@@ -190,6 +199,8 @@ func cliTextFor(lang string) cliText {
 		stopped:      "This device's names and DNS records at %s could not be removed (%s). ZeroDesk no longer retries by itself; running this command again tries once more.",
 		superseded:   "Another change of the secure address was saved meanwhile, so this one is not confirmed. Run the command again.",
 		failed:       "The change could not be applied: %s",
+		unchecked:    "The change is in force, but whether the old names are removed could not be checked: %s",
+		unknown:      "the setting is not confirmed to be in force",
 	}
 }
 
@@ -263,7 +274,7 @@ func runSigninCodeMachine(out io.Writer, wait time.Duration, machine bool) int {
 	} else if v.Mode != httpsModeOff && !v.Ready {
 		fmt.Fprintln(out, t.notReady)
 	}
-	link, code := printSigninLink(out, t, port, rc == 0)
+	link, code := printSigninLink(out, t, rc == 0)
 	res.link = link
 	if machine {
 		res.write(out)
@@ -276,7 +287,7 @@ func runSigninCodeMachine(out io.Writer, wait time.Duration, machine bool) int {
 
 // printSigninLink prints a fresh one-time link (and the warning for a
 // plain-HTTP link to a public address).
-func printSigninLink(out io.Writer, t cliText, port int, afterCode bool) (string, int) {
+func printSigninLink(out io.Writer, t cliText, afterCode bool) (string, int) {
 	link, public, err := signinLink(httpsDir(), time.Now())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "zerodesk: sign-in link:", err)
@@ -288,24 +299,62 @@ func printSigninLink(out io.Writer, t cliText, port int, afterCode bool) (string
 	}
 	fmt.Fprintf(out, format+"\n", link)
 	if public {
-		fmt.Fprintf(out, t.plainPublic+"\n", port, port, port)
+		spec, local := sshForward(cliServing(), link)
+		fmt.Fprintf(out, t.plainPublic+"\n", spec, local)
 	}
 	return link, 0
 }
 
+// sshForward is the -L argument that reaches the listener of sv from
+// the user's computer through SSH, and the local URL to open then, with
+// the one-time path of link kept. The far end is a loopback address the
+// listener takes (127.0.0.1, else ::1: a listener on [::1] only has
+// nothing on 127.0.0.1), else the one address it is bound to. The local
+// port is the listener's, or 8686 for a port below 1024 (taking one
+// needs root on the computer).
+func sshForward(sv serving, link string) (spec, local string) {
+	target, port := "", ""
+	for _, ip := range []string{"127.0.0.1", "::1"} {
+		if p, ok := listensOn(sv.Main, ip); ok {
+			target, port = ip, p
+			break
+		}
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		u = &url.URL{}
+	}
+	if target == "" {
+		if h, p, err := net.SplitHostPort(sv.Main); err == nil && h != "" {
+			target, port = h, p
+		} else {
+			target, port = u.Hostname(), u.Port()
+		}
+	}
+	if port == "" {
+		port = "80"
+	}
+	lp := port
+	if n, err := strconv.Atoi(port); err != nil || n < 1024 {
+		lp = "8686"
+	}
+	remote := target
+	if strings.Contains(target, ":") {
+		remote = "[" + target + "]"
+	}
+	return lp + ":" + remote + ":" + port, "http://localhost:" + lp + u.EscapedPath()
+}
+
 // runSigninLink is `zerodesk -signin-link`.
 func runSigninLink(out io.Writer) int {
-	port := cliServing().port()
-	if v := loadHTTPSView(httpsDir(), time.Now()); v.Port != 0 {
-		port = v.Port
-	}
-	_, rc := printSigninLink(out, cliTextFor(cliLang()), port, false)
+	_, rc := printSigninLink(out, cliTextFor(cliLang()), false)
 	return rc
 }
 
 // runHTTPSCommand is `zerodesk -https <mode> [-domain d -cloudflare-dns-token t|- -cert-server u]`:
 // the same as Settings › General › Secure address. A token of "-" is read
-// from standard input. The running service follows within 30 s.
+// from standard input. The running service follows within 30 s. Its exit
+// status is one of httpsExit* (cli_https.go).
 func runHTTPSCommand(out io.Writer, in io.Reader, mode, domain, token, server string) int {
 	if token == "-" {
 		b, _ := io.ReadAll(io.LimitReader(in, 4096))
@@ -317,12 +366,12 @@ func runHTTPSCommand(out io.Writer, in io.Reader, mode, domain, token, server st
 	next, err := normalizeHTTPSSettings(httpsSettings{Mode: mode, Domain: domain, Server: server}, cur, token, terr == nil)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "zerodesk:", err)
-		return 2
+		return httpsExitBadFlags
 	}
 	next, err = storeHTTPSSettings(dir, next, token)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "zerodesk:", err)
-		return 1
+		return httpsExitNotStored
 	}
 	return applyFromCLI(out, dir, next, cliApplyWait, newHTTPSManager)
 }
@@ -333,16 +382,21 @@ var cliApplyWait = 25 * time.Second
 // cliApplyOutcome is what `zerodesk -https` found out about its change.
 type cliApplyOutcome struct {
 	Answered   bool // the running service answered (else the command applied it)
-	Superseded bool // the answer is for another settings version: nothing confirmed
+	Superseded bool // another change was saved after this one: nothing confirmed
+	InForce    bool // the settings of this request are in force (httpsRequestInForce)
 	Removed    []string
 	Left       []cleanupView
 	Error      string
-	Code       int // 0: applied and nothing left to remove; 3 otherwise
+	Code       int // the exit status: httpsExit*
 }
 
 // applyHTTPSChange asks the running service to apply the saved settings
 // next (by their version) and waits for its answer; without one it applies
-// them itself (newManager), the same way.
+// them itself (newManager), the same way. Whether the request is in force
+// is then read from the files (httpsRequestInForce), not taken from the
+// answer alone: an answer can carry an error both when the change was not
+// applied (the identity it leaves is still there) and when only the list
+// of removals could not be read.
 func applyHTTPSChange(dir string, next httpsSettings, wait time.Duration, newManager func(string) *httpsManager) cliApplyOutcome {
 	ans, ok := askServiceToApply(dir, next.Version, wait)
 	if !ok {
@@ -352,15 +406,19 @@ func applyHTTPSChange(dir string, next httpsSettings, wait time.Duration, newMan
 		cancel()
 	}
 	o := cliApplyOutcome{Answered: ok, Superseded: ans.Version != next.Version, Removed: ans.Removed, Left: ans.Left, Error: ans.Error}
-	if o.Superseded || o.Error != "" || len(o.Left) > 0 {
-		o.Code = 3
+	if !o.Superseded {
+		var why string
+		o.InForce, why = httpsRequestInForce(dir, next.Version)
+		if !o.InForce && why == "superseded" {
+			o.Superseded = true
+		}
 	}
+	o.Code = o.exitCode()
 	return o
 }
 
-// applyFromCLI is applyHTTPSChange, printed. It returns 0 when the change
-// is applied and nothing is left to remove, 3 otherwise (also when the
-// removal of the old names could not be confirmed).
+// applyFromCLI is applyHTTPSChange, printed; it returns the exit status
+// (httpsExit*).
 func applyFromCLI(out io.Writer, dir string, next httpsSettings, wait time.Duration, newManager func(string) *httpsManager) int {
 	o := applyHTTPSChange(dir, next, wait, newManager)
 	printApplyOutcome(out, cliTextFor(cliLang()), o)
@@ -372,8 +430,14 @@ func printApplyOutcome(out io.Writer, t cliText, o cliApplyOutcome) {
 	case o.Superseded:
 		fmt.Fprintln(out, t.superseded)
 		return
+	case !o.InForce:
+		e := o.Error
+		if e == "" {
+			e = t.unknown
+		}
+		fmt.Fprintf(out, t.failed+"\n", e)
 	case o.Error != "":
-		fmt.Fprintf(out, t.failed+"\n", o.Error)
+		fmt.Fprintf(out, t.unchecked+"\n", o.Error)
 	case o.Answered:
 		fmt.Fprintln(out, t.applied)
 	default:
@@ -401,12 +465,32 @@ func dedupe(list []string) []string {
 	return out
 }
 
-// runClaim stores a claim code read from r (one line).
+// runClaim is `zerodesk -claim`: it stores the claim code read from r (one
+// line) in https/claim.json. It is the supported way to arm a claim; the
+// installer pipes the code to it (never on a command line) as the account
+// ZeroDesk runs as. It writes under claim.lock, which the running service
+// holds while it reads or consumes a claim, so a claim written during a
+// sign-in with the one before is neither overwritten nor deleted by it.
+// Exit status:
+//
+//	0  the claim is stored
+//	1  it is not stored: claim.lock cannot be taken (the file is not
+//	   written without it) or the file cannot be written
+//	2  what was read is not a claim code (16 Crockford characters)
 func runClaim(r io.Reader) int {
+	return runClaimIn(httpsDir(), r, os.Stderr, time.Now())
+}
+
+func runClaimIn(dir string, r io.Reader, errOut io.Writer, now time.Time) int {
 	b, _ := io.ReadAll(io.LimitReader(r, 256))
-	if err := writeClaim(httpsDir(), strings.TrimSpace(string(b)), time.Now()); err != nil {
-		fmt.Fprintln(os.Stderr, "zerodesk:", err)
+	err := writeClaim(dir, strings.TrimSpace(string(b)), now)
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, errNotAClaim):
+		fmt.Fprintln(errOut, "zerodesk:", err)
 		return 2
 	}
-	return 0
+	fmt.Fprintln(errOut, "zerodesk:", err)
+	return 1
 }
