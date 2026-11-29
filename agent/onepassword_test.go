@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -110,8 +112,10 @@ func fakeOP(args []string) int {
 			id = fakeOPID(st.Next)
 		}
 		it.ID = id
-		if t := flagv("--tags"); t != "" && !slices.Contains(it.Tags, t) {
-			it.Tags = append(it.Tags, t)
+		for _, t := range strings.Split(flagv("--tags"), ",") {
+			if t != "" && !slices.Contains(it.Tags, t) {
+				it.Tags = append(it.Tags, t)
+			}
 		}
 		st.Items[id] = &it
 		st.Vault[id] = flagv("--vault")
@@ -558,3 +562,126 @@ P4I7jHwe0BN3iNAG1nKbGg==
 =+LeX
 -----END PGP PUBLIC KEY BLOCK-----
 `
+
+// Two devices of the same name share the vault: each keeps its own item,
+// found by its device tag, never by the title they share.
+func TestOnePasswordSameNameDevicesKeepTheirOwnItems(t *testing.T) {
+	e := newOPTestEnv(t, vaultA)
+	st := loadFakeOP(e.state)
+	other := fakeOPID(90)
+	st.Items[other] = &opItem{ID: other, Title: opTitlePrefix + deviceHostname(), Category: "LOGIN",
+		Tags:   []string{opItemTag, opDeviceTagPrefix + "dev_0123456789abcdef0123"},
+		URLs:   []opURL{{Label: "website", Primary: true, Href: "http://192.168.1.77:8686"}},
+		Fields: []opField{{ID: "password", Purpose: "PASSWORD", Value: "othertoken"}}}
+	st.Vault[other] = vaultA.ID
+	st.save(e.state)
+
+	if rec := e.do(t, "PUT", "/api/connectors/1password", `{"token":"`+fakeSAToken+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("connect: %d %s", rec.Code, rec.Body)
+	}
+	mine := e.s.opDeviceTag()
+	st = loadFakeOP(e.state)
+	if got := itemPassword(st.Items[other]); got != "othertoken" {
+		t.Fatalf("the other device's item now holds %q", got)
+	}
+	var own []*opItem
+	for _, it := range st.Items {
+		if slices.Contains(it.Tags, mine) {
+			own = append(own, it)
+		}
+	}
+	if len(own) != 1 || own[0].ID == other || itemPassword(own[0]) != "devicetoken123" {
+		t.Fatalf("own items %+v", own)
+	}
+	// the other device is listed, this one is not
+	rec := e.do(t, "GET", "/api/connectors/1password/devices", "")
+	var devs []opDevice
+	_ = json.Unmarshal(rec.Body.Bytes(), &devs)
+	if len(devs) != 1 || devs[0].ID != other {
+		t.Fatalf("devices %s", rec.Body)
+	}
+
+	// connected again after Disconnect: the same item, found by the tag
+	e.do(t, "DELETE", "/api/connectors/1password", "")
+	if rec := e.do(t, "PUT", "/api/connectors/1password", `{"token":"`+fakeSAToken+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("connect again: %d %s", rec.Code, rec.Body)
+	}
+	st = loadFakeOP(e.state)
+	if len(st.Items) != 2 || itemPassword(st.Items[other]) != "othertoken" {
+		t.Fatalf("after connecting again: %d items", len(st.Items))
+	}
+}
+
+// The saved addresses are ones a device may connect at: the secure address
+// first, then http:// on local IPv4 and IPv6 addresses this ZeroDesk listens
+// on; no http:// address on the Internet (it would be refused).
+func TestOnePasswordSavesUsableAddresses(t *testing.T) {
+	e := newOPTestEnv(t, vaultA)
+	old := opLocalAddrs
+	t.Cleanup(func() { opLocalAddrs = old })
+	opLocalAddrs = func() []net.IP {
+		return []net.IP{net.ParseIP("203.0.113.5"), net.ParseIP("fd12:3456::5"), net.ParseIP("2001:db8::5"), net.ParseIP("fe80::5")}
+	}
+	if rec := e.do(t, "PUT", "/api/connectors/1password", `{"token":"`+fakeSAToken+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("connect: %d %s", rec.Code, rec.Body)
+	}
+	it := ownItem(t, e)
+	var urls []string
+	for _, u := range it.URLs {
+		urls = append(urls, u.Href)
+	}
+	// (a CardputerZero adds its name.local after these)
+	if len(urls) == 0 || urls[0] != "http://[fd12:3456::5]:8686" || slices.ContainsFunc(urls, func(u string) bool {
+		return strings.Contains(u, "203.0.113.5") || strings.Contains(u, "2001:db8") || strings.Contains(u, "fe80")
+	}) {
+		t.Fatalf("saved %q", urls)
+	}
+
+	v := httpsView{Ready: true, Host: "a1b2.dev.zerodesk.cloud", Port: 8686, Names: map[string]string{"192.168.1.20": "c0a80114.a1b2.dev.zerodesk.cloud"}}
+	sv := serving{Main: "192.168.1.20:8686"}
+	got := ownURLsFrom(v, sv, []net.IP{net.ParseIP("192.168.1.20"), net.ParseIP("10.0.0.9")}, "")
+	want := []string{"https://a1b2.dev.zerodesk.cloud:8686", "https://c0a80114.a1b2.dev.zerodesk.cloud:8686", "http://192.168.1.20:8686"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q (10.0.0.9: not listened on)", got, want)
+	}
+	if got := ownURLsFrom(httpsView{}, serving{Main: ":8686", Also: "0.0.0.0:80"}, nil, "CardputerZero.local"); !slices.Equal(got, []string{"http://cardputerzero.local"}) {
+		t.Fatalf("cp0 name: %q", got)
+	}
+}
+
+// The 1Password key is imported only as the one checked key: another
+// primary key in the same download, or a second armored block after it, is
+// not passed on to apt's keyring or rpm's trust store.
+func TestOnePasswordSigningKeyHoldsOnlyThatKey(t *testing.T) {
+	old := opFetch
+	t.Cleanup(func() { opFetch = old })
+	good, err := dearmorPGP([]byte(onePasswordKeyASC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := os.ReadFile(filepath.Join("testdata", "connectors", "tailscale.noarmor.gpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// one download with two primary keys, 1Password's first
+	opFetch = func(context.Context, string, int64) ([]byte, error) {
+		return armorPGP(append(append([]byte{}, good...), other...)), nil
+	}
+	if _, _, err := fetchOPKey(t.Context()); err == nil {
+		t.Fatal("a download with a second primary key was accepted")
+	}
+	// 1Password's block, then another armored block in the same file
+	opFetch = func(context.Context, string, int64) ([]byte, error) {
+		return append([]byte(onePasswordKeyASC+"\n"), armorPGP(other)...), nil
+	}
+	armored, bin, err := fetchOPKey(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(armored), "BEGIN PGP PUBLIC KEY BLOCK"); n != 1 || !bytes.Equal(bin, good) {
+		t.Fatalf("%d armored blocks passed on", n)
+	}
+	if back, err := dearmorPGP(armored); err != nil || !bytes.Equal(back, good) {
+		t.Fatalf("the armored key is not the checked one: %v", err)
+	}
+}

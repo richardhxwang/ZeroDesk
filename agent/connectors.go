@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha1"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -46,6 +47,7 @@ func (s *server) connectorRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/connectors/tailscale", s.auth(s.handleTSStatus))
 	mux.HandleFunc("POST /api/connectors/tailscale/install", s.auth(s.handleTSInstall))
 	mux.HandleFunc("POST /api/connectors/tailscale/login", s.auth(s.handleTSLogin))
+	mux.HandleFunc("POST /api/connectors/tailscale/up", s.auth(s.handleTSUp))
 	mux.HandleFunc("POST /api/connectors/tailscale/cancel", s.auth(s.handleTSCancel))
 	mux.HandleFunc("POST /api/connectors/tailscale/logout", s.auth(s.handleTSLogout))
 	mux.HandleFunc("POST /api/connectors/tailscale/uninstall", s.auth(s.handleTSUninstall))
@@ -63,14 +65,15 @@ func (s *server) connectorRoutes(mux *http.ServeMux) {
 // startConnectors runs what the connectors do in the background (main.go,
 // server mode only): an install-time Tailscale auth key is used, the router
 // mapping is made when switched on, cloudflared runs when a token is set.
-// On SIGINT/SIGTERM the mapping is removed and cloudflared stopped before
-// the agent exits.
+// On SIGINT/SIGTERM/SIGHUP the mapping is removed and cloudflared stopped
+// before the agent exits; Shut Down and Restart in ZeroDesk's menu do the
+// same (power.go).
 func (s *server) startConnectors() {
 	go connectorTS().consumeInstallKey(context.Background())
 	connectorPM().start()
 	connectorCF().start(s)
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	go func() {
 		<-sig
 		shutdownConnectors()
@@ -200,30 +203,36 @@ func currentUsername() string {
 // ---- vendor signing keys ----
 
 // pgpKeyFingerprint checks a binary OpenPGP public key (what apt's
-// signed-by keyrings hold) and returns its v4 fingerprint. It must hold
-// exactly one primary key: a second one appended to the download would be
-// trusted by the package manager too.
+// signed-by keyrings hold) and returns its v4 fingerprint. It must be one
+// transferable public key and nothing else: a primary key packet, then only
+// what belongs to it (signatures, user IDs and attributes, subkeys). A second
+// primary key appended to the download would be trusted by the package
+// manager as much as the vendor's own; a secret key or any other packet is
+// refused too.
 func pgpKeyFingerprint(bin []byte) (string, error) {
 	var primary []byte
-	n := 0
+	first := true
 	for rest := bin; len(rest) > 0; {
 		tag, body, next, err := pgpPacket(rest)
 		if err != nil {
 			return "", err
 		}
-		if tag == 6 {
-			n++
-			if primary == nil {
-				primary = body
-			}
+		switch {
+		case first && tag != 6:
+			return "", errors.New("the first packet is not a public key")
+		case first:
+			primary = body
+		case tag == 6:
+			return "", errors.New("more than one key in the download")
+		case tag != 2 && tag != 12 && tag != 13 && tag != 14 && tag != 17:
+			return "", fmt.Errorf("unexpected OpenPGP packet (tag %d) in the key", tag)
 		}
+		first = false
 		rest = next
 	}
 	switch {
-	case n == 0:
+	case first:
 		return "", errors.New("no public key in the download")
-	case n > 1:
-		return "", errors.New("more than one key in the download")
 	case len(primary) == 0 || primary[0] != 4 || len(primary) > 0xffff:
 		return "", errors.New("not a version 4 key")
 	}
@@ -231,6 +240,33 @@ func pgpKeyFingerprint(bin []byte) (string, error) {
 	h.Write([]byte{0x99, byte(len(primary) >> 8), byte(len(primary))})
 	h.Write(primary)
 	return strings.ToUpper(hex.EncodeToString(h.Sum(nil))), nil
+}
+
+// armorPGP writes bin as an ASCII-armored public key block (RFC 4880 §6),
+// so what rpm imports is exactly what was checked.
+func armorPGP(bin []byte) []byte {
+	var b strings.Builder
+	b.WriteString("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n")
+	enc := base64.StdEncoding.EncodeToString(bin)
+	for len(enc) > 64 {
+		b.WriteString(enc[:64] + "\n")
+		enc = enc[64:]
+	}
+	b.WriteString(enc + "\n")
+	crc := uint32(0xB704CE)
+	for _, c := range bin {
+		crc ^= uint32(c) << 16
+		for i := 0; i < 8; i++ {
+			crc <<= 1
+			if crc&0x1000000 != 0 {
+				crc ^= 0x1864CFB
+			}
+		}
+	}
+	crc &= 0xFFFFFF
+	b.WriteString("=" + base64.StdEncoding.EncodeToString([]byte{byte(crc >> 16), byte(crc >> 8), byte(crc)}) + "\n")
+	b.WriteString("-----END PGP PUBLIC KEY BLOCK-----\n")
+	return []byte(b.String())
 }
 
 // pgpPacket splits off the first OpenPGP packet (RFC 4880 §4.2).
@@ -284,8 +320,10 @@ func pgpPacket(b []byte) (tag byte, body, rest []byte, err error) {
 }
 
 // fetchVendorKey downloads a signing key over HTTPS and checks it against
-// the vendor's fingerprint before anything is written. It returns the key as
-// downloaded and in binary form.
+// the vendor's fingerprint before anything is written. It returns the key
+// armored and in binary form. An armored download is armored again from
+// the checked packets, never passed on as it came: rpm --import would also
+// take a second armored block appended to it, which nothing here checked.
 func fetchVendorKey(ctx context.Context, url, fingerprint string) (raw, bin []byte, err error) {
 	raw, err = opFetch(ctx, url, 64<<10)
 	if err != nil {
@@ -303,6 +341,9 @@ func fetchVendorKey(ctx context.Context, url, fingerprint string) (raw, bin []by
 	}
 	if fp != fingerprint {
 		return nil, nil, fmt.Errorf("the signing key at %s has an unexpected fingerprint (%s)", url, fp)
+	}
+	if !bytes.Equal(raw, bin) {
+		raw = armorPGP(bin)
 	}
 	return raw, bin, nil
 }

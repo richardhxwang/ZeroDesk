@@ -17,12 +17,15 @@ import (
 // entry starts it again (S on the device screen: packaging/zerodesk-cp0.path).
 // Restart replaces the process with a fresh copy of the binary (same PID, so
 // systemd keeps tracking it; listening sockets close on exec and are opened
-// again).
+// again). Both first undo what must not outlive the process (the router
+// mapping, cloudflared: shutdownConnectors in connectors.go), as the signal
+// handler does.
 
 var (
 	powerExit    = os.Exit
 	powerRestart = restartSelf
 	powerDelay   = 300 * time.Millisecond // lets the reply reach the browser
+	powerCleanup = shutdownConnectors
 )
 
 func restartSelf() {
@@ -49,11 +52,13 @@ func handleZeroDeskPower(w http.ResponseWriter, r *http.Request) {
 	case "shutdown":
 		act = func() {
 			log.Printf("shutting down (asked from %s)", r.RemoteAddr)
+			powerCleanup()
 			powerExit(0)
 		}
 	case "restart":
 		act = func() {
 			log.Printf("restarting (asked from %s)", r.RemoteAddr)
+			powerCleanup()
 			powerRestart()
 		}
 	default:

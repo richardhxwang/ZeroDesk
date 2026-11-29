@@ -61,6 +61,16 @@ func (ps *peerStore) reach(ctx context.Context, addr string) (string, error) {
 	return addr, nil
 }
 
+// hold is reach for a request that stays open (a terminal's WebSocket): an
+// SSH tunnel counts as in use until done is called, so it is not stopped as
+// idle under an active connection.
+func (ps *peerStore) hold(ctx context.Context, addr string) (base string, done func(), err error) {
+	if isSSHAddress(addr) {
+		return ps.tun().hold(ctx, addr)
+	}
+	return addr, func() {}, nil
+}
+
 var peerIDRe = regexp.MustCompile(`^[a-f0-9]{8}$`)
 
 func newPeerStore() *peerStore {
@@ -605,7 +615,8 @@ var peerForwardHeaders = []string{"Cookie", "Origin", "Referer", "Sec-Fetch-Site
 // and it reaches that one device only. It lasts as long as the browser
 // session that asked (at most peerWindowTTL), the window, or the device's
 // place on this desktop, whichever ends first; every connection it opened
-// closes with it.
+// closes with it. The expiry is a timer of its own: an open terminal
+// WebSocket ends on time even when no other request comes.
 
 const peerWindowTTL = 12 * time.Hour
 
@@ -627,8 +638,25 @@ type peerWindow struct {
 var peerChildScopeRe = regexp.MustCompile(`^/x/[a-f0-9]{16,64}/$`)
 
 type peerWindows struct {
-	mu sync.Mutex
-	m  map[string]peerWindow
+	mu     sync.Mutex
+	m      map[string]peerWindow
+	timers map[string]*time.Timer // each window's expiry (children end with it)
+	ttl    time.Duration          // 0: peerWindowTTL (tests shorten it)
+}
+
+func (pw *peerWindows) lifetime() time.Duration {
+	if pw.ttl > 0 {
+		return pw.ttl
+	}
+	return peerWindowTTL
+}
+
+// forgetLocked drops window c's expiry timer (pw.mu held).
+func (pw *peerWindows) forgetLocked(c string) {
+	if t := pw.timers[c]; t != nil {
+		t.Stop()
+		delete(pw.timers, c)
+	}
 }
 
 // open issues a capability. Windows past peerWindowTTL end here as well as on
@@ -641,14 +669,20 @@ func (pw *peerWindows) open(peerID, owner string, conns *liveConns) string {
 	if pw.m == nil {
 		pw.m = map[string]peerWindow{}
 	}
+	if pw.timers == nil {
+		pw.timers = map[string]*time.Timer{}
+	}
 	var expired []string
 	for k, w := range pw.m {
-		if time.Since(w.created) > peerWindowTTL {
+		if time.Since(w.created) > pw.lifetime() {
 			delete(pw.m, k)
+			pw.forgetLocked(k)
 			expired = append(expired, k)
 		}
 	}
 	pw.m[c] = peerWindow{peer: peerID, owner: owner, created: time.Now()}
+	// at the end of its time the window closes by itself, with what it opened
+	pw.timers[c] = time.AfterFunc(pw.lifetime(), func() { pw.close(c, conns) })
 	pw.mu.Unlock()
 	for _, k := range expired {
 		conns.closeOwner("pw:" + k)
@@ -664,7 +698,7 @@ func (pw *peerWindows) child(c, scope string) (string, bool) {
 	pw.mu.Lock()
 	defer pw.mu.Unlock()
 	parent, ok := pw.m[c]
-	if !ok || parent.parent != "" || time.Since(parent.created) > peerWindowTTL {
+	if !ok || parent.parent != "" || time.Since(parent.created) > pw.lifetime() {
 		return "", false
 	}
 	pw.m[k] = peerWindow{peer: parent.peer, owner: parent.owner, created: parent.created, parent: c, scope: scope}
@@ -676,7 +710,7 @@ func (pw *peerWindows) child(c, scope string) (string, bool) {
 func (pw *peerWindows) get(c string, conns *liveConns) (peerWindow, bool) {
 	pw.mu.Lock()
 	w, ok := pw.m[c]
-	expired := ok && time.Since(w.created) > peerWindowTTL
+	expired := ok && time.Since(w.created) > pw.lifetime()
 	if ok && w.parent != "" {
 		if _, alive := pw.m[w.parent]; !alive {
 			expired = true
@@ -684,6 +718,7 @@ func (pw *peerWindows) get(c string, conns *liveConns) (peerWindow, bool) {
 	}
 	if expired {
 		delete(pw.m, c)
+		pw.forgetLocked(c)
 		ok = false
 	}
 	pw.mu.Unlock()
@@ -700,6 +735,7 @@ func (pw *peerWindows) close(c string, conns *liveConns) bool {
 	_, ok := pw.m[c]
 	gone := []string{c}
 	delete(pw.m, c)
+	pw.forgetLocked(c)
 	for k, w := range pw.m {
 		if w.parent == c {
 			delete(pw.m, k)
@@ -721,6 +757,7 @@ func (pw *peerWindows) closePeer(peerID string, conns *liveConns) {
 		if w.peer == peerID {
 			gone = append(gone, c)
 			delete(pw.m, c)
+			pw.forgetLocked(c)
 		}
 	}
 	pw.mu.Unlock()
@@ -873,8 +910,9 @@ func (s *server) handlePeerWindowChild(w http.ResponseWriter, r *http.Request, c
 // proxyToPeer forwards prefix+rest here to scope+rest on the device.
 func (s *server) proxyToPeer(w http.ResponseWriter, r *http.Request, p peer, prefix, scope, rest string) {
 	ctx, cancel := context.WithTimeout(r.Context(), sshReadyTimeout)
-	base, err := s.peers.reach(ctx, p.URL)
+	base, release, err := s.peers.hold(ctx, p.URL)
 	cancel()
+	defer release() // after the proxied request, WebSocket or stream, ended
 	if err != nil {
 		log.Printf("peers: %s: %v", p.Name, err)
 		w.Header().Set("Access-Control-Allow-Origin", "*")

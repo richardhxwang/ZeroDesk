@@ -144,6 +144,15 @@ func fakeTailscale(args []string) int {
 			fmt.Fprintln(os.Stderr, "Access denied: checkprefs access denied")
 			return 1
 		}
+		if len(args) == 1 { // bare up: switch a signed-in node on
+			if st.Backend != "Stopped" && st.Backend != "Running" {
+				fmt.Fprintln(os.Stderr, "fake: bare up needs a signed-in node")
+				return 1
+			}
+			st.Backend = "Running"
+			st.save(path)
+			return 0
+		}
 		key := ""
 		for _, a := range args[1:] {
 			if f, ok := strings.CutPrefix(a, "--auth-key=file:"); ok {
@@ -574,6 +583,119 @@ func TestTSInstallPlanFromOSRelease(t *testing.T) {
 	} {
 		if _, err := tsRPMRepo([]byte(bad)); err == nil {
 			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+// A node stopped with `tailscale down` is signed in but not running; the
+// two are reported apart.
+func TestParseTSStatusStopped(t *testing.T) {
+	st, err := parseTSStatus([]byte(`{"BackendState":"Stopped","TailscaleIPs":["100.64.0.9"],"CurrentTailnet":null}`))
+	if err != nil || !st.LoggedIn || st.Running {
+		t.Fatalf("stopped: %+v %v", st, err)
+	}
+	st, _ = parseTSStatus([]byte(`{"BackendState":"Running","CurrentTailnet":{"Name":"t"}}`))
+	if !st.LoggedIn || !st.Running {
+		t.Fatalf("running: %+v", st)
+	}
+	st, _ = parseTSStatus([]byte(`{"BackendState":"NeedsLogin"}`))
+	if st.LoggedIn || st.Running {
+		t.Fatalf("needs login: %+v", st)
+	}
+}
+
+// tailscale up without a key that fails by itself (not yet tailscaled's
+// operator) is an error, not a sign-in that seems to have gone through: the
+// password sheet comes, and with sudo the sign-in link follows.
+func TestTSInteractiveDeniedIsAnError(t *testing.T) {
+	e := newTSTestEnv(t, fakeTSState{Backend: "NeedsLogin"}, false)
+	rec := e.do(t, "POST", "/api/connectors/tailscale/login", `{}`)
+	var body map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != 403 || body["need_password"] != true {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if edition == "store" {
+		return // the Store edition always asks for the password
+	}
+	e = newTSTestEnv(t, fakeTSState{Backend: "NeedsLogin"}, true)
+	rec = e.do(t, "POST", "/api/connectors/tailscale/login", `{}`)
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if out := decodeTS(t, rec); !out.Pending || out.LoginURL != fakeTSLoginURL {
+		t.Fatalf("status %+v", out)
+	}
+	if st, _ := loadFakeTS(); !st.Operator {
+		t.Fatal("not made the operator")
+	}
+}
+
+// The installer's key is kept while the node is signed in but stopped, and
+// used to bring it up; it goes once the node runs.
+func TestTSInstallKeyKeptWhileStopped(t *testing.T) {
+	e := newTSTestEnv(t, fakeTSState{Backend: "Stopped", Operator: true, ValidKey: testTSKey, Flaky: true}, false)
+	p := writeTSInstallKey(t, e, testTSKey)
+	if e.conn.tryInstallKey(t.Context()) {
+		t.Fatal("a stopped node that could not be brought up counts as done")
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Fatal("the key was dropped while the node is stopped")
+	}
+	(fakeTSState{Backend: "Stopped", Operator: true, ValidKey: testTSKey}).save(e.state)
+	if !e.conn.tryInstallKey(t.Context()) {
+		t.Fatal("not done")
+	}
+	if st, _ := loadFakeTS(); st.Backend != "Running" {
+		t.Fatalf("still %s", st.Backend)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("the key was kept after the node came up")
+	}
+}
+
+// Settings offers Connect for a stopped node; it asks for the password when
+// this user is not yet tailscaled's operator, and needs a sign-in first.
+func TestTSConnectStoppedNode(t *testing.T) {
+	e := newTSTestEnv(t, fakeTSState{Backend: "Stopped"}, false)
+	out := decodeTS(t, e.do(t, "GET", "/api/connectors/tailscale", ""))
+	if out.State == nil || !out.State.LoggedIn || out.State.Running {
+		t.Fatalf("status %+v", out)
+	}
+	rec := e.do(t, "POST", "/api/connectors/tailscale/up", `{}`)
+	var body map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != 403 || body["need_password"] != true {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+
+	e = newTSTestEnv(t, fakeTSState{Backend: "NeedsLogin", Operator: true}, false)
+	rec = e.do(t, "POST", "/api/connectors/tailscale/up", `{}`)
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != 409 || body["code"] != tsErrSignedOut {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+
+	if edition == "store" {
+		return
+	}
+	e = newTSTestEnv(t, fakeTSState{Backend: "Stopped"}, true)
+	p := writeTSInstallKey(t, e, testTSKey)
+	rec = e.do(t, "POST", "/api/connectors/tailscale/up", `{}`)
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if out := decodeTS(t, rec); out.State == nil || !out.State.Running || out.KeyWaiting {
+		t.Fatalf("status %+v", out)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("an unneeded install-time key was kept")
+	}
+	// the bare `up`: no flags, so tailscale keeps the node's other settings
+	args, _ := tsLog(t, e.log)
+	for _, a := range args {
+		if a[0] == "up" && len(a) != 1 {
+			t.Fatalf("up with flags: %v", a)
 		}
 	}
 }

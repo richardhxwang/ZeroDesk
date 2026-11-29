@@ -11,7 +11,7 @@
 
 	let st = $state<TSStatus | null>(null);
 	let auth_key = $state('');
-	let busy = $state<'' | 'install' | 'login' | 'key' | 'cancel' | 'logout' | 'uninstall'>('');
+	let busy = $state<'' | 'install' | 'login' | 'key' | 'up' | 'cancel' | 'logout' | 'uninstall'>('');
 	let error = $state('');
 	let confirm = $state<'' | 'logout' | 'uninstall'>('');
 
@@ -26,6 +26,7 @@
 		ts_signing_key: 'conn.err_ts_signing_key',
 		ts_install: 'conn.err_ts_install',
 		ts_failed: 'conn.err_ts_failed',
+		ts_signed_out: 'conn.err_ts_signed_out',
 	};
 	const said = (code?: string) => (code && ERRORS[code] ? t(ERRORS[code]) : '');
 	const message = (e: unknown) => said((e as ApiError).code) || (e as Error).message;
@@ -76,10 +77,13 @@
 		});
 	}
 
+	// signed in, stopped (tailscale down): switch the tunnel on again
+	const bring_up = () => act('up', () => as_admin((p) => tailscale.up(p), admin_prompt('conn.ts_admin_title', 'conn.connect')));
 	const cancel = () => act('cancel', () => tailscale.cancel());
 	const logout = () => act('logout', () => as_admin((p) => tailscale.logout(p), admin_prompt('conn.ts_admin_title', 'conn.sign_out')));
 	const uninstall = () => act('uninstall', () => as_admin((p) => tailscale.uninstall(p), admin_prompt('conn.ts_uninstall_title', 'conn.uninstall')));
 
+	const tunnel = $derived<MsgKey>(st?.state?.backend === 'Starting' ? 'conn.ts_starting' : st?.state?.running ? 'conn.ts_running' : 'conn.ts_stopped');
 	const v4 = $derived(st?.state?.addresses?.find((a) => a.includes('.')) ?? st?.state?.addresses?.[0] ?? '');
 </script>
 
@@ -102,8 +106,12 @@
 			</div>
 		{:else if st.state?.logged_in}
 			<div class="row">
-				<span class="grow">{t('conn.ts_tailnet')}</span>
-				<span class="value wrap">{st.state.tailnet ?? ''}</span>
+				<span class="grow">{t('conn.ts_account')}</span>
+				<span class="value wrap">{st.state.tailnet || t('conn.ts_signed_in')}</span>
+			</div>
+			<div class="row">
+				<span class="grow">{t('conn.ts_tunnel')}</span>
+				<span class="value">{t(tunnel)}</span>
 			</div>
 			{#if v4}
 				<div class="row">
@@ -124,6 +132,9 @@
 				{:else}
 					<button class="btn" disabled={!!busy} onclick={() => (confirm = 'uninstall')}>{t('conn.uninstall')}</button>
 					<button class="btn" disabled={!!busy} onclick={() => (confirm = 'logout')}>{t('conn.sign_out')}</button>
+					{#if !st.state.running}
+						<button class="btn primary" disabled={!!busy} onclick={bring_up}>{busy === 'up' ? t('conn.connecting') : t('conn.connect')}</button>
+					{/if}
 				{/if}
 			</div>
 		{:else}

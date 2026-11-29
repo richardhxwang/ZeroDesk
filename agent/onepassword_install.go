@@ -3,9 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha1"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -121,93 +119,15 @@ func dearmorPGP(armored []byte) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(b64.String())
 }
 
-// pgpPrimaryFingerprint is the v4 fingerprint of the first public-key
-// packet: SHA-1 over 0x99, the two-byte length and the packet body (RFC 4880
-// §12.2).
-func pgpPrimaryFingerprint(bin []byte) (string, error) {
-	if len(bin) < 2 || bin[0]&0x80 == 0 {
-		return "", errors.New("not an OpenPGP packet")
-	}
-	var tag byte
-	var body []byte
-	if bin[0]&0x40 != 0 { // new format
-		tag = bin[0] & 0x3f
-		if len(bin) < 2 {
-			return "", errors.New("short packet")
-		}
-		l, n := 0, 0
-		switch o := int(bin[1]); {
-		case o < 192:
-			l, n = o, 1
-		case o < 224:
-			if len(bin) < 3 {
-				return "", errors.New("short packet")
-			}
-			l, n = (o-192)<<8+int(bin[2])+192, 2
-		case o == 255:
-			if len(bin) < 6 {
-				return "", errors.New("short packet")
-			}
-			l, n = int(bin[2])<<24|int(bin[3])<<16|int(bin[4])<<8|int(bin[5]), 5
-		default:
-			return "", errors.New("partial-length key packet")
-		}
-		if len(bin) < 1+n+l {
-			return "", errors.New("short packet")
-		}
-		body = bin[1+n : 1+n+l]
-	} else { // old format
-		tag = (bin[0] >> 2) & 0x0f
-		var l, n int
-		switch bin[0] & 3 {
-		case 0:
-			l, n = int(bin[1]), 1
-		case 1:
-			if len(bin) < 3 {
-				return "", errors.New("short packet")
-			}
-			l, n = int(bin[1])<<8|int(bin[2]), 2
-		case 2:
-			if len(bin) < 5 {
-				return "", errors.New("short packet")
-			}
-			l, n = int(bin[1])<<24|int(bin[2])<<16|int(bin[3])<<8|int(bin[4]), 4
-		default:
-			return "", errors.New("indeterminate-length key packet")
-		}
-		if len(bin) < 1+n+l {
-			return "", errors.New("short packet")
-		}
-		body = bin[1+n : 1+n+l]
-	}
-	if tag != 6 {
-		return "", errors.New("the first packet is not a public key")
-	}
-	if len(body) == 0 || body[0] != 4 || len(body) > 0xffff {
-		return "", errors.New("not a version 4 key")
-	}
-	h := sha1.New()
-	h.Write([]byte{0x99, byte(len(body) >> 8), byte(len(body))})
-	h.Write(body)
-	return strings.ToUpper(hex.EncodeToString(h.Sum(nil))), nil
-}
-
-// fetchOPKey downloads 1Password's signing key and checks its fingerprint.
+// fetchOPKey downloads 1Password's signing key and checks it: one key, with
+// 1Password's fingerprint, and nothing else (fetchVendorKey).
 func fetchOPKey(ctx context.Context) (armored, bin []byte, err error) {
-	armored, err = opFetch(ctx, opKeyURL, 64<<10)
+	armored, bin, err = fetchVendorKey(ctx, opKeyURL, opKeyFingerprint)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("the 1Password signing key: %w", err)
 	}
-	bin, err = dearmorPGP(armored)
-	if err != nil {
-		return nil, nil, err
-	}
-	fp, err := pgpPrimaryFingerprint(bin)
-	if err != nil {
-		return nil, nil, err
-	}
-	if fp != opKeyFingerprint {
-		return nil, nil, fmt.Errorf("the 1Password signing key has an unexpected fingerprint (%s)", fp)
+	if armored == nil || bytes.Equal(armored, bin) {
+		armored = armorPGP(bin) // rpm imports the armored form
 	}
 	return armored, bin, nil
 }

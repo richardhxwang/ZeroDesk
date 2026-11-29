@@ -7,6 +7,7 @@ import { api, post } from '🍎/lib/api.ts';
 export type TSState = {
 	backend: string;
 	logged_in: boolean;
+	running: boolean; // the tunnel is up (signed in is logged_in)
 	tailnet?: string;
 	dns_name?: string;
 	addresses?: string[];
@@ -58,6 +59,7 @@ export const tailscale = {
 	status: () => api<TSStatus>('/api/connectors/tailscale'),
 	install: (password?: string) => post<TSStatus>('/api/connectors/tailscale/install', { password }),
 	login: (auth_key: string, password?: string) => post<TSStatus>('/api/connectors/tailscale/login', { auth_key, password }),
+	up: (password?: string) => post<TSStatus>('/api/connectors/tailscale/up', { password }),
 	cancel: () => post<TSStatus>('/api/connectors/tailscale/cancel', {}),
 	logout: (password?: string) => post<TSStatus>('/api/connectors/tailscale/logout', { password }),
 	uninstall: (password?: string) => post<TSStatus>('/api/connectors/tailscale/uninstall', { password }),

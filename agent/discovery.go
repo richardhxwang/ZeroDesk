@@ -259,8 +259,15 @@ func openBlob(key []byte, blob string) (string, error) {
 	return msg.URL, nil
 }
 
+// codeConnectTransport carries tokenByCode's requests (nil: the default);
+// tests trust their own certificate through it.
+var codeConnectTransport http.RoundTripper
+
 // tokenByCode signs in to another device with its code, as the zerodesk.cc
-// page would, and reads its access token with that session.
+// page would, and reads its access token with that session. The session is
+// only for that: it is signed out again right away, so connecting devices
+// this way, however often, leaves no sign-ins behind on the other device
+// (which keeps a limited number).
 func tokenByCode(ctx context.Context, codeService, code string) (devURL, token string, err error) {
 	c, ok := normalizeCode(code)
 	if !ok {
@@ -268,7 +275,7 @@ func tokenByCode(ctx context.Context, codeService, code string) (devURL, token s
 	}
 	keys := deriveCode(c)
 	jar, _ := cookiejar.New(nil)
-	hc := &http.Client{Timeout: 15 * time.Second, Jar: jar}
+	hc := &http.Client{Timeout: 15 * time.Second, Jar: jar, Transport: codeConnectTransport}
 	get := func(u string, out any) error {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		resp, err := hc.Do(req)
@@ -299,6 +306,9 @@ func tokenByCode(ctx context.Context, codeService, code string) (devURL, token s
 	var e struct{ Error string }
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&e)
 	resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		defer signOutCodeSession(hc, devURL)
+	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
 		return "", "", errors.New("that code didn't work; check it on the device")
@@ -312,6 +322,24 @@ func tokenByCode(ctx context.Context, codeService, code string) (devURL, token s
 		return "", "", errors.New("that device did not hand out its access token")
 	}
 	return devURL, t.Token, nil
+}
+
+// signOutCodeSession ends the session tokenByCode signed in with (its cookie
+// is in hc's jar), on its own deadline: the caller's may be over already.
+func signOutCodeSession(hc *http.Client, devURL string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, devURL+"api/logout", nil)
+	resp, err := hc.Do(req)
+	if err == nil {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			err = fmt.Errorf("answer %d", resp.StatusCode)
+		}
+	}
+	if err != nil {
+		log.Printf("discovery: could not sign out of %s after reading its token: %v", devURL, err)
+	}
 }
 
 // POST /api/discovered/connect {url, code}: connect a device found on this
