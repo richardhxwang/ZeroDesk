@@ -1,0 +1,31 @@
+# Forwards the Cloudflare tunnel's container network to the loopback-only
+# nginx server for zerodesk.dev. BRIDGE_ADDR (the container network's gateway
+# address on this host) is set in /etc/default/zerodesk-docs-bridge.
+[Unit]
+Description=Bridge from the Cloudflare tunnel container to the zerodesk.dev site
+After=nginx.service docker.service
+Wants=nginx.service
+
+[Service]
+EnvironmentFile=/etc/default/zerodesk-docs-bridge
+DynamicUser=yes
+ExecStart=/usr/bin/socat TCP-LISTEN:18751,bind=${BRIDGE_ADDR},fork,reuseaddr TCP:127.0.0.1:8741
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target
