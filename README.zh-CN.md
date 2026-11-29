@@ -609,7 +609,14 @@ Linux 设备：用安装命令安装的，再执行一次安装命令即可（�
 
 ## 卸载
 
-使用 zerodesk.cc、自有域名或自建签发服务器的 HTTPS 地址时，请在卸载**之前**执行 `sudo zerodesk -https off`。它会请正在运行的 ZeroDesk 删除这台设备的名字和 DNS 记录，并说明结果；暂时无法删除时会列出剩下的内容并以状态 3 退出，ZeroDesk 运行期间会继续重试最长 7 天。不执行的话，zerodesk.cc 上的记录会在设备 180 天没有联系后自动删除。
+使用 zerodesk.cc、自有域名或自建签发服务器的 HTTPS 地址时，请在卸载**之前**在设备的终端里执行：
+
+- Linux 设备：`sudo zerodesk -https off`
+- CardputerZero：`sudo zerodesk-cp0 -https off`
+
+它会请正在运行的 ZeroDesk 删除这台设备的名字和 DNS 记录，并说明删除了哪些。还有未删除的内容时，它会列出剩下的内容并以状态 3 退出；再次执行即可重试。ZeroDesk 运行期间也会自动重试，最长 7 天。连续失败满 7 天的删除，或因服务不接受设备密钥而被拒绝的删除，不再自动重试；它们仍会列出，再次执行这条命令会再试一次。
+
+不执行这一步的话，zerodesk.cc 上的记录会在设备 180 天没有联系后自动删除。你自己域名下的记录不在这项清理之内：如果命令仍列出这些记录，请在 Cloudflare 控制台中删除这台设备的记录（例如 `k3x9m2q7p4ab.example.com` 及其下的名字）。
 
 CardputerZero：
 

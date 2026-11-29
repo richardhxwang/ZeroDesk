@@ -609,7 +609,14 @@ On a Linux device installed with the install command, run the install command ag
 
 ## Uninstall
 
-With an HTTPS address from zerodesk.cc, your own domain or your own issuing server, run `sudo zerodesk -https off` **before** uninstalling. It asks the running ZeroDesk to remove this device's names and DNS records and says how that went; if something cannot be removed yet, it lists what is left and exits with status 3, and ZeroDesk keeps retrying for up to 7 days while it runs. Without it, zerodesk.cc removes the records once the device has been out of contact for 180 days.
+With an HTTPS address from zerodesk.cc, your own domain or your own issuing server, run this in the device's terminal **before** uninstalling:
+
+- Linux device: `sudo zerodesk -https off`
+- CardputerZero: `sudo zerodesk-cp0 -https off`
+
+It asks the running ZeroDesk to remove this device's names and DNS records and says what was removed. If something is not removed yet, it lists what is left and exits with status 3; run it again to retry. While it runs, ZeroDesk also retries by itself, for up to 7 days. A removal that failed for 7 days, or that the service refused because it does not accept the device's secret, is no longer retried by itself; it stays listed, and running the command again tries it once more.
+
+Without this step, zerodesk.cc removes its records once the device has been out of contact for 180 days. Records under your own domain are not part of that cleanup: if the command still lists them, delete the device's records (for example `k3x9m2q7p4ab.example.com` and the names under it) in the Cloudflare dashboard.
 
 CardputerZero:
 
