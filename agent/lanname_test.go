@@ -319,6 +319,15 @@ func TestGuardSharedName(t *testing.T) {
 	if w0.Header().Get("Location") != "http://192.0.2.10:8686/q/abc?x=1" {
 		t.Errorf("path not kept: %q", w0.Header().Get("Location"))
 	}
+	// the port is the one the connection came in on, also when Host leaves it out
+	r1 := httptest.NewRequest("GET", "/", nil)
+	r1.Host = "zerodesk.local"
+	r1 = r1.WithContext(context.WithValue(r1.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8686}))
+	w1 := httptest.NewRecorder()
+	h.ServeHTTP(w1, r1)
+	if w1.Header().Get("Location") != "http://192.0.2.10:8686/" {
+		t.Errorf("port from the socket: %q", w1.Header().Get("Location"))
+	}
 	// API calls (scripts with the access token) are served there
 	ra := httptest.NewRequest("GET", "/api/hello", nil)
 	ra.Host = "zerodesk.local:8686"

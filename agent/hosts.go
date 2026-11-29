@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -340,7 +341,12 @@ func redirectFromSharedName(w http.ResponseWriter, r *http.Request) bool {
 	if addr.Is6() {
 		host = "[" + host + "]"
 	}
-	http.Redirect(w, r, "http://"+host+portOf(r.Host)+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+	// the port the connection came in on (the Host header may leave it out)
+	port := portOf(r.Host)
+	if la, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok && la.Port != 0 {
+		port = portOf(net.JoinHostPort("x", strconv.Itoa(la.Port)))
+	}
+	http.Redirect(w, r, "http://"+host+port+r.URL.RequestURI(), http.StatusTemporaryRedirect)
 	return true
 }
 
