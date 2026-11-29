@@ -421,11 +421,32 @@ func fhDownload(ctx context.Context, raw, path string) error {
 	if len(b) > maxFlathubAsset {
 		return errors.New("image too large")
 	}
-	tmp := path + ".part"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	return publishCacheFile(path, b)
+}
+
+// publishCacheFile publishes data at path (mode 0644) through a temporary file of its own
+// in the same folder: requests for the same new image, each downloading it,
+// never write into one another's file or rename one that is already gone.
+func publishCacheFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.part")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp, 0o644)
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
 
 // ---- the API, cached ----

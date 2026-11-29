@@ -341,11 +341,13 @@ func download(ctx context.Context, raw, path string, limit int64, progress func(
 	if res.ContentLength > limit {
 		return errors.New("download too large")
 	}
-	tmp := path + ".part"
-	f, err := os.Create(tmp)
+	// a temporary file of this download's own: two requests for the same new
+	// image must not write into one file or rename one the other already moved
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.part")
 	if err != nil {
 		return err
 	}
+	tmp := f.Name()
 	var done int64
 	buf := make([]byte, 32<<10)
 	for {
@@ -379,7 +381,15 @@ func download(ctx context.Context, raw, path string, limit int64, progress func(
 		os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func fileSHA256(path string) (string, error) {

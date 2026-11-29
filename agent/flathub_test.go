@@ -510,3 +510,45 @@ func TestStoreJobIcon(t *testing.T) {
 		}
 	}
 }
+
+// Two browsers asking for the same new icon at once each download it: every
+// request gets the image, none fails because the other moved its temporary
+// file first, and no temporary file is left behind.
+func TestFlathubAssetConcurrentDownloads(t *testing.T) {
+	const n = 24
+	img := []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("x", 64<<10))
+	var arrived atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if arrived.Add(1) == n {
+			close(release)
+		}
+		<-release // all answers at the same moment: the writes and renames overlap
+		w.Write(img)
+	}))
+	defer srv.Close()
+	for round := range 4 {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "icon.png")
+		arrived.Store(0)
+		release = make(chan struct{})
+		errs := make(chan error, n)
+		for range n {
+			go func() { errs <- fhDownload(context.Background(), srv.URL+"/icon.png", path) }()
+		}
+		for range n {
+			if err := <-errs; err != nil {
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+		if b, err := os.ReadFile(path); err != nil || string(b) != string(img) {
+			t.Fatalf("round %d: published file: %v (%d bytes)", round, err, len(b))
+		}
+		if left, _ := filepath.Glob(filepath.Join(dir, "*part*")); len(left) > 0 {
+			t.Fatalf("round %d: temporary files left: %v", round, left)
+		}
+		if left, _ := filepath.Glob(filepath.Join(dir, ".*part*")); len(left) > 0 {
+			t.Fatalf("round %d: temporary files left: %v", round, left)
+		}
+	}
+}
