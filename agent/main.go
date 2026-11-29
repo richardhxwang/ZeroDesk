@@ -32,9 +32,11 @@ import (
 var webFS embed.FS
 
 type server struct {
-	tokenMu sync.RWMutex
-	token   string // device access token; "" with -no-auth
-	noAuth  bool
+	opURLsMu   sync.Mutex // the addresses last written to 1Password (onepassword.go)
+	opLastURLs string
+	tokenMu    sync.RWMutex
+	token      string // device access token; "" with -no-auth
+	noAuth     bool
 	// credMu: signing in with the token and replacing the token never
 	// interleave (Settings › Sign Out All).
 	credMu sync.Mutex
@@ -181,21 +183,29 @@ func main() {
 	handler := logRequests(s.guard(s.zagentWebHost(mux)))
 	startAlsoListen(*extra, handler) // port80.go
 	startLANName(*lanNameFlag)       // lanname.go
-	s.startConnectors()              // Tailscale, port forwarding, Cloudflare Tunnel (connectors.go)
-	s.https.onChange = func() { publishServing(); lanDiscovery.refresh() }
+	// the main port first: if it cannot be opened, nothing below has started
+	// (no port mapping or tunnel is left behind)
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s.startConnectors() // Tailscale, port forwarding, Cloudflare Tunnel (connectors.go)
+	s.https.onChange = func() { publishServing(); lanDiscovery.refresh(); s.addressesChanged() }
 	go s.https.run(context.Background()) // the secure address (https.go)
 	startDiscovery()                     // _zerodesk._tcp on the LAN (discovery.go)
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	ln, err := net.Listen("tcp", *addr)
-	if err != nil {
-		log.Fatal(err)
+	also := ""
+	if *extra != "" {
+		also = " and " + *extra
 	}
-	log.Printf("zerodesk %s (%s) listening on %s (HTTP and HTTPS) and %s (auth=%v)", version, platform, *addr, *extra, !*noAuth)
+	log.Printf("zerodesk %s (%s) listening on %s (HTTP and HTTPS)%s (auth=%v)", version, platform, *addr, also, !*noAuth)
 	// HTTP and HTTPS on one port: the first byte decides (https_listener.go)
-	log.Fatal(srv.Serve(newSniffListener(ln, s.https.tlsConfig())))
+	err = srv.Serve(newSniffListener(ln, s.https.tlsConfig()))
+	shutdownConnectors() // the port mapping and tunnel go with the service
+	log.Fatal(err)
 }
 
 // loadOrCreateToken keeps one random access token per device in

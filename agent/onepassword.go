@@ -495,7 +495,8 @@ func (s *server) saveOwnItem(ctx context.Context) error {
 	if mine != "" {
 		tags = append(tags, mine)
 	}
-	body := opItemJSON(host, tok, s.ownURLs(), tags)
+	urls := s.ownURLs()
+	body := opItemJSON(host, tok, urls, tags)
 	id := c.ItemID
 	if mine != "" {
 		// connected again: reuse the item saved before instead of a second
@@ -546,6 +547,9 @@ func (s *server) saveOwnItem(ctx context.Context) error {
 		return o.setSaveErr(err)
 	}
 	log.Printf("1password: saved this device's access token to %q", opTitlePrefix+host)
+	s.opURLsMu.Lock()
+	s.opLastURLs = strings.Join(urls, " ")
+	s.opURLsMu.Unlock()
 	return o.setSaveErr(nil)
 }
 
@@ -557,6 +561,30 @@ func (o *onePassword) setSaveErr(err error) error {
 		o.saveErr = err.Error()
 	}
 	return err
+}
+
+// addressesChanged runs when the secure address changes (https.onChange):
+// when the addresses other devices should use differ from the ones last
+// written, the item is saved again, so 1Password never keeps only the
+// plain-HTTP addresses from before the certificate arrived.
+func (s *server) addressesChanged() {
+	if c, ok := connector1P().load(); !ok || c.VaultID == "" {
+		return
+	}
+	urls := strings.Join(s.ownURLs(), " ")
+	s.opURLsMu.Lock()
+	same := urls == s.opLastURLs
+	s.opURLsMu.Unlock()
+	if same {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := s.saveOwnItem(ctx); err != nil {
+			log.Printf("1password: could not save the new addresses: %v", err)
+		}
+	}()
 }
 
 // tokenReplaced runs after Sign Out All replaced the access token: the item

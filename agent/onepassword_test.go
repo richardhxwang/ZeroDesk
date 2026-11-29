@@ -685,3 +685,37 @@ func TestOnePasswordSigningKeyHoldsOnlyThatKey(t *testing.T) {
 		t.Fatalf("the armored key is not the checked one: %v", err)
 	}
 }
+
+// When the secure address or the local addresses change, the item gets the
+// new addresses; nothing is written when they did not change.
+func TestOnePasswordAddressesFollowChanges(t *testing.T) {
+	e := newOPTestEnv(t, vaultA)
+	old := opLocalAddrs
+	t.Cleanup(func() { opLocalAddrs = old })
+	opLocalAddrs = func() []net.IP { return []net.IP{net.ParseIP("fd12:3456::5")} }
+	if rec := e.do(t, "PUT", "/api/connectors/1password", `{"token":"`+fakeSAToken+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("connect: %d %s", rec.Code, rec.Body)
+	}
+	calls := func() int {
+		b, _ := os.ReadFile(e.log)
+		return strings.Count(string(b), "\n")
+	}
+	before := calls()
+	e.s.addressesChanged() // same addresses: no call to op
+	time.Sleep(300 * time.Millisecond)
+	if n := calls(); n != before {
+		t.Fatalf("unchanged addresses: %d op calls", n-before)
+	}
+	opLocalAddrs = func() []net.IP { return []net.IP{net.ParseIP("fd12:3456::6")} }
+	e.s.addressesChanged()
+	for end := time.Now().Add(10 * time.Second); ; {
+		it := ownItem(t, e)
+		if it != nil && slices.ContainsFunc(it.URLs, func(u opURL) bool { return strings.Contains(u.Href, "fd12:3456::6") }) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the new address was not saved: %+v", it)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
