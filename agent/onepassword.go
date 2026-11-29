@@ -197,9 +197,10 @@ func (o *onePassword) run(ctx context.Context, token string, stdin []byte, args 
 	cmd.WaitDelay = 2 * time.Second
 	err = cmd.Start()
 	if err == nil {
+		tr := o.reaper.watch(cmd.Process.Pid) // before Wait: the PID is op's
 		tracked := make(chan struct{})
 		stop := make(chan struct{})
-		go func() { o.reaper.track(cmd.Process.Pid, stop); close(tracked) }()
+		go func() { tr.follow(stop); close(tracked) }()
 		err = cmd.Wait()
 		close(stop)
 		<-tracked
