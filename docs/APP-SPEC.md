@@ -69,7 +69,7 @@ Decisions:
 | `zerodesk.window` | Initial and minimum size in px, `resizable` (default `true`), `titlebar` (see §5) |
 | `zerodesk.permissions` | SDK capabilities the app may use (see §7). Unknown names are ignored |
 | `zerodesk.backend` | Optional device-side process (see §4) |
-| `zerodesk.requires` | Hardware the app needs. ZeroDesk lists the app only where every entry is met: `cp0` (the CardputerZero itself, for apps wired to its keyboard chip, Cap modules or pins), `camera` (any `/dev/video*`), `ir` (a kernel IR receiver in `/sys/class/rc` or `/dev/lirc*`). Unknown names count as unmet. Optional; default: no requirement |
+| `zerodesk.requires` | Hardware the app needs. ZeroDesk lists the app only where every entry is met: `cp0` (the CardputerZero itself, for apps wired to its keyboard chip, Cap modules or pins), `camera` (a camera ZeroDesk's camera backend can drive: the CSI camera with `rpicam-vid` and `rpicam-still` installed, or a USB UVC camera with `ffmpeg` installed; always met on the CardputerZero). Unknown names count as unmet, so apps for the CardputerZero's infrared transmitter declare `cp0`. Optional; default: no requirement |
 
 Decisions:
 - **Reuse the W3C manifest** rather than a new file format: it is what web developers already write, bundlers and PWA tooling generate it, and its `icons`/`categories`/`start_url` members cover most of what we need. ZeroDesk-specific members live under one namespaced key so the rest stays standard.

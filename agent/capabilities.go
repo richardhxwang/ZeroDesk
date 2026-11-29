@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
@@ -38,6 +37,7 @@ type fsCapabilities struct {
 
 func (s *server) capabilities() capabilitiesInfo {
 	cp0 := isCP0()
+	_, micErr := microphone()
 	return capabilitiesInfo{
 		Platform:     platform,
 		OSFamily:     runtime.GOOS,
@@ -61,7 +61,7 @@ func (s *server) capabilities() capabilitiesInfo {
 			// the CardputerZero Store installs arm64 packages built for the device
 			"store": cp0,
 			// Voice Memos records from this machine's sound card (recorder.go)
-			"microphone": cp0 || captureDevice() != "default",
+			"microphone": cp0 || micErr == nil,
 			// the Zagent window talks to Zagent's own tools and web page (zagent.go)
 			"zagent": cp0 || regularFile(zagentSettingsTool),
 		},
@@ -135,8 +135,10 @@ func requirementMet(name string) bool {
 		if isCP0() {
 			return true
 		}
-		m, _ := filepath.Glob("/dev/video*")
-		return len(m) > 0
+		// a camera the backend can drive (hw_camera.go), not any video node:
+		// codecs and ISPs are /dev/video* too
+		csi, usb := camSources()
+		return csi || usb
 	}
 	return false
 }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,5 +168,104 @@ func TestLoadAppsGenericSkipsZeroDesk(t *testing.T) {
 	apps := loadApps()
 	if len(apps) != 1 || apps[0].ID != "calc" {
 		t.Fatalf("loadApps = %+v", apps)
+	}
+}
+
+func TestXDGDBusActivatableWithoutExec(t *testing.T) {
+	asGeneric(t)
+	sys := t.TempDir()
+	writeFile(t, filepath.Join(sys, "applications", "org.gnome.Calculator.desktop"),
+		"[Desktop Entry]\nType=Application\nName=Calculator\nDBusActivatable=true\n")
+	writeFile(t, filepath.Join(sys, "applications", "broken.desktop"), "[Desktop Entry]\nType=Application\nName=Broken\n")
+	apps := loadXDGAppsFor([]string{sys}, nil)
+	if len(apps) != 1 || apps[0].ID != "org.gnome.Calculator" {
+		t.Fatalf("apps = %+v, want only the D-Bus activatable entry", apps)
+	}
+}
+
+func TestXDGOnlyShowInNotShowIn(t *testing.T) {
+	asGeneric(t)
+	sys := t.TempDir()
+	entry := func(id, extra string) {
+		writeFile(t, filepath.Join(sys, "applications", id+".desktop"),
+			"[Desktop Entry]\nType=Application\nName="+id+"\nExec=/usr/bin/true\n"+extra)
+	}
+	entry("plain", "")
+	entry("kde-only", "OnlyShowIn=KDE;\n")
+	entry("gnome-or-unity", "OnlyShowIn=Unity;GNOME;\n")
+	entry("not-gnome", "NotShowIn=GNOME;\n")
+	ids := func(current []string) string {
+		var out []string
+		for _, a := range loadXDGAppsFor([]string{sys}, current) {
+			out = append(out, a.ID)
+		}
+		return strings.Join(out, ",")
+	}
+	cases := []struct {
+		current []string
+		want    string
+	}{
+		{[]string{"ubuntu", "GNOME"}, "gnome-or-unity,plain"},
+		{[]string{"KDE"}, "kde-only,not-gnome,plain"},
+		{nil, "not-gnome,plain"}, // unknown desktop: OnlyShowIn hidden, NotShowIn shown
+	}
+	for _, c := range cases {
+		if got := ids(c.current); got != c.want {
+			t.Errorf("desktop %v: apps = %s, want %s", c.current, got, c.want)
+		}
+	}
+	// loadXDGApps takes the desktop from $XDG_CURRENT_DESKTOP when set
+	t.Setenv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
+	var got []string
+	for _, a := range loadXDGApps([]string{sys}) {
+		got = append(got, a.ID)
+	}
+	if strings.Join(got, ",") != "gnome-or-unity,plain" {
+		t.Fatalf("with XDG_CURRENT_DESKTOP=ubuntu:GNOME: %v", got)
+	}
+}
+
+// An agent started as a system service has no $XDG_CURRENT_DESKTOP: the
+// desktop's names come from this user's processes.
+func TestSessionDesktopNames(t *testing.T) {
+	cases := map[string]string{
+		"plasmashell":  "KDE",
+		"gnome-shell":  "GNOME",
+		"budgie-panel": "Budgie:GNOME",
+		"cinnamon":     "X-Cinnamon",
+		"xfce4-panel":  "XFCE",
+		"lxqt-panel":   "LXQt",
+		"sway":         "sway",
+		"bash":         "",
+	}
+	for comm, want := range cases {
+		if got := strings.Join(sessionDesktopNames(fakeProc(t, comm), os.Getuid()), ":"); got != want {
+			t.Errorf("%s running: desktop = %q, want %q", comm, got, want)
+		}
+	}
+	if got := sessionDesktopNames(fakeProc(t, "plasmashell"), os.Getuid()+1); got != nil {
+		t.Errorf("another user's desktop detected: %v", got)
+	}
+}
+
+func TestIconRouteFindsGenericApp(t *testing.T) {
+	asGeneric(t)
+	sys := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_DIRS", sys)
+	writeFile(t, filepath.Join(sys, "icons", "hicolor", "48x48", "apps", "calc.png"), "\x89PNG\r\n\x1a\n")
+	writeFile(t, filepath.Join(sys, "applications", "calc.desktop"), "[Desktop Entry]\nType=Application\nName=Calc\nExec=/usr/bin/true\nIcon=calc\n")
+	m := newAppManager()
+	for i := 0; i < 2; i++ { // the second request is answered from the cached index
+		rec := httptest.NewRecorder()
+		m.handleIcon(rec, httptest.NewRequest("GET", "/api/apps/icon?id=calc", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request %d: icon = %d", i, rec.Code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	m.handleIcon(rec, httptest.NewRequest("GET", "/api/apps/icon?id=nope", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown id = %d", rec.Code)
 	}
 }

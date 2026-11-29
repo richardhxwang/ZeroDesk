@@ -42,6 +42,9 @@ type desktopApp struct {
 	WebDir string `json:"-"`
 	// the .desktop file itself: generic machines hand it to the desktop's launcher
 	File string `json:"-"`
+	// OnlyShowIn= / NotShowIn=: desktops (XDG_CURRENT_DESKTOP names) the
+	// entry is meant for or not for; applied on generic machines (xdgapps.go)
+	onlyShowIn, notShowIn []string
 }
 
 // appManager starts apps from the web the same way the launcher does:
@@ -59,6 +62,16 @@ type appManager struct {
 func newAppManager() *appManager { return &appManager{} }
 
 func parseDesktop(path string) (desktopApp, bool) {
+	a, ok := parseDesktopEntry(path)
+	if ok {
+		a.setIcon()
+	}
+	return a, ok
+}
+
+// parseDesktopEntry is parseDesktop without resolving the icon: callers that
+// change the ID first (loadXDGApps) resolve it once, for the final ID.
+func parseDesktopEntry(path string) (desktopApp, bool) {
 	f, _, err := openRegular(path)
 	if err != nil {
 		return desktopApp{}, false
@@ -66,7 +79,7 @@ func parseDesktop(path string) (desktopApp, bool) {
 	defer f.Close()
 	a := desktopApp{ID: strings.TrimSuffix(filepath.Base(path), ".desktop"), File: path}
 	inEntry := false
-	noDisplay, hidden := false, false
+	noDisplay, hidden, dbus := false, false, false
 	typ, tryExec := "", ""
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
@@ -111,18 +124,40 @@ func parseDesktop(path string) (desktopApp, bool) {
 			typ = strings.TrimSpace(v)
 		case "TryExec":
 			tryExec = strings.TrimSpace(v)
+		case "DBusActivatable":
+			dbus = strings.EqualFold(strings.TrimSpace(v), "true")
+		case "OnlyShowIn":
+			a.onlyShowIn = desktopList(v)
+		case "NotShowIn":
+			a.notShowIn = desktopList(v)
 		}
 	}
-	if a.Name == "" || a.Exec == "" || noDisplay {
+	if a.Name == "" || noDisplay {
 		return desktopApp{}, false
 	}
-	// the freedesktop rules apply to generic machines only: the launcher's own
-	// files often have no Type= and are listed exactly as before
-	if !isCP0() && (hidden || typ != "Application" || !tryExecFound(tryExec)) {
+	if isCP0() {
+		// the launcher's own files often have no Type= and are listed exactly as before
+		if a.Exec == "" {
+			return desktopApp{}, false
+		}
+		return a, true
+	}
+	// freedesktop rules on generic machines: a D-Bus activatable app may have
+	// no Exec= (the desktop's launcher activates it by its D-Bus name)
+	if hidden || typ != "Application" || (a.Exec == "" && !dbus) || !tryExecFound(tryExec) {
 		return desktopApp{}, false
 	}
-	a.setIcon()
 	return a, true
+}
+
+func desktopList(v string) []string {
+	var out []string
+	for _, d := range strings.Split(v, ";") {
+		if d = strings.TrimSpace(d); d != "" {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // setIcon fills in the icon fields for the app's current ID.
@@ -200,8 +235,43 @@ func (m *appManager) handleList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, loadApps())
 }
 
+// iconApps keeps the app index the icon route looks ids up in for a few
+// seconds: a desktop loads every icon at once, and on a generic machine each
+// lookup would walk all .desktop files again. The key holds what changes the
+// list besides the files (data dirs, desktop names, PATH for TryExec=).
+var iconApps struct {
+	sync.Mutex
+	key  string
+	at   time.Time
+	apps []desktopApp
+}
+
+const iconAppsTTL = 5 * time.Second
+
+func appsForIcons() []desktopApp {
+	if isCP0() {
+		return loadApps()
+	}
+	key := strings.Join(xdgDataDirs(), "\x00") + "\x01" + os.Getenv("XDG_CURRENT_DESKTOP") + "\x01" + os.Getenv("PATH")
+	c := &iconApps
+	c.Lock() // a burst of icon requests waits for one walk instead of making its own
+	defer c.Unlock()
+	if c.key != key || c.at.IsZero() || time.Since(c.at) >= iconAppsTTL {
+		c.apps, c.key, c.at = loadApps(), key, time.Now()
+	}
+	return c.apps
+}
+
 func (m *appManager) handleIcon(w http.ResponseWriter, r *http.Request) {
-	a, ok := findApp(r.URL.Query().Get("id"))
+	id := r.URL.Query().Get("id")
+	var a desktopApp
+	ok := false
+	for _, x := range appsForIcons() {
+		if x.ID == id {
+			a, ok = x, true
+			break
+		}
+	}
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -580,28 +650,80 @@ func userManagerAnswers() bool {
 	return exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=Version").Run() == nil
 }
 
-// runLauncher runs gio or gtk-launch to completion and returns what it wrote
-// to stderr. The app it starts inherits that stderr, so it is an unlinked
-// file, not a pipe: a pipe would keep Wait waiting for the app, and once
-// closed would kill a chatty app with SIGPIPE.
+// launchErrMax bounds what is kept of the launcher's stderr for the error message.
+const launchErrMax = 2048
+
+// launchErrWait bounds the wait for a failed launcher's message: the app it
+// started may hold the pipe open, so its end is not awaited.
+const launchErrWait = 500 * time.Millisecond
+
+// runLauncher runs gio or gtk-launch to completion and returns the start of
+// what it wrote to stderr. The app it starts inherits that stderr, so it is a
+// pipe whose write end goes to the child as a file (Wait does not wait for
+// it to close) and whose read end is drained until every holder has closed
+// it: the app may keep writing for as long as it runs without SIGPIPE, and
+// nothing it writes is stored beyond the first launchErrMax bytes.
 func runLauncher(argv, env []string) (string, error) {
-	errf, err := os.CreateTemp("", "zerodesk-launch-")
+	r, w, err := os.Pipe()
 	if err != nil {
 		return "", err
 	}
-	os.Remove(errf.Name())
-	defer errf.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), launchTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = env
 	cmd.Dir, _ = os.UserHomeDir()
-	cmd.Stderr = errf
+	cmd.Stderr = w
 	cmd.SysProcAttr = ownSession() // the app must not share the agent's process group
-	runErr := cmd.Run()
-	buf := make([]byte, 2048)
-	n, _ := errf.ReadAt(buf, 0)
-	return strings.TrimSpace(string(buf[:n])), runErr
+	if err := cmd.Start(); err != nil {
+		r.Close()
+		w.Close()
+		return "", err
+	}
+	w.Close() // only the launcher and what it starts hold the write end now
+	head := &launchHead{done: make(chan struct{})}
+	go head.drain(r)
+	runErr := cmd.Wait()
+	if runErr != nil {
+		select {
+		case <-head.done:
+		case <-time.After(launchErrWait):
+		}
+	}
+	return head.String(), runErr
+}
+
+// launchHead keeps the first launchErrMax bytes read from a launcher's
+// stderr and discards the rest.
+type launchHead struct {
+	mu   sync.Mutex
+	buf  []byte
+	done chan struct{}
+}
+
+func (h *launchHead) drain(r *os.File) {
+	defer close(h.done)
+	defer r.Close()
+	b := make([]byte, 4096)
+	for {
+		n, err := r.Read(b)
+		if n > 0 {
+			h.mu.Lock()
+			if room := launchErrMax - len(h.buf); room > 0 {
+				h.buf = append(h.buf, b[:min(n, room)]...)
+			}
+			h.mu.Unlock()
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (h *launchHead) String() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return strings.TrimSpace(string(h.buf))
 }
 
 func launchError(err error, out string) string {

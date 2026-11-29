@@ -1,8 +1,10 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -51,5 +53,27 @@ func TestMachineModelAndBattery(t *testing.T) {
 	}
 	if got := firstBattery(filepath.Join(root, "none")); got != "" {
 		t.Errorf("no power supplies: %q", got)
+	}
+}
+
+func TestUsableAddrsIncludesIPv6(t *testing.T) {
+	ip := net.ParseIP
+	got := usableAddrs([]ifaceIP{
+		{"eth0", ip("2001:db8::10")},
+		{"eth0", ip("fe80::1")},
+		{"wlan0", ip("192.168.1.5")},
+		{"wg0", ip("fd00::2")},
+		{"eth0", ip("ff02::1")},
+	})
+	want := []ifaceAddr{{"wlan0", "192.168.1.5"}, {"eth0", "2001:db8::10"}, {"wg0", "fd00::2"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("addrs = %v, want %v", got, want)
+	}
+	// an IPv6-only machine is reachable, not offline
+	if got := usableAddrs([]ifaceIP{{"eth0", ip("2001:db8::10")}}); len(got) != 1 {
+		t.Fatalf("IPv6-only addrs = %v", got)
+	}
+	if got := usableAddrs(nil); got == nil {
+		t.Fatal("no addresses must be [], not null")
 	}
 }

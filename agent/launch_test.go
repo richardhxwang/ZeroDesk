@@ -4,12 +4,15 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -159,12 +162,36 @@ func TestOpenInSessionWithoutDisplay(t *testing.T) {
 	}
 }
 
+// reapLater kills, at the end of the test, the background app whose pid a
+// fake launcher wrote to pidFile.
+func reapLater(t *testing.T, pidFile string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if b, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+}
+
+func waitForFile(p string, max time.Duration) bool {
+	for deadline := time.Now().Add(max); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func TestOpenInSessionUsesGio(t *testing.T) {
 	asGeneric(t)
 	fakeSession(t)
-	log := filepath.Join(t.TempDir(), "args")
-	// gio starts the app and exits; the app keeps gio's stderr open
-	fakeBin(t, map[string]string{"gio": `echo "$@" > ` + log + "\n/bin/sleep 30 2>&1 &\nexit 0"})
+	dir := t.TempDir()
+	log, pid := filepath.Join(dir, "args"), filepath.Join(dir, "pid")
+	reapLater(t, pid)
+	// gio starts the app and exits; the app keeps gio's stderr (and nothing else) open
+	fakeBin(t, map[string]string{"gio": `echo "$@" > ` + log + "\n/bin/sleep 20 &\necho $! > " + pid + "\nexit 0"})
 	start := time.Now()
 	if err := openInSession(desktopApp{Name: "Editor", ID: "editor", File: "/usr/share/applications/editor.desktop"}); err != nil {
 		t.Fatal(err)
@@ -174,6 +201,46 @@ func TestOpenInSessionUsesGio(t *testing.T) {
 	}
 	if got := readArgs(t, log); got != "launch /usr/share/applications/editor.desktop" {
 		t.Fatalf("gio args = %q", got)
+	}
+}
+
+// The app inherits the launcher's stderr as a pipe ZeroDesk keeps draining:
+// it is not a file that grows with everything the app logs, and the app can
+// go on writing after gio has exited without being killed by SIGPIPE.
+func TestLaunchedAppStderrIsDrainedPipe(t *testing.T) {
+	asGeneric(t)
+	fakeSession(t)
+	dir := t.TempDir()
+	kind, alive, pid := filepath.Join(dir, "kind"), filepath.Join(dir, "alive"), filepath.Join(dir, "pid")
+	reapLater(t, pid)
+	app := `(
+if [ -p /dev/fd/2 ]; then echo pipe; else echo other; fi > ` + kind + `
+sleep 1
+i=0; while [ $i -lt 4000 ]; do echo "app log line, filling more than a pipe buffer" >&2; i=$((i+1)); done
+echo yes > ` + alive + `
+exec /bin/sleep 20
+) &
+echo $! > ` + pid + `
+exit 0`
+	fakeBin(t, map[string]string{"gio": app, "sleep": `exec /bin/sleep "$@"`})
+	if err := openInSession(desktopApp{Name: "Chatty", ID: "chatty", File: "/x/chatty.desktop"}); err != nil {
+		t.Fatal(err)
+	}
+	if !waitForFile(alive, 10*time.Second) {
+		t.Fatal("the app did not survive writing to its stderr after gio exited")
+	}
+	if got := strings.TrimSpace(readArgs(t, kind)); got != "pipe" {
+		t.Fatalf("app stderr is %q, want a pipe", got)
+	}
+}
+
+func TestLauncherErrorIsBounded(t *testing.T) {
+	asGeneric(t)
+	fakeSession(t)
+	fakeBin(t, map[string]string{"gio": `i=0; while [ $i -lt 500 ]; do echo "gio: error line $i" >&2; i=$((i+1)); done; exit 1`})
+	err := openInSession(desktopApp{Name: "Broken", ID: "broken", File: "/x/broken.desktop"})
+	if err == nil || !strings.Contains(err.Error(), "gio: error line 0") || len(err.Error()) > launchErrMax+100 {
+		t.Fatalf("openInSession error (%d bytes) = %.200v", len(fmt.Sprint(err)), err)
 	}
 }
 
@@ -282,5 +349,30 @@ func TestOpenSudoAppOnGeneric(t *testing.T) {
 	}
 	if got := readArgs(t, log); got != "launch /x/tool.desktop" {
 		t.Fatalf("gio args = %q", got)
+	}
+}
+
+// A GNOME or KDE session runs XWayland next to Wayland: X11-only apps opened
+// through gio need its display and authorization too.
+func TestGraphicalEnvAddsXWayland(t *testing.T) {
+	fakeSession(t)
+	rt := os.Getenv("XDG_RUNTIME_DIR")
+	t.Setenv("XAUTHORITY", "")
+	if err := os.Mkdir(x11SocketDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	listenUnix(t, filepath.Join(x11SocketDir, "X5"))
+	auth := filepath.Join(rt, ".mutter-Xwaylandauth.Q1W2E3")
+	writeFile(t, auth, "cookie")
+	env := graphicalEnv()
+	for _, kv := range []string{"WAYLAND_DISPLAY=wayland-0", "DISPLAY=:5", "XAUTHORITY=" + auth} {
+		if !containsVar(env, kv) {
+			t.Errorf("env lacks %s", kv)
+		}
+	}
+	// no X server in the session: no DISPLAY is made up
+	os.Remove(filepath.Join(x11SocketDir, "X5"))
+	if env := graphicalEnv(); env == nil || containsVar(env, "DISPLAY=:5") {
+		t.Fatalf("env without XWayland = %v", env)
 	}
 }

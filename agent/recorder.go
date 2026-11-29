@@ -48,10 +48,13 @@ func recordingsDir() string {
 	return filepath.Join(home, "Recordings")
 }
 
+// asoundPCM lists the sound cards' PCM devices (a variable for tests).
+var asoundPCM = "/proc/asound/pcm"
+
 // captureDevice picks the first sound card that can record. The system's
 // default ALSA device on the Zero is playback-only, so "default" fails.
 func captureDevice() string {
-	b, err := os.ReadFile("/proc/asound/pcm")
+	b, err := os.ReadFile(asoundPCM)
 	if err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
 			// "01-00: (null)-ES8389 HiFi ... : playback 1 : capture 1"
@@ -69,6 +72,25 @@ func captureDevice() string {
 		}
 	}
 	return "default"
+}
+
+var (
+	errNoArecord    = errors.New("arecord is not installed (alsa-utils)")
+	errNoMicrophone = errors.New("no sound card on this machine can record")
+)
+
+// microphone is the device Voice Memos records from, or why it cannot record.
+// GET /api/capabilities ("microphone") and the recorder both ask it, so the
+// window is offered exactly where recording can start.
+func microphone() (string, error) {
+	if !onPath("arecord") {
+		return "", errNoArecord
+	}
+	dev := captureDevice()
+	if dev == "default" && !isCP0() {
+		return "", errNoMicrophone
+	}
+	return dev, nil
 }
 
 func wavHeader(dataLen uint32) []byte {
@@ -94,6 +116,10 @@ func (r *recorder) start() error {
 	if r.cmd != nil {
 		return errors.New("already recording")
 	}
+	dev, err := microphone()
+	if err != nil {
+		return err
+	}
 	dir := recordingsDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -109,7 +135,7 @@ func (r *recorder) start() error {
 		os.Remove(path)
 		return err
 	}
-	cmd := exec.Command("arecord", "-q", "-D", captureDevice(), "-t", "raw", "-f", "S16_LE",
+	cmd := exec.Command("arecord", "-q", "-D", dev, "-t", "raw", "-f", "S16_LE",
 		"-r", fmt.Sprint(recRate), "-c", fmt.Sprint(recChannels))
 	out, err := cmd.StdoutPipe()
 	if err != nil {

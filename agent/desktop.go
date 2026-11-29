@@ -41,27 +41,40 @@ func handleWallpaper(w http.ResponseWriter, r *http.Request) {
 // desktop-items-<n>.conf; the system default is the fallback.
 func findWallpaper() string {
 	home, _ := os.UserHomeDir()
-	return pcmanfmWallpaper(home, "/")
+	return pcmanfmWallpaper(home, "/", cp0Wallpaper)
 }
 
-// pcmanfmWallpaper is findWallpaper below root ("/" except in tests).
-func pcmanfmWallpaper(home, root string) string {
+// cp0Wallpaper accepts pcmanfm's wallpaper on the CardputerZero as before:
+// any existing non-directory (serveUntrustedFile still refuses non-regular files).
+func cp0Wallpaper(v string) string {
+	if st, err := os.Stat(v); err == nil && !st.IsDir() {
+		return v
+	}
+	return ""
+}
+
+// pcmanfmWallpaper is findWallpaper below root ("/" except in tests); accept
+// turns a configured value into a usable path or "" (generic machines use
+// usableWallpaper: only images, so a text file named there does not hide the
+// fallbacks).
+func pcmanfmWallpaper(home, root string, accept func(string) string) string {
 	var confs []string
 	for _, base := range []string{filepath.Join(home, ".config"), filepath.Join(root, "etc", "xdg")} {
 		m, _ := filepath.Glob(filepath.Join(base, "pcmanfm*", "*", "desktop-items-*.conf"))
 		confs = append(confs, m...)
 	}
 	for _, c := range confs {
-		f, err := os.Open(c)
+		// a FIFO named like a config would block the request
+		f, _, err := openRegular(c)
 		if err != nil {
 			continue
 		}
 		sc := bufio.NewScanner(f)
 		for sc.Scan() {
 			if v, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), "wallpaper="); ok {
-				if st, err := os.Stat(v); err == nil && !st.IsDir() {
+				if p := accept(v); p != "" {
 					f.Close()
-					return v
+					return p
 				}
 			}
 		}
@@ -205,6 +218,17 @@ var desktopProcs = [][2]string{
 // runningDesktop names the desktop this user is running, from the process
 // names in procRoot ("/proc" except in tests), or "".
 func runningDesktop(procRoot string, uid int) string {
+	running := userProcNames(procRoot, uid)
+	for _, p := range desktopProcs {
+		if running[p[0]] {
+			return p[1]
+		}
+	}
+	return ""
+}
+
+// userProcNames returns the process names (comm) of uid's processes.
+func userProcNames(procRoot string, uid int) map[string]bool {
 	ents, _ := os.ReadDir(procRoot)
 	running := map[string]bool{}
 	for _, e := range ents {
@@ -219,12 +243,50 @@ func runningDesktop(procRoot string, uid int) string {
 			running[strings.TrimSpace(string(b))] = true
 		}
 	}
-	for _, p := range desktopProcs {
-		if running[p[0]] {
-			return p[1]
+	return running
+}
+
+// sessionDesktopProcs maps a process of a running session to the names that
+// desktop puts in $XDG_CURRENT_DESKTOP (the names OnlyShowIn= and NotShowIn=
+// use), most specific first: a full desktop's shell comes before a bare
+// compositor, which some of them run inside.
+var sessionDesktopProcs = []struct {
+	comm  string
+	names []string
+}{
+	{"plasmashell", []string{"KDE"}},
+	{"budgie-panel", []string{"Budgie", "GNOME"}},
+	{"gnome-shell", []string{"GNOME"}},
+	{"cinnamon", []string{"X-Cinnamon"}},
+	{"mate-panel", []string{"MATE"}},
+	{"mate-session", []string{"MATE"}},
+	{"xfce4-session", []string{"XFCE"}},
+	{"xfdesktop", []string{"XFCE"}},
+	{"xfce4-panel", []string{"XFCE"}},
+	{"lxqt-session", []string{"LXQt"}},
+	{"lxqt-panel", []string{"LXQt"}},
+	{"unity-panel-ser", []string{"Unity"}}, // comm is cut to 15 characters
+	{"lxsession", []string{"LXDE"}},
+	{"lxpanel", []string{"LXDE"}},
+	{"Hyprland", []string{"Hyprland"}},
+	{"sway", []string{"sway"}},
+	{"wayfire", []string{"Wayfire"}},
+	{"labwc", []string{"labwc"}},
+	{"river", []string{"river"}},
+	{"niri", []string{"niri"}},
+}
+
+// sessionDesktopNames names this user's desktop as $XDG_CURRENT_DESKTOP
+// would, from the running processes, for an agent started without the
+// session's environment (a system service). nil when not recognised.
+func sessionDesktopNames(procRoot string, uid int) []string {
+	running := userProcNames(procRoot, uid)
+	for _, d := range sessionDesktopProcs {
+		if running[d.comm] {
+			return d.names
 		}
 	}
-	return ""
+	return nil
 }
 
 // desktopWallpaper reads one desktop's wallpaper setting.
@@ -249,7 +311,7 @@ func desktopWallpaper(desk, home, root string, gsettings func(schema, key string
 	case deskXfce:
 		return xfceWallpaper(home)
 	case deskPCManFM:
-		return pcmanfmWallpaper(home, root)
+		return pcmanfmWallpaper(home, root, usableWallpaper)
 	}
 	return ""
 }

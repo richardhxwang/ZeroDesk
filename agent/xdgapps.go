@@ -51,6 +51,45 @@ func regularFile(p string) bool {
 // id is the path below applications/ with "/" turned into "-"; the first
 // directory that has an id wins, so a user's copy hides the system's.
 func loadXDGApps(dirs []string) []desktopApp {
+	return loadXDGAppsFor(dirs, currentDesktops())
+}
+
+// currentDesktops is $XDG_CURRENT_DESKTOP, or, when the agent runs without
+// the session's environment, the names of the desktop this user is running.
+func currentDesktops() []string {
+	if v := os.Getenv("XDG_CURRENT_DESKTOP"); v != "" {
+		var out []string
+		for _, d := range strings.Split(v, ":") {
+			if d = strings.TrimSpace(d); d != "" {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+	return sessionDesktopNames("/proc", os.Getuid())
+}
+
+// shownIn applies OnlyShowIn= and NotShowIn= for the current desktops. On an
+// unknown desktop (none) OnlyShowIn entries are hidden and NotShowIn entries
+// shown, as the Desktop Entry spec says.
+func shownIn(a desktopApp, current []string) bool {
+	has := func(list []string) bool {
+		for _, c := range current {
+			for _, d := range list {
+				if c == d { // case-sensitive, as GLib compares them
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if len(a.onlyShowIn) > 0 && !has(a.onlyShowIn) {
+		return false
+	}
+	return !has(a.notShowIn)
+}
+
+func loadXDGAppsFor(dirs, current []string) []desktopApp {
 	seen := map[string]bool{}
 	apps := []desktopApp{}
 	for _, d := range dirs {
@@ -69,7 +108,7 @@ func loadXDGApps(dirs []string) []desktopApp {
 			}
 			// a hidden or unusable entry still hides lower-precedence copies of the same id
 			seen[id] = true
-			if a, ok := parseDesktop(p); ok {
+			if a, ok := parseDesktopEntry(p); ok && shownIn(a, current) {
 				a.ID = id
 				a.setIcon() // the icon URL carries the id
 				apps = append(apps, a)
@@ -243,27 +282,74 @@ func waylandSocket() string {
 }
 
 // graphicalEnv returns the environment for starting a desktop app in the
-// user's graphical session, or nil when there is none (a server).
+// user's graphical session, or nil when there is none (a server). The agent
+// may run as a system service without the session's variables, so they are
+// recovered from the session itself: the Wayland socket, the X display next
+// to it (XWayland, for X11-only apps) with its authorization file, and the
+// desktop's name.
 func graphicalEnv() []string {
 	env := os.Environ()
+	rt := runtimeDir()
 	if os.Getenv("XDG_RUNTIME_DIR") == "" {
-		env = append(env, "XDG_RUNTIME_DIR="+runtimeDir())
+		env = append(env, "XDG_RUNTIME_DIR="+rt)
 	}
-	if w := waylandSocket(); w != "" {
-		return append(withoutVar(env, "WAYLAND_DISPLAY"), "WAYLAND_DISPLAY="+w)
+	w, display := waylandSocket(), x11Display()
+	if w == "" && display == "" {
+		return nil
 	}
+	if w != "" {
+		env = append(withoutVar(env, "WAYLAND_DISPLAY"), "WAYLAND_DISPLAY="+w)
+	}
+	if display != "" {
+		env = append(withoutVar(env, "DISPLAY"), "DISPLAY="+display)
+		if os.Getenv("XAUTHORITY") == "" {
+			if xa := sessionXauthority(rt); xa != "" {
+				env = append(env, "XAUTHORITY="+xa)
+			}
+		}
+	}
+	if os.Getenv("XDG_CURRENT_DESKTOP") == "" {
+		if names := sessionDesktopNames("/proc", os.Getuid()); len(names) > 0 {
+			env = append(env, "XDG_CURRENT_DESKTOP="+strings.Join(names, ":"))
+		}
+	}
+	return env
+}
+
+// x11Display returns this user's live X display: $DISPLAY when its socket
+// answers, otherwise the first live X socket of this user's own (Xorg or
+// XWayland), or "".
+func x11Display() string {
 	if d := os.Getenv("DISPLAY"); d != "" {
 		if p := x11Socket(d); p != "" && x11Usable(p, true) {
-			return env
+			return d
 		}
 	}
 	socks, _ := filepath.Glob(filepath.Join(x11SocketDir, "X*"))
 	for _, p := range socks {
 		if x11Usable(p, false) {
-			return append(withoutVar(env, "DISPLAY"), "DISPLAY=:"+strings.TrimPrefix(filepath.Base(p), "X"))
+			return ":" + strings.TrimPrefix(filepath.Base(p), "X")
 		}
 	}
-	return nil
+	return ""
+}
+
+// xauthPatterns are where desktops keep the X authorization of their
+// session's display, below the runtime directory: GNOME's XWayland (mutter),
+// KDE's XWayland (kwin), GDM's Xorg.
+var xauthPatterns = []string{".mutter-Xwaylandauth.*", "xauth_*", "gdm/Xauthority"}
+
+// sessionXauthority returns this user's X authorization file in rt, or "".
+func sessionXauthority(rt string) string {
+	for _, pat := range xauthPatterns {
+		m, _ := filepath.Glob(filepath.Join(rt, pat))
+		for _, p := range m {
+			if st, err := os.Lstat(p); err == nil && st.Mode().IsRegular() && fileUID(st) == os.Getuid() {
+				return p
+			}
+		}
+	}
+	return ""
 }
 
 func withoutVar(env []string, name string) []string {

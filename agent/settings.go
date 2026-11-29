@@ -227,7 +227,7 @@ func handleSettingsGet(w http.ResponseWriter, _ *http.Request) {
 		}
 	})
 	par(func() {
-		timeOut, timeErr = run(3*time.Second, "timedatectl", "show", "-p", "NTP", "-p", "NTPSynchronized", "-p", "Timezone")
+		timeOut, timeErr = run(3*time.Second, "timedatectl", "show", "-p", "NTP", "-p", "CanNTP", "-p", "NTPSynchronized", "-p", "Timezone")
 	})
 	// one call for both units; prints one state per line, exits non-zero if any is inactive
 	par(func() {
@@ -240,20 +240,24 @@ func handleSettingsGet(w http.ResponseWriter, _ *http.Request) {
 
 	pct, on := brightnessPercent(cfg)
 	t := map[string]any{"now": time.Now().Format(time.RFC3339)}
+	tv := map[string]string{}
 	if timeErr == nil {
-		for _, l := range strings.Split(timeOut, "\n") {
-			k, v, _ := strings.Cut(l, "=")
-			switch k {
-			case "NTPSynchronized":
-				t["synced"] = v == "yes"
-			case "Timezone":
-				t["timezone"] = v
-			}
+		tv = timedatectlValues(timeOut)
+		t["synced"] = tv["NTPSynchronized"] == "yes"
+		if v, ok := tv["Timezone"]; ok {
+			t["timezone"] = v
 		}
 	}
 	state := strings.Split(units, "\n")
-	// the switch is the time sync service itself (see handleSettingsSet "ntp")
-	t["ntp"] = len(state) > 0 && strings.TrimSpace(state[0]) == "active"
+	if isCP0() {
+		// the switch is the time sync service itself (see handleSettingsSet "ntp")
+		t["ntp"] = len(state) > 0 && strings.TrimSpace(state[0]) == "active"
+		t["can_ntp"] = true
+	} else {
+		// any NTP client timedated manages (systemd-timesyncd, chronyd, ntpd)
+		t["ntp"] = tv["NTP"] == "yes"
+		t["can_ntp"] = tv["CanNTP"] == "yes"
+	}
 	adb := len(state) > 1 && strings.TrimSpace(state[1]) == "active"
 	host, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -346,6 +350,13 @@ func handleSettingsSet(w http.ResponseWriter, r *http.Request) {
 			bad("ntp must be true or false")
 			return
 		}
+		if !isCP0() {
+			if err = setNTP(r.Context(), body.Password, flag); errors.Is(err, errNoNTP) {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+				return
+			}
+			break
+		}
 		if sudoWithoutPassword(r.Context()) {
 			_, err = run(10*time.Second, "sudo", "-n", "timedatectl", "set-ntp", strconv.FormatBool(flag))
 		} else {
@@ -390,6 +401,38 @@ func handleSettingsSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// timedatectlValues parses `timedatectl show` output (KEY=value lines).
+func timedatectlValues(out string) map[string]string {
+	m := map[string]string{}
+	for _, l := range strings.Split(out, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+var errNoNTP = errors.New("this machine has no time sync service that timedatectl can switch")
+
+// setNTP switches network time on a generic machine through timedated, which
+// drives whichever NTP client is installed (systemd-timesyncd, chronyd, …).
+// polkit lets the user of an active local session do it; otherwise it is an
+// administrator action (privileged.go).
+func setNTP(ctx context.Context, password string, on bool) error {
+	out, err := run(3*time.Second, "timedatectl", "show", "-p", "CanNTP")
+	if err != nil || timedatectlValues(out)["CanNTP"] != "yes" {
+		return errNoNTP
+	}
+	v := strconv.FormatBool(on)
+	if _, err := run(10*time.Second, "timedatectl", "--no-ask-password", "set-ntp", v); err == nil {
+		return nil
+	}
+	return withAdmin(ctx, password, func() error {
+		_, err := run(10*time.Second, "sudo", "-n", "timedatectl", "set-ntp", v)
+		return err
+	})
 }
 
 // ---- Wi-Fi ----

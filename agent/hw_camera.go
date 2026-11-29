@@ -139,7 +139,7 @@ func camThumbDir() string {
 }
 
 func hwCamera(mux *http.ServeMux) func() {
-	b := &camBackend{source: "csi", res: loadCamResolution(camConfigPath()), zoom: 100, viewX: 50, viewY: 50, state: "idle"}
+	b := &camBackend{source: camDefaultSource(), res: loadCamResolution(camConfigPath()), zoom: 100, viewX: 50, viewY: 50, state: "idle"}
 	b.frames.next = make(chan struct{})
 	b.hub = newHWHub(nil, nil)
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
@@ -799,14 +799,41 @@ func camHolderName(comm, cmdline string) string {
 	return comm
 }
 
+// camV4L2Dir lists the video nodes (a variable for tests).
+var camV4L2Dir = "/sys/class/video4linux"
+
+// camUnicamNode is the CSI receiver's video node: unicam on the Pi Zero to
+// Pi 4 (the CardputerZero), rp1-cfe on the Pi 5.
 func camUnicamNode() string {
-	dirs, _ := filepath.Glob("/sys/class/video4linux/video*")
+	dirs, _ := filepath.Glob(filepath.Join(camV4L2Dir, "video*"))
 	for _, d := range dirs {
-		if n, err := sysRead(d + "/name"); err == nil && strings.HasPrefix(n, "unicam") {
+		if n, err := sysRead(d + "/name"); err == nil && (strings.HasPrefix(n, "unicam") || strings.HasPrefix(n, "rp1-cfe")) {
 			return "/dev/" + filepath.Base(d)
 		}
 	}
 	return ""
+}
+
+// camSources reports which camera paths can start here: the CSI camera
+// through rpicam-apps, a USB UVC camera through ffmpeg. The app's "camera"
+// requirement (capabilities.go) and the backend's first source both use it,
+// so the app is listed only where its preview can start.
+func camSources() (csi, usb bool) {
+	csi = onPath("rpicam-vid") && onPath("rpicam-still") && camUnicamNode() != ""
+	usb = onPath("ffmpeg") && len(camUSBDevices()) > 0
+	return csi, usb
+}
+
+// camDefaultSource is the source the backend starts with. The CardputerZero
+// has its CSI camera; elsewhere the CSI camera when there is one, else USB.
+func camDefaultSource() string {
+	if isCP0() {
+		return "csi"
+	}
+	if csi, _ := camSources(); csi {
+		return "csi"
+	}
+	return "usb"
 }
 
 // ---- USB cameras (V4L2 UVC through ffmpeg) ----
@@ -814,7 +841,7 @@ func camUnicamNode() string {
 type camUSB struct{ dev, name string }
 
 func camUSBDevices() []camUSB {
-	dirs, _ := filepath.Glob("/sys/class/video4linux/video*")
+	dirs, _ := filepath.Glob(filepath.Join(camV4L2Dir, "video*"))
 	var out []camUSB
 	for _, d := range dirs {
 		drv, err := filepath.EvalSymlinks(d + "/device/driver")

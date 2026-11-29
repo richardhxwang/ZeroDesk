@@ -106,6 +106,7 @@ func handleSys(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	var found []ifaceIP
 	if ifs, err := net.Interfaces(); err == nil {
 		for _, i := range ifs {
 			if i.Flags&net.FlagLoopback != 0 || i.Flags&net.FlagUp == 0 {
@@ -113,13 +114,37 @@ func handleSys(w http.ResponseWriter, r *http.Request) {
 			}
 			addrs, _ := i.Addrs()
 			for _, a := range addrs {
-				if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil {
-					s.Addrs = append(s.Addrs, ifaceAddr{i.Name, ipn.IP.String()})
+				if ipn, ok := a.(*net.IPNet); ok {
+					found = append(found, ifaceIP{i.Name, ipn.IP})
 				}
 			}
 		}
 	}
+	s.Addrs = usableAddrs(found)
 	writeJSON(w, http.StatusOK, s)
+}
+
+type ifaceIP struct {
+	iface string
+	ip    net.IP
+}
+
+// usableAddrs lists the addresses another machine can reach this one at:
+// every IPv4 address first (the UI shows addrs[0]), then global and unique
+// local IPv6 addresses, so an IPv6-only machine is not shown as offline.
+// Link-local IPv6 (fe80::/10) needs a zone and is left out. Never nil: an
+// empty list means no network, not "not loaded".
+func usableAddrs(found []ifaceIP) []ifaceAddr {
+	v4, v6 := []ifaceAddr{}, []ifaceAddr{}
+	for _, f := range found {
+		switch {
+		case f.ip.To4() != nil:
+			v4 = append(v4, ifaceAddr{f.iface, f.ip.String()})
+		case f.ip.IsGlobalUnicast(): // global and ULA (fc00::/7); not link-local, loopback or multicast
+			v6 = append(v6, ifaceAddr{f.iface, f.ip.String()})
+		}
+	}
+	return append(v4, v6...)
 }
 
 // handleDebInstall installs a .deb as administrator (privileged.go) with
