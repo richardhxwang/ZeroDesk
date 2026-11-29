@@ -153,7 +153,7 @@ func cliTextFor(lang string) cliText {
 			orLink:       "或在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
 			portClosed:   "无法从互联网访问端口 %d。请在服务商的防火墙（安全组）中开放该端口。",
 			notReady:     "HTTPS 尚未就绪。",
-			plainPublic:  "此链接经互联网传输时未加密；请在自己的网络中使用，或在自己的电脑上运行 ssh -o ExitOnForwardFailure=yes -L %s <服务器>，保持运行，然后打开 %s。若 ssh 提示本地端口已被占用并退出，请勿打开该链接，改用另一个本地端口：ssh -o ExitOnForwardFailure=yes -L %s <服务器>，然后打开 %s。",
+			plainPublic:  "此链接经互联网传输时未加密；请在自己的网络中使用，或在自己的电脑上运行 %s <服务器>，保持运行，然后打开 %s。若 ssh 提示本地端口已被占用并退出，请勿打开该链接：先关闭另一个隧道以及通过它打开的所有页面，再重新运行此命令。",
 			applied:      "已切换安全地址方式。",
 			notConfirmed: "正在运行的 ZeroDesk 服务未确认此更改（服务可能未运行），本命令已自行完成切换。",
 			removed:      "已从 %s 删除本设备的名称和 DNS 记录。",
@@ -172,7 +172,7 @@ func cliTextFor(lang string) cliText {
 			orLink:       "またはワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
 			portClosed:   "インターネットからポート %d に接続できません。プロバイダのファイアウォール（セキュリティグループ）で開放してください。",
 			notReady:     "HTTPS はまだ準備中です。",
-			plainPublic:  "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、自分のパソコンで ssh -o ExitOnForwardFailure=yes -L %s <サーバー> を実行したままにして %s を開いてください。ssh がローカルポートを使用できずに終了した場合は、そのリンクを開かず、別のローカルポートを使ってください：ssh -o ExitOnForwardFailure=yes -L %s <サーバー> を実行して %s を開きます。",
+			plainPublic:  "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、自分のパソコンで %s <サーバー> を実行したままにして %s を開いてください。ssh がローカルポートを使用できずに終了した場合は、そのリンクを開かないでください。もう一方のトンネルと、それを通して開いたページをすべて閉じてから、このコマンドをもう一度実行してください。",
 			applied:      "セキュアアドレスの方式を切り替えました。",
 			notConfirmed: "実行中の ZeroDesk サービスから確認がありませんでした（停止している可能性があります）。このコマンドで切り替えを行いました。",
 			removed:      "%s からこのデバイスの名前と DNS レコードを削除しました。",
@@ -191,7 +191,7 @@ func cliTextFor(lang string) cliText {
 		orLink:       "Or open this one-time sign-in link (10 minutes, works once): %s",
 		portClosed:   "Port %d can't be reached from the internet. Open it in your provider's firewall (security group).",
 		notReady:     "HTTPS is not ready yet.",
-		plainPublic:  "This link is not encrypted over the internet; use it on your own network, or on your computer run ssh -o ExitOnForwardFailure=yes -L %s <server>, keep it running, and open %s. If ssh exits because the local port is in use, do not open that link; use another local port: ssh -o ExitOnForwardFailure=yes -L %s <server>, then open %s.",
+		plainPublic:  "This link is not encrypted over the internet; use it on your own network, or on your computer run %s <server>, keep it running, and open %s. If ssh exits because the local port is in use, do not open that link: close the other tunnel and any page opened through it, then run this command again.",
 		applied:      "The secure address mode is switched.",
 		notConfirmed: "The running ZeroDesk service did not confirm the change (it may not be running); this command switched it itself.",
 		removed:      "Removed this device's names and DNS records from %s.",
@@ -300,19 +300,30 @@ func printSigninLink(out io.Writer, t cliText, afterCode bool) (string, int) {
 	fmt.Fprintf(out, format+"\n", link)
 	if public {
 		h := sshForward(cliServing(), link)
-		fmt.Fprintf(out, t.plainPublic+"\n", h.Arg, h.URL, h.AltArg, h.AltURL)
+		fmt.Fprintf(out, t.plainPublic+"\n", h.Command, h.URL)
 	}
 	return link, 0
 }
 
 // sshHint is the SSH tunnel the CLI suggests for a plain link that would
-// cross the internet: Arg is the -L argument, already quoted for a POSIX
-// shell or zsh (an unquoted [::1] is a glob pattern in zsh), and URL the
-// address to open while it runs; AltArg and AltURL are the same through
-// another local port, for when that one is taken.
+// cross the internet: Command is the ssh command up to the server (the
+// -L argument quoted for a POSIX shell or zsh, where an unquoted [::1] is
+// a glob pattern), URL the address to open while it runs.
+//
+// There is one local port and one URL on purpose. Two devices reached at
+// 127.0.0.1 on different ports share cookies (cookies do not keep ports
+// apart), so a second port would hand one device's session cookie to the
+// other; when the port is taken the user closes the other tunnel instead.
 type sshHint struct {
-	Arg, URL, AltArg, AltURL string
+	Command, Arg, URL string
 }
+
+// sshOptions make the printed command fail rather than log in without
+// the tunnel: ExitOnForwardFailure=yes when the local port is taken,
+// ClearAllForwardings=no against a client configuration that drops every
+// -L (ClearAllForwardings yes), which would otherwise log in without
+// binding anything while the link goes to whatever holds the port.
+const sshOptions = "-o ExitOnForwardFailure=yes -o ClearAllForwardings=no"
 
 // sshLocalAddr is the one address the tunnel listens on, on the user's
 // computer. Naming it in -L, and in the URL instead of "localhost", keeps
@@ -327,8 +338,7 @@ const sshLocalAddr = "127.0.0.1"
 // URL. The far end is a loopback address the listener takes (127.0.0.1,
 // else ::1: a listener on [::1] only has nothing on 127.0.0.1), else the
 // one address it is bound to. The local port is the listener's, or 8686
-// for a port below 1024 (taking one needs root on the computer); the
-// other local port is 10000 above it (below it near the top).
+// for a port below 1024 (taking one needs root on the computer).
 func sshForward(sv serving, link string) sshHint {
 	target, port := "", ""
 	for _, ip := range []string{"127.0.0.1", "::1"} {
@@ -355,21 +365,13 @@ func sshForward(sv serving, link string) sshHint {
 	if err != nil || lp < 1024 {
 		lp = 8686
 	}
-	alt := lp + 10000
-	if alt > 65535 {
-		alt = lp - 10000
-	}
 	remote := target
 	if strings.Contains(target, ":") {
 		remote = "[" + target + "]"
 	}
-	arg := func(local int) string {
-		return shellQuote(sshLocalAddr + ":" + strconv.Itoa(local) + ":" + remote + ":" + port)
-	}
-	at := func(local int) string {
-		return "http://" + sshLocalAddr + ":" + strconv.Itoa(local) + u.EscapedPath()
-	}
-	return sshHint{Arg: arg(lp), URL: at(lp), AltArg: arg(alt), AltURL: at(alt)}
+	local := sshLocalAddr + ":" + strconv.Itoa(lp)
+	arg := shellQuote(local + ":" + remote + ":" + port)
+	return sshHint{Command: "ssh " + sshOptions + " -L " + arg, Arg: arg, URL: "http://" + local + u.EscapedPath()}
 }
 
 // shellQuote is s in single quotes for a POSIX shell or zsh.
