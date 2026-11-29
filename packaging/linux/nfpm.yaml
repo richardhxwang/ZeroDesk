@@ -73,20 +73,21 @@ overrides:
       postremove: ./build/scripts/rpm-postun
   apk:
     scripts:
-      postinstall: ./build/scripts/post-install
-      preremove: ./build/scripts/pre-remove
-      postremove: ./build/scripts/post-remove
+      preinstall: ./build/scripts/apk-pre-install
+      postinstall: ./build/scripts/apk-post-install
+      preremove: ./build/scripts/apk-pre-remove
+      postremove: ./build/scripts/apk-post-remove
     apk:
       scripts:
-        postupgrade: ./build/scripts/post-upgrade
+        postupgrade: ./build/scripts/apk-post-upgrade
   archlinux:
     scripts:
-      postinstall: ./build/scripts/post-install
-      preremove: ./build/scripts/pre-remove
-      postremove: ./build/scripts/post-remove
+      postinstall: ./build/scripts/arch-post-install
+      preremove: ./build/scripts/arch-pre-remove
+      postremove: ./build/scripts/arch-post-remove
     archlinux:
       scripts:
-        postupgrade: ./build/scripts/post-upgrade
+        postupgrade: ./build/scripts/arch-post-upgrade
 rpm:
   group: Applications/Internet
   summary: A macOS-style web desktop for this Linux machine

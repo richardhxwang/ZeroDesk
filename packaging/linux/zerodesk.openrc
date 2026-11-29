@@ -24,7 +24,10 @@ start_pre() {
 		return 1
 	fi
 	[ -n "$ZERODESK_HOME" ] || ZERODESK_HOME=$(awk -F: -v u="$ZERODESK_USER" '$1 == u { print $6 }' /etc/passwd)
+	# the login shell for ZeroDesk's Terminal, as systemd's User= sets it
+	shell=$(getent passwd "$ZERODESK_USER" 2>/dev/null | cut -d: -f7)
+	[ -n "$shell" ] || shell=$(awk -F: -v u="$ZERODESK_USER" '$1 == u { print $7 }' /etc/passwd)
 	directory="$ZERODESK_HOME"
-	supervise_daemon_args="--env HOME=$ZERODESK_HOME --env USER=$ZERODESK_USER"
+	supervise_daemon_args="--env HOME=$ZERODESK_HOME --env USER=$ZERODESK_USER --env LOGNAME=$ZERODESK_USER --env SHELL=${shell:-/bin/sh}"
 	checkpath -f -m 0640 -o "$ZERODESK_USER:${ZERODESK_GROUP:-$ZERODESK_USER}" /var/log/zerodesk.log
 }

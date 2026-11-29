@@ -2,9 +2,10 @@
 # installer. POSIX sh: it runs under dash (Debian), bash (Fedora, Arch) and
 # busybox ash (Alpine).
 #
-# build-linux.sh turns it into each package's maintainer scripts by appending
-# one call, e.g. `zd_hook deb-postinst "$@"`; install.sh and uninstall.sh in
-# the tarball source it. Arch Linux wraps every script in a shell function
+# build-linux.sh turns it into each package's maintainer scripts by setting
+# ZD_INIT (the init system that package ships a service for) and appending one
+# call, e.g. `zd_hook deb-postinst "$@"`; install.sh and uninstall.sh in the
+# tarball source it. Arch Linux wraps every script in a shell function
 # (.INSTALL), so nothing here may call `exit`.
 #
 # ZeroDesk runs as one regular user: it serves that user's home in Finder,
@@ -12,84 +13,138 @@
 # ~/.config/zerodesk/token. The user is picked at install time and written to
 #   systemd: /etc/systemd/system/zerodesk.service.d/user.conf
 #   OpenRC:  /etc/conf.d/zerodesk
-# Neither file belongs to the package; both are removed with it. The user's
-# ~/.config/zerodesk is never touched.
+# Only the file for ZD_INIT counts. Neither belongs to the package; both are
+# removed with it. Other files an administrator puts in zerodesk.service.d
+# stay. The user's ~/.config/zerodesk is never touched.
+#
+# Return codes of zd_setup: 0 configured and running (or set to start at
+# boot), 1 the service could not be enabled or started, 2 the account in
+# ZERODESK_USER cannot be used, 3 there is no regular account. Package scripts
+# report these and still succeed (a failing maintainer script would leave the
+# package half-configured while its files are fine); install.sh exits with it.
+#
+# ZD_ROOT (default empty) and ZD_PASSWD only exist for the shell tests
+# (packaging/linux/tests/hooks_test.sh).
 
+ZD_ROOT=${ZD_ROOT:-}
+ZD_PASSWD=${ZD_PASSWD:-$ZD_ROOT/etc/passwd}
+ZD_INIT=${ZD_INIT:-}
 ZD_UNIT=zerodesk.service
-ZD_DROPIN_DIR=/etc/systemd/system/zerodesk.service.d
+ZD_UNITDIR=$ZD_ROOT/etc/systemd/system
+ZD_DROPIN_DIR=$ZD_UNITDIR/zerodesk.service.d
 ZD_DROPIN=$ZD_DROPIN_DIR/user.conf
-ZD_CONFD=/etc/conf.d/zerodesk
+ZD_CONFD=$ZD_ROOT/etc/conf.d/zerodesk
 ZD_BIN=${ZD_BIN:-/usr/bin/zerodesk}
+# what the tarball installer (install.sh) puts on a machine
+ZD_TAR_BIN=$ZD_ROOT/usr/local/bin/zerodesk
+ZD_TAR_LIB=$ZD_ROOT/usr/local/lib/zerodesk
+ZD_TAR_UNIT=$ZD_UNITDIR/zerodesk.service
+ZD_TAR_INITD=$ZD_ROOT/etc/init.d/zerodesk
+ZD_TAR_MARK="installed by the ZeroDesk tarball (install.sh)"
 # needrestart (Ubuntu, Debian) would restart the service straight after the
 # package manager, possibly from inside it; zd_deferred_restart does that
-ZD_NEEDRESTART=/etc/needrestart/conf.d/zerodesk-linux.conf
+ZD_NEEDRESTART=$ZD_ROOT/etc/needrestart/conf.d/zerodesk-linux.conf
 
 zd_log() { echo "zerodesk: $*" >&2; }
 
-zd_has_systemd() { [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; }
-zd_has_openrc() { command -v rc-service >/dev/null 2>&1 && [ -x /etc/init.d/zerodesk ]; }
+# the init system is running now (not a chroot or an image being built)
+zd_systemd_running() { [ -d "$ZD_ROOT/run/systemd/system" ] && command -v systemctl >/dev/null 2>&1; }
+zd_openrc_running() { [ -e "$ZD_ROOT/run/openrc/softlevel" ] && command -v rc-service >/dev/null 2>&1; }
+
+# zd_init: the init system whose configuration counts. Packages set ZD_INIT;
+# otherwise (tarball) whichever service file is installed.
+zd_init() {
+	if [ -n "$ZD_INIT" ]; then echo "$ZD_INIT"; return 0; fi
+	if [ -f "$ZD_TAR_UNIT" ] || [ -f "$ZD_ROOT/usr/lib/systemd/system/zerodesk.service" ]; then echo systemd
+	elif [ -f "$ZD_TAR_INITD" ]; then echo openrc
+	else echo none
+	fi
+}
+zd_config_file() { if [ "$(zd_init)" = openrc ]; then echo "$ZD_CONFD"; else echo "$ZD_DROPIN"; fi; }
 
 # zd_passwd <user> <field>: a field of the passwd entry (6 = home, 7 = shell)
 zd_passwd() {
-	if command -v getent >/dev/null 2>&1; then
+	if [ -z "$ZD_ROOT" ] && command -v getent >/dev/null 2>&1; then
 		getent passwd "$1" | cut -d: -f"$2"
 	else
-		awk -F: -v u="$1" -v f="$2" '$1 == u { print $f; exit }' /etc/passwd
+		awk -F: -v u="$1" -v f="$2" '$1 == u { print $f; exit }' "$ZD_PASSWD"
 	fi
 }
+zd_uid() { zd_passwd "$1" 3; }
+zd_group() {
+	g=""
+	[ -z "$ZD_ROOT" ] && g=$(id -gn "$1" 2>/dev/null)
+	echo "${g:-$1}"
+}
 
-# zd_regular <user>: a real login account (uid 1000-59999, a shell, a home)
-zd_regular() {
-	[ -n "$1" ] || return 1
-	uid=$(id -u "$1" 2>/dev/null) || return 1
-	[ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] || return 1
-	case "$(zd_passwd "$1" 7)" in
-		""|*/nologin|*/false|*/sync) return 1 ;;
+# zd_user_problem <user>: why it cannot run ZeroDesk; prints nothing if it can
+# (a regular login account: uid 1000-59999, a login shell, an existing home)
+zd_user_problem() {
+	uid=$(zd_uid "$1")
+	if [ -z "$uid" ]; then echo "there is no account called '$1'"; return 0; fi
+	if [ "$uid" -lt 1000 ] || [ "$uid" -ge 60000 ]; then
+		echo "'$1' has uid $uid; ZeroDesk runs only as a regular account (uid 1000-59999)"; return 0
+	fi
+	sh=$(zd_passwd "$1" 7)
+	case "$sh" in
+		""|*/nologin|*/false|*/sync) echo "'$1' cannot log in (shell '${sh:-none}')"; return 0 ;;
 	esac
 	home=$(zd_passwd "$1" 6)
-	[ -n "$home" ] && [ -d "$home" ]
+	if [ -z "$home" ] || [ ! -d "$ZD_ROOT$home" ]; then echo "the home folder of '$1' ('$home') does not exist"; return 0; fi
+	return 0
 }
+zd_regular() { [ -n "$1" ] && [ -z "$(zd_user_problem "$1")" ]; }
 
-# zd_pick_user: ZERODESK_USER if set, else the account that ran sudo, else
-# an account with a login session, else the regular account with the lowest
-# uid. Prints nothing when there is no regular account.
+# zd_pick_user: when ZERODESK_USER is not given: the account that ran sudo,
+# else one with a login session, else the regular account with the lowest uid.
+# Prints nothing when there is no regular account.
 zd_pick_user() {
-	if [ -n "${ZERODESK_USER:-}" ]; then
-		if zd_regular "$ZERODESK_USER"; then echo "$ZERODESK_USER"; return 0; fi
-		zd_log "ZERODESK_USER=$ZERODESK_USER is not a regular account (uid 1000-59999 with a shell and a home); ignoring it"
-	fi
 	if [ -n "${SUDO_USER:-}" ] && zd_regular "$SUDO_USER"; then
 		echo "$SUDO_USER"; return 0
 	fi
-	if command -v loginctl >/dev/null 2>&1; then
+	if [ -z "$ZD_ROOT" ] && command -v loginctl >/dev/null 2>&1; then
 		for u in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{ print $3 }' | sort -u); do
 			if zd_regular "$u"; then echo "$u"; return 0; fi
 		done
 	fi
-	for u in $(awk -F: '$3 >= 1000 && $3 < 60000 { print $3 ":" $1 }' /etc/passwd | sort -n | cut -d: -f2); do
+	for u in $(awk -F: '$3 >= 1000 && $3 < 60000 { print $3 ":" $1 }' "$ZD_PASSWD" | sort -n | cut -d: -f2); do
 		if zd_regular "$u"; then echo "$u"; return 0; fi
 	done
 	return 0
 }
 
-# zd_configured_user: the user already written at an earlier install, if it
-# still exists. An upgrade keeps it, so does a hand-edited User=.
+# zd_configured_user: the account named in the setting for this package's
+# init system (written at an earlier install, by hand, or before installing
+# on Alpine, whose apk does not pass the environment to package scripts). An
+# upgrade keeps it; zd_setup refuses it, rather than picking another, when
+# that account cannot be used.
 zd_configured_user() {
 	u=""
-	if [ -f "$ZD_DROPIN" ]; then
-		u=$(sed -n 's/^[[:space:]]*User=//p' "$ZD_DROPIN" | tail -n 1)
-	elif [ -f "$ZD_CONFD" ]; then
-		u=$(sed -n 's/^ZERODESK_USER="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$ZD_CONFD" | tail -n 1)
+	f=$(zd_config_file)
+	if [ -f "$f" ]; then
+		if [ "$f" = "$ZD_DROPIN" ]; then
+			u=$(sed -n 's/^[[:space:]]*User=//p' "$f" | tail -n 1)
+		else
+			u=$(sed -n 's/^ZERODESK_USER="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$f" | tail -n 1)
+		fi
 	fi
-	if [ -n "$u" ] && id "$u" >/dev/null 2>&1; then echo "$u"; fi
+	[ -n "$u" ] && echo "$u"
 	return 0
 }
 
 zd_write_user() {
 	user=$1
-	group=$(id -gn "$user" 2>/dev/null || echo "$user")
+	group=$(zd_group "$user")
 	home=$(zd_passwd "$user" 6)
-	if zd_has_systemd; then
+	if [ "$(zd_init)" = openrc ]; then
+		mkdir -p "$(dirname "$ZD_CONFD")" && {
+			echo "# Written when zerodesk-linux was installed: the account ZeroDesk runs as."
+			echo "# Change it here, then: rc-service zerodesk restart"
+			echo "ZERODESK_USER=\"$user\""
+			echo "ZERODESK_GROUP=\"$group\""
+			echo "ZERODESK_HOME=\"$home\""
+		} > "$ZD_CONFD"
+	else
 		mkdir -p "$ZD_DROPIN_DIR" && {
 			echo "# Written when zerodesk-linux was installed: the account ZeroDesk runs as."
 			echo "# Change it here, then: systemctl daemon-reload && systemctl restart zerodesk"
@@ -98,161 +153,373 @@ zd_write_user() {
 			echo "Group=$group"
 			echo "Environment=HOME=$home"
 		} > "$ZD_DROPIN"
-	else
-		mkdir -p "$(dirname "$ZD_CONFD")" && {
-			echo "# Written when zerodesk-linux was installed: the account ZeroDesk runs as."
-			echo "# Change it here, then: rc-service zerodesk restart"
-			echo "ZERODESK_USER=\"$user\""
-			echo "ZERODESK_GROUP=\"$group\""
-			echo "ZERODESK_HOME=\"$home\""
-		} > "$ZD_CONFD"
 	fi
 }
 
-zd_no_user_help() {
-	zd_log "no regular user account found, so the service is left disabled."
-	if zd_has_systemd; then
+zd_set_user_help() {
+	if [ "$(zd_init)" = openrc ]; then
+		zd_log "to run ZeroDesk as <user>, write $ZD_CONFD with ZERODESK_USER=<user>,"
+		zd_log "then: rc-update add zerodesk default && rc-service zerodesk start"
+	else
 		zd_log "to run ZeroDesk as <user>, write $ZD_DROPIN with:"
 		zd_log "  [Service]  User=<user>  Group=<group>  Environment=HOME=<home>"
 		zd_log "then: systemctl daemon-reload && systemctl enable --now zerodesk"
-	else
-		zd_log "to run ZeroDesk as <user>, write $ZD_CONFD with ZERODESK_USER=<user>,"
-		zd_log "then: rc-update add zerodesk default && rc-service zerodesk start"
 	fi
 	zd_log "(or reinstall with ZERODESK_USER=<user> in the environment)"
 }
 
-# Restart a few seconds after the package manager has exited, from a unit
-# outside zerodesk.service's cgroup: ZeroDesk can start a package install
-# itself (Finder), and restarting the service from inside that install would
-# kill the package manager halfway.
-zd_deferred_restart() {
-	# the steps go in a file: older systemd-run (v252, EL9) mangles a command
-	# line with ';' or '$' in it
-	f=/run/zerodesk-restart.sh
-	if command -v systemd-run >/dev/null 2>&1 && cat > "$f" <<'ZDEOF'
-#!/bin/sh
-# written by the zerodesk-linux package; removes itself
-for i in $(seq 60); do
-	busy=""
-	for p in dpkg apt apt-get rpm dnf dnf5 yum zypper pacman; do
-		pgrep -x "$p" >/dev/null 2>&1 && busy=1
-	done
-	[ -z "$busy" ] && break
-	sleep 1
-done
-systemctl reset-failed zerodesk.service
-systemctl try-restart zerodesk.service
-rm -f /run/zerodesk-restart.sh
-ZDEOF
-	then
-		if systemd-run --quiet --collect --on-active=3 --unit="zerodesk-restart-$$" /bin/sh "$f" 2>/dev/null; then
-			return 0
+# zd_disable: leave the service off (an explicit account that cannot be used)
+zd_disable() {
+	if [ "$(zd_init)" = openrc ]; then
+		zd_openrc_running && rc-service zerodesk stop >/dev/null 2>&1
+		command -v rc-update >/dev/null 2>&1 && rc-update del zerodesk >/dev/null 2>&1
+	elif command -v systemctl >/dev/null 2>&1; then
+		if zd_systemd_running; then
+			systemctl disable --now "$ZD_UNIT" >/dev/null 2>&1
+		else
+			systemctl disable "$ZD_UNIT" >/dev/null 2>&1
 		fi
-		rm -f "$f"
 	fi
-	systemctl try-restart "$ZD_UNIT" >/dev/null 2>&1 || true
+	return 0
 }
 
-# zd_setup <install|upgrade>: after the files are in place
-zd_setup() {
-	mode=$1
-	user=$(zd_configured_user)
-	fresh=""
-	if [ -z "$user" ]; then
-		user=$(zd_pick_user)
-		if [ -z "$user" ]; then
-			zd_no_user_help
-			zd_has_systemd && systemctl daemon-reload >/dev/null 2>&1
-			return 0
-		fi
-		if ! zd_write_user "$user"; then
-			zd_log "cannot write the user setting; see the README (Running as another user)"
-			return 0
-		fi
-		fresh=1
-		zd_log "runs as '$user' (change it in $( zd_has_systemd && echo "$ZD_DROPIN" || echo "$ZD_CONFD" ))"
+# zd_restart_script <file> <init>: waits until no package transaction is
+# running, then restarts ZeroDesk if it is running. It never restarts during
+# a transaction: after 6 hours of waiting it gives up and only logs.
+zd_restart_script() {
+	cat > "$1" <<'ZDEOF' || return 1
+#!/bin/sh
+# Written by the zerodesk-linux package to restart ZeroDesk after an upgrade,
+# once the package transaction is over; removes itself.
+init=$1
+# A transaction holds one of these open (dpkg, rpm and apk lock with fcntl on
+# a file that stays; pacman's lock is the file itself).
+busy() {
+	for l in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/rpm/.rpm.lock \
+		/usr/lib/sysimage/rpm/.rpm.lock /lib/apk/db/lock /var/lib/zypp/zypp.pid; do
+		[ -e "$l" ] || continue
+		ls -l /proc/[0-9]*/fd 2>/dev/null | grep -qF -- "-> $l" && return 0
+	done
+	[ -e /var/lib/pacman/db.lck ] && return 0
+	for p in dpkg apt apt-get aptitude unattended-upgr rpm dnf dnf5 yum zypper pacman apk; do
+		pgrep -x "$p" >/dev/null 2>&1 && return 0
+	done
+	return 1
+}
+say() {
+	if command -v logger >/dev/null 2>&1; then logger -t zerodesk "$*"; fi
+	echo "zerodesk: $*"
+}
+sleep 3
+n=0
+while busy; do
+	n=$((n + 1))
+	if [ "$n" -ge 10800 ]; then
+		say "a package transaction is still running after 6 hours; not restarting. Restart ZeroDesk by hand once it is done."
+		rm -f "$0"
+		exit 1
 	fi
+	sleep 2
+done
+if [ "$init" = openrc ]; then
+	if rc-service -q zerodesk status >/dev/null 2>&1; then
+		rc-service zerodesk restart >/dev/null 2>&1 || say "restart after the upgrade failed: rc-service zerodesk restart"
+	fi
+else
+	systemctl reset-failed zerodesk.service >/dev/null 2>&1
+	systemctl try-restart zerodesk.service || say "restart after the upgrade failed; see: systemctl status zerodesk"
+fi
+sleep 2
+pid=$(pidof zerodesk 2>/dev/null | cut -d' ' -f1)
+exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
+[ -n "$exe" ] && say "restarted after the upgrade; running $exe ($("$exe" -version 2>/dev/null))"
+rm -f "$0"
+ZDEOF
+}
+
+# zd_deferred_restart: restart once the package manager has finished, from
+# outside zerodesk.service: ZeroDesk can run a package install itself
+# (Finder), and restarting the service from inside that install would kill the
+# package manager halfway. If the restart cannot be scheduled it is not done
+# at all (returns 1 and says so).
+zd_deferred_restart() {
+	init=$(zd_init)
+	f=$ZD_ROOT/run/zerodesk-restart-$$.sh
+	if ! zd_restart_script "$f"; then
+		zd_log "cannot write $f; ZeroDesk keeps running the old version until it is restarted"
+		return 1
+	fi
+	if [ "$init" = openrc ]; then
+		if command -v setsid >/dev/null 2>&1; then
+			setsid /bin/sh "$f" openrc </dev/null >/dev/null 2>&1 &
+			return 0
+		fi
+	elif command -v systemd-run >/dev/null 2>&1 && \
+		systemd-run --quiet --collect --no-block --unit="zerodesk-restart-$$" /bin/sh "$f" systemd 2>/dev/null; then
+		# a service of its own, not a timer (timers fire up to a minute late);
+		# the steps are in a file: older systemd-run (v252, EL9) mangles a
+		# command line with ';' or '$' in it
+		return 0
+	fi
+	rm -f "$f"
+	zd_log "could not schedule the restart; ZeroDesk keeps running the old version. Once the install is done:"
+	if [ "$init" = openrc ]; then zd_log "  rc-service zerodesk restart"; else zd_log "  systemctl restart zerodesk"; fi
+	return 1
+}
+
+# zd_is_tar_file <file>: written by the tarball installer (any version)
+zd_is_tar_file() {
+	[ -f "$1" ] && grep -qE "$ZD_TAR_MARK|^(ExecStart|command)=/usr/local/bin/zerodesk" "$1"
+}
+
+# zd_migrate_tarball: a package replaces a tarball install. Its unit in
+# /etc/systemd/system (which would win over the package's) or its OpenRC
+# script, the /usr/local binary and /usr/local/lib/zerodesk go; drop-ins,
+# including user.conf, and /etc/conf.d/zerodesk stay. Sets zd_migrated=1 when
+# the tarball's service was enabled, so the package's is enabled instead.
+zd_migrate_tarball() {
+	zd_migrated=""
+	found=""
+	if zd_is_tar_file "$ZD_TAR_UNIT"; then
+		found=1
+		# its enable links point at it, not at the package's unit
+		for l in "$ZD_UNITDIR"/*.wants/zerodesk.service; do
+			[ -L "$l" ] || continue
+			case "$(readlink "$l")" in
+				/etc/systemd/system/zerodesk.service|"$ZD_TAR_UNIT") zd_migrated=1; rm -f "$l" ;;
+			esac
+		done
+		rm -f "$ZD_TAR_UNIT"
+	fi
+	if [ "${ZD_INIT:-}" = openrc ] && zd_is_tar_file "$ZD_TAR_INITD"; then
+		found=1
+		ls "$ZD_ROOT"/etc/runlevels/*/zerodesk >/dev/null 2>&1 && zd_migrated=1
+		rm -f "$ZD_TAR_INITD"
+	fi
+	# the binary only when the tarball's uninstaller or service shows it is theirs
+	if [ -f "$ZD_TAR_LIB/uninstall.sh" ] || [ -n "$found" ]; then
+		found=1
+		rm -f "$ZD_TAR_BIN" "$ZD_TAR_LIB/hooks.sh" "$ZD_TAR_LIB/uninstall.sh"
+		rmdir "$ZD_TAR_LIB" 2>/dev/null || true
+	fi
+	[ -n "$found" ] && zd_log "replaced the tarball install (/usr/local/bin/zerodesk); its account setting and any drop-ins are kept"
+	return 0
+}
+
+# zd_check_running <init>: wait a moment, then say whether it is up and which
+# binary runs; 1 if it is not running
+# (the same process on two checks a second apart: supervise-daemon and
+# Restart= report a crash loop as started)
+zd_check_running() {
+	i=0; prev=""
+	while [ $i -lt 8 ]; do
+		sleep 1
+		i=$((i + 1))
+		if [ "$1" = openrc ]; then
+			rc-service -q zerodesk status >/dev/null 2>&1 || { prev=""; continue; }
+		else
+			[ "$(systemctl is-active "$ZD_UNIT" 2>/dev/null)" = active ] || { prev=""; continue; }
+		fi
+		pid=$(pidof zerodesk 2>/dev/null | cut -d' ' -f1)
+		if [ -z "$pid" ] || [ "$pid" != "$prev" ]; then prev=$pid; continue; fi
+		exe=$(readlink "$ZD_ROOT/proc/$pid/exe" 2>/dev/null)
+		[ -n "$exe" ] && [ "$exe" != "$ZD_BIN" ] && zd_log "warning: the running process is $exe, not $ZD_BIN"
+		return 0
+	done
+	return 1
+}
+
+zd_start_failed() {
+	zd_log "ERROR: the package is installed, but the service is NOT running: $*"
+	if [ "$(zd_init)" = openrc ]; then zd_log "  see: rc-service zerodesk status; /var/log/zerodesk.log"
+	else zd_log "  see: systemctl status zerodesk; journalctl -u zerodesk"; fi
+	return 1
+}
+
+# zd_activate <install|upgrade> <user> <newly-configured>
+zd_activate() {
+	mode=$1; user=$2; fresh=$3
 	home=$(zd_passwd "$user" 6)
-	if zd_has_systemd; then
+	init=$(zd_init)
+	want=""
+	{ [ -n "$fresh" ] || [ "$mode" = install ] || [ -n "${zd_migrated:-}" ]; } && want=1
+	if [ "$init" = systemd ]; then
+		if ! command -v systemctl >/dev/null 2>&1; then
+			zd_start_failed "systemctl not found"; return 1
+		fi
 		if [ -d "$(dirname "$ZD_NEEDRESTART")" ]; then
 			echo '$nrconf{override_rc}{qr(^zerodesk(\.service)?$)} = 0; # zerodesk-linux restarts itself after an upgrade' \
 				> "$ZD_NEEDRESTART" 2>/dev/null || true
 		fi
-		systemctl daemon-reload >/dev/null 2>&1 || true
-		if [ -n "$fresh" ] || [ "$mode" = install ]; then
-			systemctl enable "$ZD_UNIT" >/dev/null 2>&1 || true
-			systemctl reset-failed "$ZD_UNIT" >/dev/null 2>&1 || true
-			systemctl restart --no-block "$ZD_UNIT" >/dev/null 2>&1 || true
-		else
-			zd_deferred_restart
+		if ! zd_systemd_running; then
+			# a chroot or an image: enable for the next boot, nothing to start
+			if [ -n "$want" ] && ! out=$(systemctl enable "$ZD_UNIT" 2>&1); then
+				zd_start_failed "cannot enable it: $out"; return 1
+			fi
+			zd_log "set up to start at boot as '$user' (systemd is not running here)"
+			return 0
 		fi
-	elif zd_has_openrc; then
-		if [ -n "$fresh" ] || [ "$mode" = install ]; then
-			rc-update add zerodesk default >/dev/null 2>&1 || true
-			rc-service zerodesk restart >/dev/null 2>&1 || true
+		systemctl daemon-reload >/dev/null 2>&1
+		case "$(systemctl is-enabled "$ZD_UNIT" 2>/dev/null)" in masked*)
+			zd_start_failed "zerodesk.service is masked (systemctl unmask zerodesk)"; return 1 ;;
+		esac
+		if [ -n "$want" ] && ! out=$(systemctl enable "$ZD_UNIT" 2>&1); then
+			zd_start_failed "cannot enable it: $out"; return 1
+		fi
+		if [ "$(systemctl is-active "$ZD_UNIT" 2>/dev/null)" = active ]; then
+			zd_deferred_restart || return 1
+			zd_log "running as '$user'; restarts on the new version once the package manager has finished"
+		elif [ -n "$want" ]; then
+			systemctl reset-failed "$ZD_UNIT" >/dev/null 2>&1
+			if ! out=$(systemctl start "$ZD_UNIT" 2>&1); then
+				zd_start_failed "$out"; return 1
+			fi
+			zd_check_running systemd || { zd_start_failed "it stopped right after starting"; return 1; }
+			zd_log "running as '$user'"
 		else
-			rc-service -q zerodesk status >/dev/null 2>&1 && rc-service zerodesk restart >/dev/null 2>&1 || true
+			zd_log "the service was not running before the upgrade and is left stopped"
+			return 0
+		fi
+	elif [ "$init" = openrc ]; then
+		if [ -n "$want" ] && ! out=$(rc-update add zerodesk default 2>&1); then
+			zd_start_failed "cannot add it to the default runlevel: $out"; return 1
+		fi
+		if ! zd_openrc_running; then
+			zd_log "set up to start at boot as '$user' (OpenRC is not running here)"
+			return 0
+		fi
+		if rc-service -q zerodesk status >/dev/null 2>&1; then
+			zd_deferred_restart || return 1
+			zd_log "running as '$user'; restarts on the new version once the package manager has finished"
+		elif [ -n "$want" ]; then
+			if ! out=$(rc-service zerodesk start 2>&1); then
+				zd_start_failed "$out"; return 1
+			fi
+			zd_check_running openrc || { zd_start_failed "it stopped right after starting"; return 1; }
+			zd_log "running as '$user'"
+		else
+			zd_log "the service was not running before the upgrade and is left stopped"
+			return 0
 		fi
 	else
-		zd_log "no systemd or OpenRC found; start it by hand as $user: $ZD_BIN -platform generic -also="
-		return 0
+		zd_log "no systemd or OpenRC service file installed; start it by hand as $user: $ZD_BIN -platform generic -also="
+		return 1
 	fi
 	zd_log "open http://$(hostname 2>/dev/null || echo localhost):8686 ; the access token is in $home/.config/zerodesk/token"
 	return 0
 }
 
+# zd_setup <install|upgrade>: after the files are in place
+zd_setup() {
+	mode=$1
+	current=$(zd_configured_user)
+	fresh=""
+	if [ -n "${ZERODESK_USER:-}" ]; then
+		why=$(zd_user_problem "$ZERODESK_USER")
+		if [ -n "$why" ]; then
+			zd_log "ERROR: ZERODESK_USER=$ZERODESK_USER cannot be used: $why."
+			zd_log "ZeroDesk is not configured and its service is left disabled; no other account is used instead."
+			zd_disable
+			zd_set_user_help
+			return 2
+		fi
+		user=$ZERODESK_USER
+		[ "$user" != "$current" ] && fresh=1
+	elif [ -n "$current" ]; then
+		why=$(zd_user_problem "$current")
+		if [ -n "$why" ]; then
+			zd_log "ERROR: the account in $(zd_config_file), '$current', cannot be used: $why."
+			zd_log "The service is left disabled; no other account is used instead. Fix or remove that setting, then reinstall."
+			zd_disable
+			return 2
+		fi
+		user=$current
+	else
+		user=$(zd_pick_user)
+		if [ -z "$user" ]; then
+			zd_log "no regular user account found, so the service is left disabled."
+			zd_set_user_help
+			command -v systemctl >/dev/null 2>&1 && zd_systemd_running && systemctl daemon-reload >/dev/null 2>&1
+			return 3
+		fi
+		fresh=1
+	fi
+	if [ -n "$fresh" ]; then
+		if ! zd_write_user "$user"; then
+			zd_log "ERROR: cannot write $(zd_config_file); the service is left as it was"
+			return 1
+		fi
+		zd_log "runs as '$user' (change it in $(zd_config_file))"
+	fi
+	zd_activate "$mode" "$user" "$fresh"
+}
+
 # zd_stop: before the files go away
 zd_stop() {
-	if zd_has_systemd; then
-		systemctl disable --now "$ZD_UNIT" >/dev/null 2>&1 || true
-		# web-app backends ZeroDesk started in the user's session
-		user=$(zd_configured_user)
-		if [ -n "$user" ]; then
-			systemctl --user -M "$user@" stop 'zerodesk-app-*.service' >/dev/null 2>&1 || true
+	if command -v systemctl >/dev/null 2>&1 && [ "$(zd_init)" = systemd ]; then
+		if zd_systemd_running; then
+			systemctl disable --now "$ZD_UNIT" >/dev/null 2>&1
+			# web-app backends ZeroDesk started in the user's session
+			user=$(zd_configured_user)
+			if [ -n "$user" ]; then
+				systemctl --user -M "$user@" stop 'zerodesk-app-*.service' >/dev/null 2>&1
+			fi
+		else
+			systemctl disable "$ZD_UNIT" >/dev/null 2>&1
 		fi
-	elif command -v rc-service >/dev/null 2>&1; then
-		rc-service zerodesk stop >/dev/null 2>&1 || true
-		rc-update del zerodesk >/dev/null 2>&1 || true
+	elif command -v rc-update >/dev/null 2>&1; then
+		zd_openrc_running && rc-service zerodesk stop >/dev/null 2>&1
+		rc-update del zerodesk >/dev/null 2>&1
 	fi
 	return 0
 }
 
-# zd_cleanup: after the files are gone; the user's ~/.config/zerodesk stays
+# zd_cleanup: after the files are gone. Removes only files written by these
+# scripts; a drop-in directory that holds anything else stays.
 zd_cleanup() {
 	rm -f "$ZD_DROPIN" "$ZD_CONFD" "$ZD_NEEDRESTART" 2>/dev/null
-	rmdir "$ZD_DROPIN_DIR" 2>/dev/null
-	rm -f /var/log/zerodesk.log 2>/dev/null
-	if zd_has_systemd; then
-		systemctl daemon-reload >/dev/null 2>&1 || true
-		systemctl reset-failed "$ZD_UNIT" >/dev/null 2>&1 || true
+	rmdir "$ZD_DROPIN_DIR" 2>/dev/null || true
+	rm -f "$ZD_ROOT/var/log/zerodesk.log" 2>/dev/null
+	if command -v systemctl >/dev/null 2>&1 && zd_systemd_running; then
+		systemctl daemon-reload >/dev/null 2>&1
+		systemctl reset-failed "$ZD_UNIT" >/dev/null 2>&1
 	fi
+	return 0
+}
+
+# zd_setup_report <mode>: zd_setup for a package script, which must succeed
+zd_setup_report() {
+	zd_setup "$1" && return 0
+	zd_log "(zerodesk-linux itself is installed; only its service needs attention)"
 	return 0
 }
 
 # zd_hook <packager-script> <args...>: the argument conventions of each format
 #   deb:  postinst configure [old-version]; prerm remove|upgrade|...; postrm remove|purge|upgrade|...
 #   rpm:  %post 1|2; %preun 0|1; %postun 0|1   (1 = installs left after the step)
-#   apk:  post-install, post-upgrade, pre-deinstall, post-deinstall
+#   apk:  pre-install, post-install, post-upgrade, pre-deinstall, post-deinstall
 #   arch: post_install, post_upgrade, pre_remove, post_remove
 zd_hook() {
 	h=$1; shift
 	case "$h" in
 		deb-postinst)
 			[ "${1:-}" = configure ] || return 0
-			if [ -n "${2:-}" ]; then zd_setup upgrade; else zd_setup install; fi ;;
+			zd_migrate_tarball
+			if [ -n "${2:-}" ]; then zd_setup_report upgrade; else zd_setup_report install; fi ;;
 		deb-prerm)
 			case "${1:-}" in remove|deconfigure) zd_stop ;; esac ;;
 		deb-postrm)
 			case "${1:-}" in remove|purge|abort-install) zd_cleanup ;; esac ;;
 		rpm-post)
-			if [ "${1:-1}" -ge 2 ]; then zd_setup upgrade; else zd_setup install; fi ;;
+			zd_migrate_tarball
+			if [ "${1:-1}" -ge 2 ]; then zd_setup_report upgrade; else zd_setup_report install; fi ;;
 		rpm-preun)
 			[ "${1:-0}" -eq 0 ] && zd_stop ;;
 		rpm-postun)
 			[ "${1:-0}" -eq 0 ] && zd_cleanup ;;
-		post-install) zd_setup install ;;
-		post-upgrade) zd_setup upgrade ;;
+		pre-install) zd_migrate_tarball ;;
+		post-install) zd_migrate_tarball; zd_setup_report install ;;
+		post-upgrade) zd_setup_report upgrade ;;
 		pre-remove) zd_stop ;;
 		post-remove) zd_cleanup ;;
 	esac
