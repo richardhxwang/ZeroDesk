@@ -532,6 +532,44 @@ else
 	echo "skip - cloudflared install at install time (cloudflared is on this machine's PATH)"
 fi
 
+# --- r5-8, r5-9: Raspberry Pi first boot
+fb=$here/../../raspberrypi/zerodesk-firstboot.sh
+fbrel() { # fbrel <exit status>: a release whose install.sh prints sign-in lines
+	mkdir -p "$R/fbrel"
+	cat > "$R/fbrel/install.sh" <<FBEOF
+#!/bin/sh
+echo "\$*" > "$R/fb-args"; cat "\$3" > "$R/fb-opts"; ls -l "\$3" | cut -c1-10 > "$R/fb-mode"
+echo "zerodesk: runs as 'bob'"
+echo "在电脑浏览器中打开 zerodesk.cc，输入登录码 WXYZ-2345"
+echo "Or open this one-time sign-in link (10 minutes, works once): https://10-0-0-7.abcdefghijkl.zerodesk.cc:8686/q/SECRETlinkKEYabcdefghij"
+printf 'ZERODESK_STATUS=ok\nZERODESK_SIGNIN_URL=https://10-0-0-7.abcdefghijkl.zerodesk.cc:8686/q/SECRETlinkKEYabcdefghij\nZERODESK_CODE=WXYZ-2345\nZERODESK_REACHABLE=yes\nZERODESK_ERROR=\n'
+exit $1
+FBEOF
+}
+fbrun() { # fbrun <release url>
+	( PATH=$stubs:$PATH ZD_BOOT_TXT=$R/boot/zerodesk.txt ZD_FIRSTBOOT_LOG=$R/fb.log ZD_FIRSTBOOT_STATE=$R/fbstate \
+	  ZD_FIRSTBOOT_TRIES=1 ZD_RELEASE_URL=$1 sh "$fb"; echo "rc=$?" ) > "$R/out" 2>&1
+}
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\r\nuser=bob\r\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+fbrel 0; fbrun "file://$R/fbrel"
+check "first boot: installs with the values (user= as --user, the rest in a 0600 file)" \
+	eval 'rc_is 0 && has "$R/fb-args" "--user bob" && has "$R/fb-opts" "claim=$SECRET_CLAIM" && hasnt "$R/fb-opts" "user=" && [ "$(cat "$R/fb-mode")" = "-rw-------" ]'
+check "first boot: the log has no sign-in link or code; zerodesk.txt and the kept values gone after success" \
+	eval 'hasnt "$R/fb.log" SECRETlinkKEY && hasnt "$R/fb.log" WXYZ-2345 && hasnt "$R/fb.log" "$SECRET_CLAIM" && has "$R/fb.log" "runs as" && [ ! -e "$R/boot/zerodesk.txt" ] && [ ! -e "$R/fbstate" ]'
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+fbrun "file://$R/nothing-here"
+check "first boot without network: zerodesk.txt gone from the card, the values kept in root's folder (0700)" \
+	eval 'rc_is 1 && [ ! -e "$R/boot/zerodesk.txt" ] && has "$R/fbstate/options" "claim=$SECRET_CLAIM" && [ "$(ls -ld "$R/fbstate" | cut -c1-10)" = "drwx------" ] && has "$R/out" "run it again"'
+fbrel 0; fbrun "file://$R/fbrel"
+check "first boot run again: picks up the kept values, installs, then deletes them" \
+	eval 'rc_is 0 && has "$R/fb-opts" "claim=$SECRET_CLAIM" && has "$R/out" "kept in" && [ ! -e "$R/fbstate" ]'
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+fbrel 5; fbrun "file://$R/fbrel"
+check "first boot, install fails: the values stay for running it again" eval 'rc_is 5 && has "$R/fbstate/options" "claim=$SECRET_CLAIM"'
+
 # --- 13 (live): the generated restart script waits for a held dpkg lock
 if [ "$(id -u)" = 0 ] && [ -d /proc/self/fd ] && [ -d /var/lib/dpkg ]; then
 	R=$tmp/live; mkdir -p "$R/bin"; export R
