@@ -79,12 +79,27 @@ export const is_web_window = (id: AppID) => id.startsWith('web:');
 
 let web_loading: Promise<boolean> | null = null;
 /** The device answered, but not with a list: an agent from before web apps has no such route
- * and its page fallback answers with its HTML page. Not set by a failed, unanswered, cut-off
- * or malformed answer: those are read again. */
+ * and its page fallback answers with ZeroDesk's own page. Not set by a failed, unanswered,
+ * cut-off or malformed answer, or by another page (a gateway's): those are read again. */
 let web_unsupported = false;
 
-/** What an answer of GET /api/webapps says. Only a successful HTML page is the old agent's
- * page fallback; a JSON body that is cut off or is not a list of apps could not be read. */
+/** Whether an HTML body is ZeroDesk's own web UI page (index.html), which an agent from before
+ * web apps serves for every route it does not have. Every build of it since the first has the
+ * ZeroDesk title, the #root element and its script under _app/immutable/ (vite.config.ts,
+ * assetsDir); a gateway's sign-in page, an error page or a cut-off body has not. */
+export function is_zerodesk_page(body: string): boolean {
+	return (
+		/^\s*<!doctype html>/i.test(body) &&
+		body.includes('<title>ZeroDesk</title>') &&
+		body.includes('<div id="root"></div>') &&
+		/<script\b[^>]*\bsrc="[^"]*_app\/immutable\/[^"]+\.js"/.test(body)
+	);
+}
+
+/** What an answer of GET /api/webapps says. Only ZeroDesk's own page (an agent from before web
+ * apps answering with its page fallback) means the device has no web apps; any other answer,
+ * also another HTML page or a JSON body that is cut off or is not a list of apps, could not be
+ * read. */
 export function read_web_apps_answer(
 	status: number,
 	content_type: string,
@@ -92,7 +107,7 @@ export function read_web_apps_answer(
 ): { list: WebAppInfo[] } | 'unsupported' | 'unreadable' {
 	if (status < 200 || status > 299) return 'unreadable';
 	const type = content_type.split(';')[0].trim().toLowerCase();
-	if (type === 'text/html') return body.trimStart().startsWith('<') ? 'unsupported' : 'unreadable';
+	if (type === 'text/html') return is_zerodesk_page(body) ? 'unsupported' : 'unreadable';
 	if (type !== 'application/json') return 'unreadable';
 	let list: unknown;
 	try {

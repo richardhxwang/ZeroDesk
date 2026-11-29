@@ -639,6 +639,8 @@ export const en = {
 	'https.move_public': "This page's secure address is no longer served. The device's plain address, {url}, is not encrypted over the internet.",
 	'https.move_open': "Open",
 	'https.move_stay': "This page's secure address is no longer served. Open the device at its local address on the same network.",
+	'https.leave_confirm': "This change removes the address this page uses, and the device does not know which other address of it this browser reaches. This page may stop working; afterwards, open the device at its local address on the same network.",
+	'https.leave': "Change Anyway",
 	'https.cleanup_stopped': "This device's names at {what} could not be removed ({error}). ZeroDesk no longer retries this by itself; setting the mode with zerodesk -https on the device tries again.",
 	'devices.found': "Found on This Network",
 	'devices.found_code': "Sign-in Code",

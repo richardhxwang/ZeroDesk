@@ -33,6 +33,15 @@ async function page(prefs = {}, extra = {}) {
 	return { ctx, p: await ctx.newPage() };
 }
 
+// ZeroDesk's own web UI page, as an agent serves it for a route it does not have (the
+// page fallback an agent from before web apps answers GET /api/webapps with)
+async function zerodesk_page() {
+	const res = await fetch(`${BASE}/no-such-page`);
+	const body = await res.text();
+	if (!body.includes('<div id="root"></div>')) throw new Error('the agent did not serve its web UI page');
+	return body;
+}
+
 async function close_windows(p) {
 	for (let i = 0; i < 6; i++) {
 		const c = p.locator('section.window [aria-label="close"]').first();
@@ -43,14 +52,23 @@ async function close_windows(p) {
 }
 
 const tests = {
-	// Finder: a web-app list that is cut off, or JSON that is not a list, could not be read:
-	// it is asked for again, nothing opens, a banner says so; only the old agent's page
-	// fallback (an HTML page) opens the virtual screen.
+	// Finder: a web-app list that is cut off, JSON that is not a list, or an HTML page that is
+	// not ZeroDesk's own (a bare "<", a gateway's sign-in page) could not be read: it is asked
+	// for again, nothing opens, a banner says so; only the old agent's page fallback (its web
+	// UI page) opens the virtual screen.
 	async t16_finder_unreadable_list() {
+		const html = (body) => ({ status: 200, contentType: 'text/html; charset=utf-8', body });
 		for (const [what, reply] of [
 			['a cut-off JSON body', { status: 200, contentType: 'application/json', body: '[{"id":"foo","name":"Fo' }],
 			['an object instead of a list', { status: 200, contentType: 'application/json', body: '{}' }],
 			['a list of something else', { status: 200, contentType: 'application/json', body: '[1,2]' }],
+			['a bare <', html('<')],
+			[
+				'a gateway sign-in page',
+				html('<!DOCTYPE html><html><head><title>Network Login</title></head><body><form method="post" action="/login"><input name="user"><input type="password" name="pass"><button>Sign in</button></form></body></html>'),
+			],
+			['another page titled ZeroDesk', html('<!doctype html><title>ZeroDesk</title>')],
+			['the web UI page cut off', html((await zerodesk_page()).slice(0, 400))],
 		]) {
 			const { ctx, p } = await page({}, { 'zerodesk:dock-pins': { apps: [{ id: 'foo', name: 'Foo' }] } });
 			await ctx.route('**/api/apps', (r) => r.fulfill({ json: [{ id: 'foo', name: 'Foo', terminal: false, hasIcon: false }] }));
@@ -79,9 +97,10 @@ const tests = {
 		}
 
 		// the old agent's answer: its web UI page, served for a route it does not have
+		const old_page = await zerodesk_page();
 		const o = await page({}, { 'zerodesk:dock-pins': { apps: [{ id: 'foo', name: 'Foo' }] } });
 		await o.ctx.route('**/api/apps', (r) => r.fulfill({ json: [{ id: 'foo', name: 'Foo', terminal: false, hasIcon: false }] }));
-		await o.ctx.route('**/api/webapps', (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>ZeroDesk</title>' }));
+		await o.ctx.route('**/api/webapps', (r) => r.fulfill(html(old_page)));
 		await o.p.goto(BASE, { waitUntil: 'networkidle' });
 		await close_windows(o.p);
 		const n0 = await o.p.locator('section.window').count();

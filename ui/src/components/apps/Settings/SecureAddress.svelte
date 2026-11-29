@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { https, load_https, save_https, type HTTPSMode, type HTTPSStatus } from '🍎/state/https.svelte.ts';
+	import { https, is_no_way_back, load_https, save_https, type HTTPSChange, type HTTPSMode, type HTTPSStatus } from '🍎/state/https.svelte.ts';
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import { with_tour_state } from '🍎/state/session.svelte.ts';
 
@@ -27,6 +27,9 @@
 	// the change took this page's HTTPS address away and the device knows no
 	// other address this browser reaches: it stays, and is told so
 	let move_stay = $state(false);
+	// the device asked first: the change takes this page's address away and it knows no
+	// other address this browser reaches; the change waits here until the user agrees
+	let leave_ask = $state<HTTPSChange | null>(null);
 	let timer: ReturnType<typeof setInterval> | undefined;
 
 	function take(s: HTTPSStatus) {
@@ -64,11 +67,16 @@
 
 	async function save() {
 		if (!can_save) return;
+		await send({ mode: mode as HTTPSMode, domain: domain.trim(), server: server.trim(), token: token.trim() });
+	}
+
+	async function send(body: HTTPSChange) {
 		saving = true;
 		error = '';
 		move_stay = false;
+		leave_ask = null;
 		try {
-			const res = await save_https({ mode: mode as HTTPSMode, domain: domain.trim(), server: server.trim(), token: token.trim() });
+			const res = await save_https(body);
 			take(res);
 			// this page's HTTPS address went away with the change: go on at
 			// the device's plain address, signed in there
@@ -78,15 +86,28 @@
 				else location.replace(with_tour_state(res.move.url));
 			}
 		} catch (e) {
-			error = (e as Error).message;
+			if (is_no_way_back(e)) leave_ask = body;
+			else error = (e as Error).message;
 		} finally {
 			saving = false;
 		}
 	}
 
+	/** the same change again, now agreed to */
+	function leave() {
+		if (leave_ask) void send({ ...leave_ask, leave: true });
+	}
+
+	/** nothing was changed: a mode applied on picking goes back to the one in force */
+	function stay() {
+		if (leave_ask && (leave_ask.mode === 'zerodesk' || leave_ask.mode === 'off')) mode = filled.mode as HTTPSMode;
+		leave_ask = null;
+	}
+
 	function pick(v: HTTPSMode) {
 		mode = v;
 		error = '';
+		leave_ask = null;
 		// nothing to fill in: applied at once
 		if ((v === 'zerodesk' || v === 'off') && v !== st?.mode) void save();
 	}
@@ -136,6 +157,15 @@
 		<div class="row">
 			<span class="grow warn">{t('https.load_failed')}</span>
 			<button class="btn" onclick={reload}>{t('https.retry')}</button>
+		</div>
+	{/if}
+	{#if leave_ask}
+		<div class="row ask">
+			<span class="grow warn">{t('https.leave_confirm')}</span>
+			<span class="actions">
+				<button class="btn" onclick={stay}>{t('settings.cancel')}</button>
+				<button class="btn danger" disabled={saving} onclick={leave}>{t('https.leave')}</button>
+			</span>
 		</div>
 	{/if}
 	{#if move_stay}
@@ -212,5 +242,21 @@
 
 	.row.end {
 		justify-content: flex-end;
+	}
+
+	/* a long question: the buttons go under it when the row is narrow */
+	.row.ask {
+		flex-wrap: wrap;
+		row-gap: 12px;
+
+		.warn {
+			flex: 1 1 240px;
+		}
+	}
+
+	.actions {
+		display: flex;
+		gap: 12px;
+		margin-left: auto;
 	}
 </style>

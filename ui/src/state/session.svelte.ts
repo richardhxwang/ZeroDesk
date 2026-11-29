@@ -65,6 +65,9 @@ export function tour_running(on: boolean, seen = false) {
  *  replace the page in the middle of one (https.svelte.ts). */
 export const tour_ended = (): Promise<void> => tour_wait;
 
+/** A tour is running now (it may have started while the move waited for a reply). */
+export const tour_active = (): boolean => tour_over !== null;
+
 /** url, with the tour's mark when it was finished or skipped here. */
 export function with_tour_state(url: string): string {
 	let seen = tour_finished;
