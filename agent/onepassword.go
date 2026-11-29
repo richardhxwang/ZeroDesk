@@ -88,8 +88,11 @@ type onePassword struct {
 func (o *onePassword) waitSaves() { o.saves.Wait() }
 
 // opSaved runs between op's answer to a save and the config write that
-// records it (a variable for tests).
-var opSaved = func() {}
+// records it, opRecorded after that write succeeded (variables for tests).
+var (
+	opSaved    = func() {}
+	opRecorded = func() {}
+)
 
 var (
 	onePassMu sync.Mutex
@@ -558,6 +561,7 @@ func (s *server) saveOwnItem(ctx context.Context) error {
 	}); err != nil {
 		return o.setSaveErr(err)
 	}
+	opRecorded()
 	log.Printf("1password: saved this device's access token to %q", opTitlePrefix+host)
 	s.opURLsMu.Lock()
 	s.opLastURLs = strings.Join(urls, " ")

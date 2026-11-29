@@ -733,12 +733,13 @@ func TestOnePasswordAddressesFollowChanges(t *testing.T) {
 // A background save writes the config file after op answered. A test that
 // returns once 1Password has the item still ends cleanly: the save is
 // waited for before the test's folders are removed (here the write comes
-// 300 ms after op's answer, so without the wait the removal finds a
-// folder that is not empty, or the save writes into a removed one).
+// 300 ms after op's answer, so without the wait it fails: the folder is
+// gone, or the removal finds it not empty). The test counts the save done
+// only once the config on disk names the saved item.
 func TestOnePasswordBackgroundSaveEndsWithTheTest(t *testing.T) {
-	prev := opSaved
-	t.Cleanup(func() { opSaved = prev })
-	var after atomic.Bool
+	prevSaved, prevRecorded := opSaved, opRecorded
+	t.Cleanup(func() { opSaved, opRecorded = prevSaved, prevRecorded })
+	var recorded atomic.Bool
 	t.Run("save", func(t *testing.T) {
 		e := newOPTestEnv(t, vaultA)
 		old := opLocalAddrs
@@ -747,11 +748,21 @@ func TestOnePasswordBackgroundSaveEndsWithTheTest(t *testing.T) {
 		if rec := e.do(t, "PUT", "/api/connectors/1password", `{"token":"`+fakeSAToken+`"}`); rec.Code != http.StatusOK {
 			t.Fatalf("connect: %d %s", rec.Code, rec.Body)
 		}
+		it := ownItem(t, e)
+		if it == nil {
+			t.Fatal("no item after connecting")
+		}
+		path := connector1P().path()
 		answered := make(chan struct{})
 		opSaved = func() {
 			close(answered)
 			time.Sleep(300 * time.Millisecond)
-			after.Store(true)
+		}
+		opRecorded = func() {
+			var c opConfig
+			if readJSON(path, &c) && c.ItemID == it.ID && c.SavedAt != "" {
+				recorded.Store(true)
+			}
 		}
 		opLocalAddrs = func() []net.IP { return []net.IP{net.ParseIP("fd12:3456::6")} }
 		e.s.addressesChanged()
@@ -761,8 +772,8 @@ func TestOnePasswordBackgroundSaveEndsWithTheTest(t *testing.T) {
 			t.Fatal("no save")
 		}
 	})
-	if !after.Load() {
-		t.Fatal("the test ended before the background save did")
+	if !recorded.Load() {
+		t.Fatal("the test ended before the background save recorded the item on disk")
 	}
 }
 
