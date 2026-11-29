@@ -306,6 +306,43 @@ const tests = {
 		await ctx.close();
 	},
 
+	// Secure Address: a change that takes this page's HTTPS address away while the device
+	// knows no other address this browser reaches (move.stay) leaves the page where it is
+	// and says so; a removal that is no longer retried is shown as such.
+	async t50_move_stay_and_stopped_cleanup() {
+		const { ctx, p } = await page();
+		const cleanup = [
+			{ what: 'zerodesk.cc', error: 'refused', stopped: true },
+			{ what: 'example.com', error: 'timeout' },
+		];
+		let puts = 0;
+		await ctx.route(`${BASE}/api/https`, (r) => {
+			if (r.request().method() === 'PUT') {
+				puts++;
+				return r.fulfill({ json: { ...https_status({ mode: 'off', state: 'off', ready: false, url: '', cleanup }), move: { url: '', public: false, stay: true } } });
+			}
+			return r.fulfill({ json: https_status({ cleanup }) });
+		});
+		await p.goto(BASE, { waitUntil: 'networkidle' });
+		await close_windows(p);
+		await p.locator('[aria-label="Settings"]').first().click();
+		await sleep(1000);
+		const win = p.locator('section.window.active');
+		await win.getByText('General', { exact: true }).first().click();
+		await sleep(1500);
+		const sel = win.locator('select[aria-label="Certificate"]');
+		await sel.scrollIntoViewIfNeeded();
+		expect((await win.getByText('ZeroDesk no longer retries this by itself', { exact: false }).count()) === 1, 'a removal no longer retried says so');
+		expect((await win.getByText('ZeroDesk keeps trying.', { exact: false }).count()) === 1, 'a removal still retried says so');
+		const before = p.url();
+		await sel.selectOption('off');
+		expect(await until(async () => puts === 1 && (await win.getByText('Open the device at its local address', { exact: false }).count()) === 1, 8000), `move.stay: told to open the local address (${puts} saves)`);
+		await sleep(1500);
+		expect(p.url() === before, `move.stay: the page stays (${p.url()})`);
+		await shot(p, 'secure-address-stay');
+		await ctx.close();
+	},
+
 	// Finder: a device app opens its virtual screen only once the device is known to have no
 	// web-app list; a failed request opens nothing and says so, and opening again retries.
 	async t16_finder_fallback() {

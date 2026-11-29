@@ -24,6 +24,9 @@
 	// the address this browser can go on at after a change took its HTTPS
 	// address away, when that address is not encrypted over the internet
 	let move_public = $state('');
+	// the change took this page's HTTPS address away and the device knows no
+	// other address this browser reaches: it stays, and is told so
+	let move_stay = $state(false);
 	let timer: ReturnType<typeof setInterval> | undefined;
 
 	function take(s: HTTPSStatus) {
@@ -63,12 +66,14 @@
 		if (!can_save) return;
 		saving = true;
 		error = '';
+		move_stay = false;
 		try {
 			const res = await save_https({ mode: mode as HTTPSMode, domain: domain.trim(), server: server.trim(), token: token.trim() });
 			take(res);
 			// this page's HTTPS address went away with the change: go on at
 			// the device's plain address, signed in there
-			if (res.move?.url) {
+			if (res.move?.stay) move_stay = true;
+			else if (res.move?.url) {
 				if (res.move.public) move_public = res.move.url;
 				else location.replace(with_tour_state(res.move.url));
 			}
@@ -125,13 +130,16 @@
 		{/if}
 	{/if}
 	{#each st?.cleanup ?? [] as c (c.what)}
-		<div class="row"><span class="grow warn">{t('https.cleanup_left', { what: c.what, error: c.error ?? '' })}</span></div>
+		<div class="row"><span class="grow warn">{t(c.stopped ? 'https.cleanup_stopped' : 'https.cleanup_left', { what: c.what, error: c.error ?? '' })}</span></div>
 	{/each}
 	{#if !st && https.failed}
 		<div class="row">
 			<span class="grow warn">{t('https.load_failed')}</span>
 			<button class="btn" onclick={reload}>{t('https.retry')}</button>
 		</div>
+	{/if}
+	{#if move_stay}
+		<div class="row"><span class="grow warn">{t('https.move_stay')}</span></div>
 	{/if}
 	{#if move_public}
 		<div class="row">

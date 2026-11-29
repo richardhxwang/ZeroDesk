@@ -627,6 +627,8 @@ export const ja: Record<MsgKey, string> = {
 	'https.cleanup_left': "{what} にあるこのデバイスの名前はまだ削除されていません（{error}）。ZeroDesk が再試行します。",
 	'https.move_public': "このページのセキュアアドレスは使用できなくなりました。デバイスの通常のアドレス {url} はインターネット上で暗号化されません。",
 	'https.move_open': "開く",
+	'https.move_stay': "このページのセキュアアドレスは使用できなくなりました。同じネットワーク内でデバイスのローカルアドレスから開いてください。",
+	'https.cleanup_stopped': "{what} にあるこのデバイスの名前を削除できませんでした（{error}）。ZeroDesk は自動では再試行しません。デバイスで zerodesk -https を使ってモードを設定すると再試行します。",
 	'devices.found': "このネットワーク上のデバイス",
 	'devices.found_code': "サインインコード",
 	'devices.found_code_ph': "サインインコード",

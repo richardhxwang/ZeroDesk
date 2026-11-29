@@ -638,6 +638,8 @@ export const zh: Record<MsgKey, string> = {
 	'https.cleanup_left': "本设备在 {what} 的名称尚未删除（{error}）。ZeroDesk 将继续重试。",
 	'https.move_public': "此页面的安全地址已停用。本设备的普通地址 {url} 经互联网传输时未加密。",
 	'https.move_open': "打开",
+	'https.move_stay': "此页面的安全地址已停用。请在同一网络中通过本设备的本地地址打开。",
+	'https.cleanup_stopped': "本设备在 {what} 的名称未能删除（{error}）。ZeroDesk 不再自动重试；在设备上用 zerodesk -https 设置模式时会再次尝试。",
 	'devices.found': "本网络中的设备",
 	'devices.found_code': "登录码",
 	'devices.found_code_ph': "登录码",

@@ -26,9 +26,9 @@ export type HTTPSStatus = {
 	/** with a certificate in service: the last renewal's failure */
 	error?: string;
 	/** names this device left that could not be removed yet (agent/https_cleanup.go) */
-	cleanup: { what: string; error?: string }[] | null;
+	cleanup: { what: string; error?: string; stopped?: boolean }[] | null;
 	/** after a change: where this browser keeps working (the device's plain address) */
-	move?: { url: string; public: boolean };
+	move?: { url: string; public: boolean; stay?: boolean };
 };
 
 /** failed: the last read did not work; status keeps what was read before it. */
