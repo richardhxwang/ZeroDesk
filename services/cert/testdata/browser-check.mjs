@@ -67,6 +67,42 @@ async function waitStatus(page, id) {
   await page.evaluate(([i, x]) => { document.getElementById(i).dataset.seen = x; }, [id, tx]);
   return tx;
 }
+// Clicks a copy button and returns what landed on the clipboard.
+async function copied(page, sel) {
+  await page.evaluate(() => navigator.clipboard.writeText('-'));
+  await page.click(sel);
+  for (const end = Date.now() + 5000; Date.now() < end; await page.waitForTimeout(50)) {
+    const v = await page.evaluate(() => navigator.clipboard.readText());
+    if (v !== '-') return v;
+  }
+  return '';
+}
+const unb64 = (s) => JSON.parse(Buffer.from(s, 'base64url').toString());
+// Waits until the "Your devices" storage line reaches a state ("saved"
+// also needs no change left to send).
+async function storeState(page, want) {
+  for (const end = Date.now() + 15000; Date.now() < end; await page.waitForTimeout(100)) {
+    const st = await page.getAttribute('#dev-store', 'data-state');
+    if (st === want && (want !== 'saved' || (await page.evaluate(() => !localStorage.getItem('zd.pending'))))) return true;
+  }
+  return false;
+}
+async function signInWithKey(page, key) {
+  await page.goto(base + '/account');
+  await page.fill('#acc-key', key);
+  await page.click('#acc-key-form button[type=submit]');
+  return waitStatus(page, 'acc-status');
+}
+async function createAccount(page, devices) {
+  await page.goto(base + '/');
+  await page.evaluate((list) => localStorage.setItem('zd.vault', JSON.stringify({ v: 1, devices: list })), devices);
+  await page.goto(base + '/account');
+  await page.click('#acc-create');
+  await page.waitForSelector('#dialog[open]', { timeout: 10000 });
+  const key = (await page.textContent('#dialog-key-text')).trim();
+  await page.click('#dialog-ok');
+  return key;
+}
 const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.zerodesk.cc:8686/`, token: 'tok-' + id, public: false });
 
 // 1. Derivations match the shared vectors.
@@ -116,8 +152,14 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
 
 // 3. Claim flow: Add a device → command with a fresh claim → the tab waits,
 //    then signs in when the device posts; then "#add=" comes back.
+//    Every request the page makes is recorded from the first navigation
+//    on, and the copy actions really run, so a leak while typing or
+//    copying would show up.
 {
   const { ctx, page, errors } = await newPage();
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+  const seen = [];
+  ctx.on('request', (r) => seen.push(r.method() + ' ' + r.url() + ' ' + JSON.stringify(r.headers()) + ' ' + (r.postData() || '')));
   await page.goto(base + '/add');
   await page.click('[data-type="linux"]');
   const cmd = await page.textContent('#install-cmd');
@@ -128,10 +170,12 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
   const cmd2 = await page.textContent('#install-cmd');
   check(cmd2.includes("--tailscale-authkey 'tskey-auth-exampleONLY'"), 'Tailscale key added to the command, quoted');
   check(await page.isVisible('#add-wait'), 'waiting panel visible');
-  // The service never sees the claim or the key: only GET /v1/codes/<lookup>.
-  const seen = [];
-  page.on('request', (r) => seen.push(r.url() + ' ' + (r.postData() || '')));
-  await page.click('#copy-prompt').catch(() => {});
+  check((await copied(page, '#copy-cmd')) === cmd2, 'copy puts the whole command on the clipboard');
+  check(await page.isDisabled('#copy-prompt'), 'AI prompt needs the SSH address first');
+  await page.fill('#agent-host', 'root@203.0.113.7');
+  const prompt = await copied(page, '#copy-prompt');
+  check(prompt.includes(m[1]) && prompt.includes('root@203.0.113.7') && prompt.includes('/install/agent.md'), 'AI prompt copied with the claim and the SSH address');
+  check(prompt.includes('--tailscale-authkey') && !prompt.includes('tskey-auth-exampleONLY'), 'AI prompt names the chosen Tailscale key without carrying it');
   const id = 'abcdefghijkm';
   const url = `https://192-168-1-9.${id}.zerodesk.cc:8686/`;
   await ctx.route(new URL(url).origin + '/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>device</p>' }));
@@ -142,14 +186,20 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
     await page.waitForURL((u) => u.href === url + 'q/code#p=' + d.proof, { timeout: 30000 });
     pass('claim: the waiting tab signed in by itself');
   } catch { fail('claim: no navigation; at ' + page.url()); }
+  const toService = seen.filter((s) => s.includes(base));
   const leaked = seen.filter((s) => s.includes(m[1]) || s.includes(m[1].replace(/-/g, '')) || s.includes('tskey-auth'));
-  check(leaked.length === 0, 'claim and Tailscale key never sent to the service');
-  // The device sends the browser back with #add=; the origin was expected, so no question.
+  check(toService.some((s) => s.includes('/v1/codes/' + d.lookup)) && leaked.length === 0, `claim and Tailscale key never sent anywhere (${seen.length} requests)`);
+  // The device sends the browser back with #add=; that visit was expected, so no question.
   const add = b64url(JSON.stringify({ v: 1, id, name: 'office-pi', url, token: 'secret-token', public: false }));
   await page.goto(base + '/#add=' + add);
   await page.waitForSelector('#dev-list li', { timeout: 10000 });
   check((await page.textContent('#dev-list')).includes('office-pi'), '#add= from the expected device is added without asking');
   check(!page.url().includes('#'), 'fragment cleared after reading');
+  // The expectation was used up: the same origin again, now with another token, asks.
+  await page.goto(base + '/#add=' + b64url(JSON.stringify({ v: 1, id, name: 'office-pi', url, token: 'other-token', public: false })));
+  await page.waitForSelector('#dialog[open]', { timeout: 5000 }).then(() => pass('a second #add= from the same device asks first'), () => fail('a second #add= from the same device was taken without asking'));
+  if (await page.isVisible('#dialog[open]')) await page.click('#dialog-cancel');
+  check(await page.evaluate(() => JSON.parse(localStorage.getItem('zd.vault')).devices[0].token === 'secret-token'), 'declined update keeps the token');
   check(errors.length === 0, 'claim flow without CSP violations' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await ctx.close();
 }
@@ -163,6 +213,182 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
   await page.click('#dialog-cancel');
   check(!(await page.isVisible('#dev-list li')), 'declined device is not added');
   await ctx.close();
+}
+
+// 4a. A self-hosted deployment (another domain than zerodesk.cc): its
+//     install command and Raspberry Pi file name this issuing server.
+//     A wrong option blocks the Pi file instead of being dropped.
+{
+  const { ctx, page } = await newPage({ acceptDownloads: true });
+  await ctx.route(base + '/add', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.text()).replace('<meta name="zd-domain" content="zerodesk.cc">', '<meta name="zd-domain" content="certs.example.org">');
+    await r.fulfill({ response: res, body });
+  });
+  await page.goto(base + '/add');
+  await page.click('[data-type="linux"]');
+  const cmd = await page.textContent('#install-cmd');
+  check(cmd.includes(` --https=server --cert-server '${base}'`), 'self-hosted: install command names this issuing server');
+  await page.click('[data-type="pi"]');
+  const download = async () => {
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.click('#pi-download')]);
+    return readFileSync(await dl.path(), 'utf8');
+  };
+  const txt = await download();
+  check(/^claim=[0-9A-Z-]{19}$/m.test(txt) && txt.includes('\nhttps=server\n') && txt.includes('\ncert_server=' + base + '\n'), 'self-hosted: zerodesk.txt names this issuing server');
+  await page.click('.opts summary');
+  await page.fill('#opt-cf', 'short');
+  check(await page.isDisabled('#pi-download'), 'Pi: a wrong Cloudflare token blocks the download');
+  check(await page.isVisible('#opt-status') && (await page.textContent('#opt-status')).includes("doesn't look right"), 'Pi: says which option is wrong');
+  await page.fill('#opt-cf', 'eyJ' + 'a'.repeat(40));
+  await page.fill('#opt-ts', 'tskey-auth-exampleONLY');
+  const txt2 = await download();
+  check(txt2.includes('\ncloudflare_tunnel_token=eyJ') && txt2.includes('\ntailscale_authkey=tskey-auth-exampleONLY\n'), 'Pi: valid options are in the file');
+  await ctx.close();
+}
+
+// 4b. "#connect=" from a device's Found on this network › Connect.
+{
+  const alpha = device('aaaaaaaaaaaa', 'alpha'), bravo = device('bbbbbbbbbbbb', 'bravo'), charlie = device('cccccccccccc', 'charlie');
+  const { ctx, page } = await newPage();
+  await ctx.route((u) => u.hostname.endsWith('.zerodesk.cc'), (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>device</p>' }));
+  await page.goto(base + '/');
+  await page.evaluate((list) => localStorage.setItem('zd.vault', JSON.stringify({ v: 1, devices: list })), [alpha, bravo]);
+  const connect = (id, peer) => base + '/#connect=' + b64url(JSON.stringify({ v: 1, id, peer }));
+  await page.goto(connect(alpha.id, bravo.id));
+  await page.waitForSelector('#dialog[open]', { timeout: 5000 });
+  const q = await page.textContent('#dialog-title');
+  check(q.includes('alpha') && q.includes('bravo'), `#connect= asks before linking ("${q}")`);
+  await page.click('#dialog-ok');
+  let c = null;
+  try {
+    await page.waitForURL((u) => u.href.startsWith(alpha.url + 'q/connect#c='), { timeout: 5000 });
+    c = unb64(new URL(page.url()).hash.slice(3));
+  } catch { /* checked below */ }
+  check(!!c && c.token === alpha.token && c.return === base + '/' && c.peers.length === 1 && c.peers[0].id === bravo.id && c.peers[0].token === bravo.token, '#connect= opens q/connect on that device with the found one');
+  await page.goto(base + '/#linked=' + b64url(JSON.stringify({ v: 1, id: alpha.id, results: [{ id: bravo.id, added: true, reason: '' }] })));
+  check((await waitStatus(page, 'dev-status')).includes('Connected'), '#linked= after #connect= reports the result');
+  // The found device is not in this browser: add it with its code first, then link.
+  await page.goto(connect(alpha.id, charlie.id));
+  await page.waitForSelector('#dialog[open]', { timeout: 5000 });
+  check((await page.textContent('#dialog-title')).includes('other device first'), '#connect= without the found device\'s token offers its sign-in code');
+  await page.click('#dialog-ok');
+  await page.waitForURL((u) => u.pathname === '/code', { timeout: 5000 }).then(() => pass('fallback opens the sign-in code page'), () => fail('fallback did not open the sign-in code page'));
+  await page.goto(base + '/#add=' + b64url(JSON.stringify(charlie)));
+  await page.waitForSelector('#dialog[open]', { timeout: 5000 });
+  await page.click('#dialog-ok'); // add charlie
+  let linkAsked = false;
+  for (const end = Date.now() + 5000; Date.now() < end && !linkAsked; await page.waitForTimeout(100)) {
+    linkAsked = (await page.isVisible('#dialog[open]')) && (await page.textContent('#dialog-title')).includes('charlie to alpha');
+  }
+  check(linkAsked, 'once added, the pending link is offered');
+  if (linkAsked) await page.click('#dialog-ok');
+  c = null;
+  try {
+    await page.waitForURL((u) => u.href.startsWith(alpha.url + 'q/connect#c='), { timeout: 5000 });
+    c = unb64(new URL(page.url()).hash.slice(3));
+  } catch { /* checked below */ }
+  check(!!c && c.peers.length === 1 && c.peers[0].id === charlie.id, 'pending link opens q/connect with the newly added device');
+  await ctx.close();
+}
+
+// 4c. "Connect them" with 18 devices: batches of at most 16 peers, each
+//     link within the device's size limit, every pair once.
+{
+  const ids = 'abcdefghijkmnpqrstu'.slice(0, 18).split('').map((ch) => ch.repeat(12));
+  const list = ids.map((id, i) => device(id, 'device-' + i));
+  const { ctx, page } = await newPage();
+  await ctx.route((u) => u.hostname.endsWith('.zerodesk.cc'), (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>device</p>' }));
+  await page.goto(base + '/');
+  await page.evaluate((l) => localStorage.setItem('zd.vault', JSON.stringify({ v: 1, devices: l })), list);
+  await page.reload();
+  await page.click('#dev-connect');
+  const pairs = new Set();
+  let visits = 0, ok = true;
+  for (;;) {
+    try { await page.waitForURL((u) => u.pathname === '/q/connect', { timeout: 5000 }); } catch { break; }
+    visits++;
+    const raw = Buffer.from(new URL(page.url()).hash.slice(3), 'base64url');
+    const c = JSON.parse(raw.toString());
+    const target = list.find((d) => d.token === c.token);
+    if (!target || c.peers.length > 16 || raw.length > 16384) ok = false;
+    for (const p of c.peers) pairs.add(target.id + '>' + p.id);
+    await page.goto(base + '/#linked=' + b64url(JSON.stringify({ v: 1, id: target.id, results: c.peers.map((p) => ({ id: p.id, added: true, reason: '' })) })));
+    if (visits > 60) break;
+  }
+  check(ok && pairs.size === 18 * 17 && visits === 36, `18 devices: ${visits} visits, ${pairs.size} links, each at most 16 peers`);
+  check((await waitStatus(page, 'dev-status')).includes('Connected'), 'all batches reported');
+  await ctx.close();
+}
+
+// 4d. Sync: signing out while a vault read is under way writes nothing back;
+//     an old browser neither brings back a removed device nor rebuilds a
+//     deleted vault; a failed save is shown; storage that can't be written
+//     still keeps the claim for this tab.
+{
+  const A = await newPage();
+  const keyA = await createAccount(A.page, [device('aaaaaaaaaaaa', 'alpha'), device('bbbbbbbbbbbb', 'bravo')]);
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  await A.ctx.route('**/v1/vaults/**', async (r) => { if (r.request().method() === 'GET') await gate; await r.continue(); });
+  await A.page.goto(base + '/account');
+  await A.page.click('#acc-signout');
+  await A.page.click('#dialog-ok');
+  release();
+  await A.page.waitForTimeout(1500);
+  check(await A.page.evaluate(() => !localStorage.getItem('zd.vault') && !localStorage.getItem('zd.account')), 'sign out during a sync: nothing written back');
+  await A.ctx.unroute('**/v1/vaults/**');
+
+  // B signs in and removes bravo; A still holds bravo and syncs later.
+  const msgA = await signInWithKey(A.page, keyA);
+  const B = await newPage();
+  const msgB = await signInWithKey(B.page, keyA);
+  check(/Signed in/.test(msgA) && /Signed in/.test(msgB), 'two browsers on one account key');
+  await B.page.goto(base + '/');
+  await B.page.locator('#dev-list li', { hasText: 'bravo' }).locator('button').click();
+  await B.page.click('#dialog-ok');
+  await B.page.locator('#dev-list li', { hasText: 'bravo' }).waitFor({ state: 'detached', timeout: 5000 });
+  check(await storeState(B.page, 'saved'), 'removal saved');
+  await A.page.goto(base + '/');
+  check(await storeState(A.page, 'saved'), 'old browser synced');
+  check(!(await A.page.textContent('#dev-list')).includes('bravo'), 'old browser does not bring back a removed device');
+  await B.page.reload();
+  check(await storeState(B.page, 'saved') && !(await B.page.textContent('#dev-list')).includes('bravo'), 'removed device stays removed in the vault');
+
+  // A deletes the vault; B, still signed in, must not rebuild it.
+  await A.page.goto(base + '/account');
+  await A.page.click('#acc-delete');
+  await A.page.click('#dialog-ok');
+  check(/Deleted/.test(await waitStatus(A.page, 'acc-status')), 'vault deleted');
+  await B.page.goto(base + '/');
+  await B.page.waitForTimeout(2000);
+  check(await B.page.evaluate(() => !localStorage.getItem('zd.account')), 'other browser signs out of a deleted vault');
+  const E = await newPage();
+  check(/Nothing is saved/.test(await signInWithKey(E.page, keyA)), 'deleted vault not rebuilt by the other browser');
+
+  // A failed save is shown, not "Saved with your account key".
+  const C = await newPage();
+  const keyC = await createAccount(C.page, [device('aaaaaaaaaaaa', 'alpha')]);
+  void keyC;
+  await C.ctx.route('**/v1/vaults/**', (r) => (r.request().method() === 'PUT' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"x"}' }) : r.continue()));
+  await C.page.goto(base + '/#add=' + b64url(JSON.stringify(device('cccccccccccc', 'charlie'))));
+  await C.page.waitForSelector('#dialog[open]', { timeout: 5000 });
+  await C.page.click('#dialog-ok');
+  check(await storeState(C.page, 'failed') && (await C.page.textContent('#dev-store')).includes('Not saved to your account yet') && (await C.page.isVisible('#dev-store-retry')), 'failed save shown with a retry');
+  await C.ctx.unroute('**/v1/vaults/**');
+  await C.page.click('#dev-store-retry');
+  check(await storeState(C.page, 'saved'), 'retry saves it');
+
+  // localStorage that throws on write: the claim still works in this tab.
+  const S = await newPage();
+  await S.ctx.addInitScript(() => { Storage.prototype.setItem = function () { throw new DOMException('full', 'QuotaExceededError'); }; });
+  await S.page.goto(base + '/add');
+  await S.page.click('[data-type="linux"]');
+  check(/--claim [0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/.test(await S.page.textContent('#install-cmd')), 'storage that cannot be written: the claim is still shown');
+  await S.page.click('.nav a[data-route="devices"]');
+  await S.page.waitForTimeout(400);
+  check((await S.page.textContent('#dev-store')).includes("can't save anything"), 'storage that cannot be written: the page says so');
+  for (const x of [A, B, C, E, S]) await x.ctx.close();
 }
 
 // 5. Account key, passkey and link, in three browsers.
@@ -343,6 +569,14 @@ const screens = [
   ['add', '/add', null],
   ['add-linux', '/add', async (p) => { await p.click('[data-type="linux"]'); await p.click('.opts summary'); }],
   ['add-pi', '/add', async (p) => { await p.click('[data-type="pi"]'); }],
+  ['add-pi-error', '/add', async (p) => { await p.click('[data-type="pi"]'); await p.click('.opts summary'); await p.fill('#opt-ts', 'nope'); await p.fill('#opt-cf', 'short'); await p.waitForTimeout(300); }],
+  ['devices-unsynced', '/', async (p) => {
+    await p.route('**/v1/vaults/**', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"x"}' }));
+    await p.evaluate(() => { localStorage.setItem('zd.account', JSON.stringify('0000000000000000000000AB')); localStorage.setItem('zd.vault', JSON.stringify({ v: 1, devices: [
+      { id: 'aaaaaaaaaaaa', name: 'office-pi', url: 'https://192-168-1-23.aaaaaaaaaaaa.zerodesk.cc:8686/', token: 't', public: false }] })); });
+    await p.reload();
+    await storeState(p, 'failed');
+  }],
   ['code', '/code', null],
   ['account', '/account', null],
 ];
@@ -350,7 +584,7 @@ for (const scheme of ['light', 'dark']) {
   for (const width of [1440, 375]) {
     for (const locale of ['en-US', 'zh-CN', 'ja-JP']) {
       for (const [name, path, setup] of screens) {
-        if (locale !== 'en-US' && !['devices-list', 'add-linux', 'account'].includes(name)) continue;
+        if (locale !== 'en-US' && !['devices-list', 'add-linux', 'add-pi-error', 'devices-unsynced', 'account'].includes(name)) continue;
         const { ctx, page, errors } = await newPage({ colorScheme: scheme, viewport: { width, height: width > 800 ? 900 : 812 }, locale, reducedMotion: 'reduce' });
         await page.goto(base + path);
         if (setup) await setup(page);
