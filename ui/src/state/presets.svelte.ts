@@ -279,10 +279,19 @@ export async function set_shell(next: ShellState, what: string): Promise<boolean
  */
 /**
  * How many times a scheme or a font has been chosen. A download that ends
- * after a newer choice (another scheme, the built-in one, removing it) is
- * kept on the device but not put to use.
+ * after a newer choice (another scheme, the built-in one) is kept on the
+ * device but not put to use.
  */
 const choice = { theme: 0, font: 0 };
+
+/**
+ * Downloads waiting to be put to use. `expect`: the scheme or font in use
+ * when the download started; any other change of it is a newer choice.
+ * Removing an item touches only what concerns that item: its own download
+ * is dropped, and a download that expected it in use now expects the
+ * built-in one it fell back to.
+ */
+const downloads = new Set<{ kind: 'theme' | 'font'; id: string; expect: string; dropped: boolean }>();
 
 export const trial = $state({
 	/** a scheme or font picked but not downloaded yet */
@@ -335,10 +344,16 @@ export async function download_pending() {
 	if (!p || presets.busy[p.id]) return;
 	const n = ++choice[p.kind];
 	const in_use = () => (p.kind === 'theme' ? preferences.term_theme : preferences.term_font);
-	const before = in_use();
-	const ok = await get_preset(p.id);
-	// chosen since (another scheme or font, the built-in one): that choice stays
-	if (!ok || choice[p.kind] !== n || in_use() !== before) return;
+	const d = { kind: p.kind, id: p.id, expect: in_use(), dropped: false };
+	downloads.add(d);
+	let ok: boolean;
+	try {
+		ok = await get_preset(p.id);
+	} finally {
+		downloads.delete(d);
+	}
+	// chosen since (another scheme or font, the built-in one), or removed: that stays
+	if (!ok || d.dropped || choice[p.kind] !== n || in_use() !== d.expect) return;
 	if (trial.pending?.id === p.id) trial.pending = null;
 	if (p.kind === 'theme') preferences.term_theme = p.id;
 	else preferences.term_font = p.id;
@@ -353,9 +368,15 @@ export async function remove_downloaded(kind: 'theme' | 'font', id: string) {
 		presets.failed[id] = (e as Error).message;
 		return;
 	}
-	// a download of it still waiting to be used is not used any more
-	choice[kind]++;
+	// only what concerns this item changes: a download of it is not used any more, and
+	// another one chosen meanwhile still is
+	const builtin = kind === 'theme' ? 'zerodesk' : 'system';
+	for (const d of downloads) {
+		if (d.kind !== kind) continue;
+		if (d.id === id) d.dropped = true;
+		else if (d.expect === id) d.expect = builtin;
+	}
 	if (trial.pending?.id === id) trial.pending = null;
-	if (kind === 'theme' && preferences.term_theme === id) preferences.term_theme = 'zerodesk';
-	if (kind === 'font' && preferences.term_font === id) preferences.term_font = 'system';
+	if (kind === 'theme' && preferences.term_theme === id) preferences.term_theme = builtin;
+	if (kind === 'font' && preferences.term_font === id) preferences.term_font = builtin;
 }
