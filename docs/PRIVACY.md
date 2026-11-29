@@ -38,13 +38,13 @@ ZeroDesk has no accounts and no tracking. Two optional services run at zerodesk.
 
 The service also connects once to a device's public address on its ZeroDesk port when the device asks whether it can be reached from the internet ([`probe.go`](../services/cert/probe.go)).
 
-zerodesk.cc loads no third-party scripts, fonts or images, sets no cookies, and its content security policy allows only files from zerodesk.cc itself ([`page.go`](../services/cert/page.go)).
+zerodesk.cc loads no third-party scripts, fonts or images, sets no cookies, and its content security policy allows only files from zerodesk.cc itself ([`page.go`](../services/cert/page.go)). It also allows the page to contact device names under zerodesk.cc, used only to check which of a device's addresses answers; those requests go to the device, never to zerodesk.cc, and carry no cookies or referrer.
 
 ## Signing in with a code
 
 1. The device makes the code: 8 characters on its screen or in the install output, or the 16-character claim key that your browser put into the install command.
-2. From the code, the device derives three values with PBKDF2 (600,000 rounds): `lookup`, an encryption key and a proof. It encrypts its addresses with the key and posts `lookup` and the encrypted addresses to zerodesk.cc.
-3. Your browser derives the same values from the code, fetches the blob with `lookup`, decrypts it, and opens the device with the proof in the part of the URL after `#`, which browsers never send to a server. The device checks the proof and signs the browser in.
+2. From the code, the device derives three values with PBKDF2 (600,000 rounds): `lookup`, an encryption key and a proof. It encrypts its addresses (home network, Tailscale and others) with the key and posts `lookup` and the encrypted addresses to zerodesk.cc.
+3. Your browser derives the same values from the code, fetches the blob with `lookup`, decrypts it, and opens the first of the device's addresses that answers, with the proof and a one-time state in the part of the URL after `#`, which browsers never send to a server. The device checks the proof and signs the browser in.
 
 What this protects, and its limits:
 - The service never receives the code or the proof through this protocol, so in normal operation it cannot read the encrypted addresses or sign in to your device.
