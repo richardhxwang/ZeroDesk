@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { here } from '🍎/state/devices.svelte.ts';
 	import { icon_url } from '🍎/lib/icons.svelte.ts';
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import MusicGlyph from './MusicGlyph.svelte';
@@ -22,7 +23,7 @@
 	<span class="grow"></span>
 	<div class="source">
 		<img src={icon_url('cardputer-light')} alt="" width="32" height="32" />
-		<span class="source-text"><b>CardputerZero</b><small>~/Music</small></span>
+		<span class="source-text"><b>{here().name}</b><small>~/Music</small></span>
 	</div>
 </aside>
 

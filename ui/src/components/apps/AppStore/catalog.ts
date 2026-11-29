@@ -44,8 +44,28 @@ const CATS_JA: Record<string, string> = {
 	Emulators: 'エミュレータ',
 	Other: 'その他',
 };
-export const cat_name = (c: string) =>
-	preferences.lang === 'zh' ? (CATS[c]?.[0] ?? c) : preferences.lang === 'ja' ? (CATS_JA[c] ?? c) : c;
+// Flathub's main categories (agent/flathub.go): English, Chinese, Japanese names, icon, tint
+const FH_CATS: Record<string, [string, string, string, string, string]> = {
+	audiovideo: ['Audio & Video', '影音', 'オーディオとビデオ', 'play_rectangle', '#ff375f'],
+	development: ['Developer Tools', '开发工具', '開発ツール', 'hammer', '#64d2ff'],
+	education: ['Education', '教育', '教育', 'book', '#ac8e68'],
+	game: ['Games', '游戏', 'ゲーム', 'gamecontroller', '#bf5af2'],
+	graphics: ['Graphics & Photography', '图形与摄影', 'グラフィックと写真', 'paintbrush', '#ffd60a'],
+	healthfitness: ['Health & Fitness', '健康与健身', 'ヘルスケアとフィットネス', 'heart', '#ff453a'],
+	network: ['Networking', '网络', 'ネットワーク', 'globe', '#30b0c7'],
+	office: ['Productivity', '效率', '仕事効率化', 'doc_text', '#ff9f0a'],
+	science: ['Science', '科学', '科学', 'cube', '#32d74b'],
+	system: ['System', '系统', 'システム', 'gear_alt', '#8e8e93'],
+	utility: ['Utilities', '实用工具', 'ユーティリティ', 'wrench', '#98989d'],
+};
+export const FLATHUB_CATS = Object.keys(FH_CATS);
+export const cat_icon = (c: string): [string, string] => (FH_CATS[c] ? [FH_CATS[c][3], FH_CATS[c][4]] : [CATS[c]?.[1] ?? 'app', CATS[c]?.[2] ?? '#8e8e93']);
+
+export const cat_name = (c: string) => {
+	const f = FH_CATS[c];
+	if (f) return preferences.lang === 'zh' ? f[1] : preferences.lang === 'ja' ? f[2] : f[0];
+	return preferences.lang === 'zh' ? (CATS[c]?.[0] ?? c) : preferences.lang === 'ja' ? (CATS_JA[c] ?? c) : c;
+};
 
 export const PERMS: Record<string, string> = {
 	network: 'store.perm_network',

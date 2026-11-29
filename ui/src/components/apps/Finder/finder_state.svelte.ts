@@ -8,6 +8,7 @@ import { show_context_menu } from '🍎/state/contextmenu.svelte.ts';
 import { APPS_LOCATION, FILE_MIME, TRASH_LOCATION } from '🍎/state/finder_nav.svelte.ts';
 import { fetch_device_file, IMAGE_EXT, use_as_wallpaper } from '🍎/lib/wallpapers.ts';
 import { install_path, installer, is_package } from '🍎/state/installer.svelte.ts';
+import { available } from '🍎/state/capabilities.svelte.ts';
 
 // One Finder window's folder, history, selection and file operations. The
 // window's parts (sidebar, toolbar, list) all read and act on the same object.
@@ -118,7 +119,8 @@ export class FinderState {
 
 	open = (e: Entry) => {
 		if (e.dir) return this.go(e.path);
-		if (is_package(e.name)) return install_path(e.path);
+		// only where dpkg and apt can install it (not on Fedora, Arch, Alpine…)
+		if (is_package(e.name) && available('deb_packages')) return install_path(e.path);
 		this.preview = e;
 	};
 

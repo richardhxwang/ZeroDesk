@@ -444,17 +444,34 @@ func handleStoreInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lw := newLineStream(w)
+	if err := cp0Install(ctx, app, body.Password, lw); err != nil {
+		lw.line("\n[exit] " + err.Error())
+		return
+	}
+	lw.line("\n[exit] 0")
+}
+
+// lineSink takes an install's output: a streamed answer, or a job's log (storejobs.go).
+type lineSink interface {
+	line(string)
+	write([]byte)
+}
+
+// cp0Install downloads a Store package, checks it and installs it with one
+// root command, reporting to out ("[download] <percent>", then apt's or
+// dpkg's own lines). The password has been checked by the caller.
+func cp0Install(ctx context.Context, app *storeApp, password string, out lineSink) error {
 	path := filepath.Join(storeCacheDir("packages"), filepath.Base(app.Download.Package+"_"+app.Version+".deb"))
 	defer os.Remove(path)
 	last := -1
-	err = download(ctx, app.Download.URL, path, maxStoreDeb, func(done, total int64) {
+	err := download(ctx, app.Download.URL, path, maxStoreDeb, func(done, total int64) {
 		if total <= 0 {
 			total = app.Download.Size
 		}
 		if total > 0 {
 			if p := int(done * 100 / total); p != last {
 				last = p
-				lw.line(fmt.Sprintf("[download] %d", p))
+				out.line(fmt.Sprintf("[download] %d", p))
 			}
 		}
 	})
@@ -464,16 +481,16 @@ func handleStoreInstall(w http.ResponseWriter, r *http.Request) {
 			err = errors.New("the downloaded package does not match the App Store's checksum")
 		}
 	}
-	if err == nil {
-		adminMu.Lock()
-		lw.run(ctx, storeRootInstallCmd(ctx, path, app.Download.SHA256, body.Password, !sudoWithoutPassword(ctx)))
-		adminMu.Unlock()
-	}
 	if err != nil {
-		lw.line("[exit] " + err.Error())
-		return
+		return err
 	}
-	log.Printf("store: installed %s %s", app.Download.Package, app.Version)
+	adminMu.Lock()
+	err = runToSink(ctx, out, storeRootInstallCmd(ctx, path, app.Download.SHA256, password, !sudoWithoutPassword(ctx)))
+	adminMu.Unlock()
+	if err == nil {
+		log.Printf("store: installed %s %s", app.Download.Package, app.Version)
+	}
+	return err
 }
 
 func validSHA256(s string) bool {
@@ -647,29 +664,34 @@ func (l *lineStream) line(s string) { l.write([]byte(s + "\n")) }
 
 // run streams cmd's output and ends with "[exit] 0" or "[exit] <error>".
 func (l *lineStream) run(ctx context.Context, cmd *exec.Cmd) {
+	if err := runToSink(ctx, l, cmd); err != nil {
+		l.line("\n[exit] " + err.Error())
+		return
+	}
+	l.line("\n[exit] 0")
+}
+
+// runToSink passes cmd's output (stdout and stderr) to out as it comes.
+func runToSink(ctx context.Context, out lineSink, cmd *exec.Cmd) error {
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
 	if err := cmd.Start(); err != nil {
-		l.line("[exit] " + err.Error())
-		return
+		return err
 	}
+	var werr error
 	go func() {
-		err := cmd.Wait()
-		if err != nil {
-			fmt.Fprintf(pw, "\n[exit] %v\n", err)
-		} else {
-			io.WriteString(pw, "\n[exit] 0\n")
-		}
+		werr = cmd.Wait()
 		pw.Close()
 	}()
 	buf := make([]byte, 4096)
 	for {
 		n, err := pr.Read(buf)
 		if n > 0 {
-			l.write(buf[:n])
+			out.write(buf[:n])
 		}
 		if err != nil {
-			return
+			break
 		}
 	}
+	return werr
 }

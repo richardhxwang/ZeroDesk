@@ -214,15 +214,18 @@
 				<button class="link" onclick={to_token}>{t('login.use_token')}</button>
 			</div>
 		{:else}
-			<form class="field" onsubmit={submit}>
+			<!-- a sign-in form password managers recognise: the device's name as the
+			     user name (hidden), the token as the password, so the 1Password
+			     extension can save and fill it (and the item ZeroDesk saves itself) -->
+			<form class="field" onsubmit={submit} method="post" autocomplete="on">
+				<input type="text" name="username" autocomplete="username" value={location.hostname} readonly hidden />
 				<input
 					bind:this={input_el}
 					bind:value={token}
 					type="password"
-					autocomplete="off"
-					data-1p-ignore
-					data-lpignore="true"
-					data-form-type="other"
+					name="password"
+					id="zerodesk-access-token"
+					autocomplete="current-password"
 					spellcheck="false"
 					placeholder={t('login.placeholder')}
 					aria-label={t('login.placeholder')}

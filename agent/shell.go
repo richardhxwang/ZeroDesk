@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -74,24 +75,77 @@ func zshPath() string {
 }
 
 // terminalShell is what ZeroDesk's Terminal runs: zsh when chosen and
-// installed, otherwise the user's login shell.
+// installed, otherwise the user's login shell. A service started without
+// $SHELL (OpenRC sets only HOME and USER) takes it from the account's passwd
+// entry; /bin/bash and then /bin/sh are the last resort, as a minimal
+// system (Alpine) has no bash.
 func terminalShell() string {
 	if loadShellState().Shell == "zsh" {
 		if z := zshPath(); z != "" {
 			return z
 		}
 	}
-	if s := os.Getenv("SHELL"); s != "" {
-		return s
+	for _, s := range []string{os.Getenv("SHELL"), passwdShell(os.Getuid()), bashPath} {
+		if usableShell(s) {
+			return s
+		}
 	}
-	return "/bin/bash"
+	return "/bin/sh"
+}
+
+// bashPath and passwdFile are /bin/bash and /etc/passwd except in tests.
+var bashPath = "/bin/bash"
+
+var passwdFile = "/etc/passwd"
+
+// passwdShell returns the login shell of uid: getent (which also asks
+// LDAP and other NSS sources), else passwdFile.
+func passwdShell(uid int) string {
+	id := strconv.Itoa(uid)
+	if out, err := exec.Command("getent", "passwd", id).Output(); err == nil {
+		if sh := passwdLineShell(strings.TrimSpace(string(out)), id); sh != "" {
+			return sh
+		}
+	}
+	b, err := os.ReadFile(passwdFile)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if sh := passwdLineShell(line, id); sh != "" {
+			return sh
+		}
+	}
+	return ""
+}
+
+// passwdLineShell is the shell field of a passwd line for uid, or "".
+func passwdLineShell(line, uid string) string {
+	f := strings.Split(line, ":")
+	if len(f) < 7 || f[2] != uid {
+		return ""
+	}
+	return strings.TrimSpace(f[6])
+}
+
+// usableShell: an absolute path to a program this user may run, and not one
+// that refuses logins (nologin, false).
+func usableShell(p string) bool {
+	if !filepath.IsAbs(p) {
+		return false
+	}
+	switch filepath.Base(p) {
+	case "nologin", "false":
+		return false
+	}
+	return isExecutable(p)
 }
 
 // GET /api/shell
 func handleShellGet(w http.ResponseWriter, r *http.Request) {
 	shellMu.Lock()
 	defer shellMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"state": loadShellState(), "zsh": zshPath() != ""})
+	writeJSON(w, http.StatusOK, map[string]any{"state": loadShellState(), "zsh": zshPath() != "", "zsh_installable": zshInstallable()})
 }
 
 // POST /api/shell {shell, prompt, tools}: what is on; the add-ons it needs
@@ -108,10 +162,39 @@ func handleShellSet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"state": loadShellState(), "zsh": zshPath() != ""})
+	writeJSON(w, http.StatusOK, map[string]any{"state": loadShellState(), "zsh": zshPath() != "", "zsh_installable": zshInstallable()})
 }
 
-// POST /api/shell/zsh {password}: install zsh with apt.
+// packageInstallers are the system package managers zsh can be installed
+// with, each with its non-interactive install command (run through sudo -n).
+var packageInstallers = []struct {
+	prog string
+	args []string
+}{
+	{"apt-get", []string{"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-o", "DPkg::Lock::Timeout=120"}},
+	{"dnf", []string{"dnf", "install", "-y"}},
+	{"yum", []string{"yum", "install", "-y"}},
+	{"zypper", []string{"zypper", "--non-interactive", "install"}},
+	{"pacman", []string{"pacman", "-S", "--noconfirm", "--needed"}},
+	{"apk", []string{"apk", "add"}},
+	{"xbps-install", []string{"xbps-install", "-y"}},
+}
+
+// packageInstallCmd returns the command that installs pkg with this
+// machine's package manager (without sudo), or nil when none is known.
+func packageInstallCmd(pkg string) []string {
+	for _, p := range packageInstallers {
+		if onPath(p.prog) {
+			return append(append([]string{}, p.args...), pkg)
+		}
+	}
+	return nil
+}
+
+// zshInstallable: zsh is installed, or can be with a known package manager.
+func zshInstallable() bool { return zshPath() != "" || packageInstallCmd("zsh") != nil }
+
+// POST /api/shell/zsh {password}: install zsh with the system's package manager.
 func handleShellInstallZsh(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Password string `json:"password"`
@@ -121,12 +204,16 @@ func handleShellInstallZsh(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
+	argv := packageInstallCmd("zsh")
+	if argv == nil { // said before the password is asked for
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "ZeroDesk cannot install zsh here: no supported package manager (apt, dnf, zypper, pacman, apk)"})
+		return
+	}
 	err := withAdmin(r.Context(), body.Password, func() error {
-		cmd := exec.CommandContext(r.Context(), "sudo", "-n", "env", "DEBIAN_FRONTEND=noninteractive",
-			"apt-get", "install", "-y", "-o", "DPkg::Lock::Timeout=120", "zsh")
+		cmd := exec.CommandContext(r.Context(), "sudo", append([]string{"-n"}, argv...)...)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-			return fmt.Errorf("apt-get install zsh: %s", lines[len(lines)-1])
+			return fmt.Errorf("installing zsh: %s", lines[len(lines)-1])
 		}
 		return nil
 	})

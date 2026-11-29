@@ -1,13 +1,17 @@
 <script lang="ts">
 	import { format_bytes, format_date, t } from '🍎/state/i18n.svelte.ts';
-	import type { StoreApp } from '🍎/state/appstore.svelte.ts';
-	import GetButton from './GetButton.svelte';
+	import { store_kind, store_state, type StoreApp } from '🍎/state/appstore.svelte.ts';
+	import GetButton, { uninstall } from './GetButton.svelte';
 	import StoreIcon from './StoreIcon.svelte';
 	import { cat_name, description, PERMS, primary, summary, title } from './catalog.ts';
 
 	// An app's page: large icon and Get button, a strip of facts, screenshots,
 	// the description and the information table.
 	let { app: a }: { app: StoreApp } = $props();
+
+	const flathub = $derived(store_kind() === 'flathub');
+	const task = $derived(store_state.tasks[a.id]);
+	const size = (n: number) => (n > 0 ? format_bytes(n) : '—');
 </script>
 
 <div class="hero">
@@ -17,6 +21,11 @@
 		<p>{summary(a)}</p>
 		<div class="hero-actions">
 			<GetButton app={a} />
+			{#if flathub && a.installed && !task}
+				<button class="remove" onclick={() => uninstall(a)}>{t('store.uninstall')}</button>
+			{/if}
+			<!-- a runtime the app needs, which can be large; not the app itself -->
+			{#if task?.step && task.step !== a.id}<small class="step">{t('store.step', { name: task.step })}</small>{/if}
 		</div>
 	</div>
 </div>
@@ -24,12 +33,12 @@
 <div class="strip">
 	<div><small>{t('store.category')}</small><b>{cat_name(primary(a))}</b></div>
 	<div><small>{t('store.developer')}</small><b>{a.author}</b></div>
-	<div><small>{t('store.size')}</small><b>{format_bytes(a.size)}</b></div>
-	<div><small>{t('store.version')}</small><b>{a.version}</b></div>
+	<div><small>{t('store.size')}</small><b>{size(a.size)}</b></div>
+	<div><small>{t('store.version')}</small><b>{a.version || '—'}</b></div>
 </div>
 
 {#if a.screenshots?.length}
-	<div class="shots">
+	<div class="shots" class:flathub>
 		{#each a.screenshots as s (s)}<img src={s} alt="" loading="lazy" width="480" height="255" draggable="false" />{/each}
 	</div>
 {/if}
@@ -39,12 +48,14 @@
 <h3>{t('store.information')}</h3>
 <dl class="info">
 	<div><dt>{t('store.developer')}</dt><dd>{a.author}</dd></div>
-	<div><dt>{t('store.size')}</dt><dd>{format_bytes(a.size)}</dd></div>
+	<div><dt>{t('store.size')}</dt><dd>{size(a.size)}</dd></div>
+	{#if a.installed_size}<div><dt>{t('store.installed_size')}</dt><dd>{format_bytes(a.installed_size)}</dd></div>{/if}
 	<div><dt>{t('store.category')}</dt><dd>{a.categories.map(cat_name).join(', ')}</dd></div>
-	<div><dt>{t('store.version')}</dt><dd>{a.version}{a.installed && a.installed !== a.version ? ` (${t('store.installed_v', { v: a.installed })})` : ''}</dd></div>
-	<div><dt>{t('store.updated')}</dt><dd>{format_date(a.updated_at)}</dd></div>
+	<div><dt>{t('store.version')}</dt><dd>{a.version || '—'}{a.installed && a.installed !== a.version ? ` (${t('store.installed_v', { v: a.installed })})` : ''}</dd></div>
+	<div><dt>{t('store.updated')}</dt><dd>{a.updated_at ? format_date(a.updated_at) : '—'}</dd></div>
 	<div><dt>{t('store.license')}</dt><dd>{a.license || '—'}</dd></div>
-	<div>
+	{#if a.runtime}<div><dt>{t('store.runtime')}</dt><dd>{a.runtime}</dd></div>{/if}
+	{#if !flathub}<div>
 		<dt>{t('store.permissions')}</dt>
 		<dd>
 			{Object.entries(a.permissions ?? {})
@@ -52,7 +63,10 @@
 				.map(([k]) => (PERMS[k] ? t(PERMS[k] as never) : k))
 				.join(', ') || '—'}
 		</dd>
-	</div>
+	</div>{/if}
+	{#if a.homepage}
+		<div><dt>{t('store.website')}</dt><dd><a href={a.homepage} target="_blank" rel="noreferrer">{a.homepage.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}</a></dd></div>
+	{/if}
 	{#if a.source_repo}
 		<div><dt>{t('store.source')}</dt><dd><a href={a.source_repo} target="_blank" rel="noreferrer">{a.source_repo.replace(/^https:\/\/(www\.)?/, '')}</a></dd></div>
 	{/if}
@@ -94,7 +108,27 @@
 	}
 
 	.hero-actions {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 12px;
 		margin-top: 14px;
+	}
+
+	.remove {
+		font-size: 13px;
+		color: var(--zd-text-secondary);
+
+		&:hover {
+			color: var(--zd-text);
+		}
+	}
+
+	.step {
+		min-width: 0;
+		font-size: 12px;
+		color: var(--zd-text-secondary);
+		overflow-wrap: anywhere;
 	}
 
 	.strip {
@@ -152,6 +186,17 @@
 			image-rendering: pixelated;
 			box-shadow: 0 0 0 0.5px var(--zd-hairline);
 		}
+	}
+
+	/* desktop apps' screenshots: their own size and shape, not the LCD's */
+	.shots.flathub img {
+		width: auto;
+		height: auto;
+		max-width: 80%;
+		max-height: 300px;
+		aspect-ratio: auto;
+		background: none;
+		image-rendering: auto;
 	}
 
 	.description {

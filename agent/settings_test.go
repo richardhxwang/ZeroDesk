@@ -93,3 +93,27 @@ func TestGenericWithoutNTPService(t *testing.T) {
 		t.Fatalf("set-ntp run although CanNTP=no: %q", b)
 	}
 }
+
+// Alpine with OpenRC: no timedatectl. A running chronyd means on; with no
+// time service found the state is unknown (null), never "off".
+func TestNTPWithoutTimedated(t *testing.T) {
+	asGeneric(t)
+	t.Setenv("HOME", t.TempDir())
+	fakeBin(t, nil)
+	old := timeProcRoot
+	t.Cleanup(func() { timeProcRoot = old })
+	proc := t.TempDir()
+	writeFile(t, filepath.Join(proc, "812", "comm"), "chronyd\n")
+	timeProcRoot = proc
+	if tm := settingsTime(t); tm["ntp"] != true || tm["can_ntp"] != false || tm["ntp_service"] != "chronyd" {
+		t.Fatalf("with chronyd: time = %v, want ntp on, can_ntp false", tm)
+	}
+	timeProcRoot = t.TempDir()
+	tm := settingsTime(t)
+	if v, ok := tm["ntp"]; !ok || v != nil || tm["can_ntp"] != false {
+		t.Fatalf("no time service: time = %v, want ntp null and can_ntp false", tm)
+	}
+	if _, ok := tm["synced"]; ok {
+		t.Fatalf("synced reported without timedated: %v", tm)
+	}
+}

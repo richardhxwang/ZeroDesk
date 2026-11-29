@@ -275,6 +275,12 @@ func (s *server) auth(next http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
+		// The same for the token: replaced between the check and the
+		// registration, the connection was registered too late to be closed.
+		if owner == tokenConnsOwner && !s.validToken(r.Header.Get("X-ZeroDesk-Token")) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
 		next(w2, r3)
 	}
 }

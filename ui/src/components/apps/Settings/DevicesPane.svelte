@@ -3,7 +3,22 @@
 	import { EMBED } from '🍎/lib/base.ts';
 	import { open_app, open_peer_app } from '🍎/state/apps.svelte.ts';
 	import { show_context_menu } from '🍎/state/contextmenu.svelte.ts';
-	import { access_token, add_peer, devices, here, load_peers, remove_peer, rename_peer, type Peer } from '🍎/state/devices.svelte.ts';
+	import {
+		access_token,
+		add_peer,
+		add_peer_from_1password,
+		devices,
+		here,
+		load_onepassword,
+		load_peers,
+		onepassword,
+		onepassword_devices,
+		peer_address,
+		remove_peer,
+		rename_peer,
+		type OPDevice,
+		type Peer,
+	} from '🍎/state/devices.svelte.ts';
 	import { t, type MsgKey } from '🍎/state/i18n.svelte.ts';
 	import type { ApiError } from '🍎/lib/api.ts';
 
@@ -13,6 +28,9 @@
 
 	let address = $state('');
 	let token = $state('');
+	/** how this desktop reaches the device: its address, or an SSH tunnel to user@host */
+	let via = $state<'network' | 'ssh'>('network');
+	let remote_port = $state('');
 	let adding = $state(false);
 	let error = $state('');
 
@@ -22,7 +40,42 @@
 
 	onMount(() => {
 		load_peers();
+		if (!EMBED) load_onepassword();
 	});
+
+	// ---- devices saved in 1Password (Settings › Connectors) ----
+	const op_ready = $derived(!!onepassword.status?.connected && !!onepassword.status.vault && onepassword.status.installed);
+	let op_list = $state<OPDevice[] | null>(null);
+	let op_loading = $state(false);
+	let op_url = $state<Record<string, string>>({});
+	let op_adding = $state('');
+
+	async function show_op() {
+		op_loading = true;
+		error = '';
+		try {
+			op_list = await onepassword_devices();
+			op_url = Object.fromEntries(op_list.map((d) => [d.id, d.urls[0]]));
+		} catch (err) {
+			error = add_error(err as ApiError);
+		} finally {
+			op_loading = false;
+		}
+	}
+
+	async function connect_op(d: OPDevice) {
+		if (op_adding) return;
+		op_adding = d.id;
+		error = '';
+		const url = op_url[d.id] ?? d.urls[0];
+		try {
+			await add_peer_from_1password(d.id, url);
+		} catch (err) {
+			error = add_error(err as ApiError, url);
+		} finally {
+			op_adding = '';
+		}
+	}
 
 	async function connect(e: SubmitEvent) {
 		e.preventDefault();
@@ -30,9 +83,11 @@
 		adding = true;
 		error = '';
 		try {
-			await add_peer(address.trim(), token.trim());
+			const port = parseInt(remote_port, 10);
+			await add_peer(address.trim(), token.trim(), via === 'ssh' ? { via: 'ssh', ...(port ? { remote_port: port } : {}) } : {});
 			address = '';
 			token = '';
+			remote_port = '';
 		} catch (err) {
 			error = add_error(err as ApiError);
 		} finally {
@@ -48,12 +103,22 @@
 		bad_address: 'devices.err_bad_address',
 		self: 'devices.err_self',
 		too_many: 'devices.err_too_many',
+		public_http: 'devices.err_public_http',
+		ssh_host_key: 'devices.err_ssh_host_key',
+		ssh_auth: 'devices.err_ssh_auth',
+		ssh_unreachable: 'devices.err_ssh_unreachable',
+		ssh_missing: 'devices.err_ssh_missing',
+		ssh_failed: 'devices.err_ssh_failed',
+		op_token: 'conn.err_op_token',
+		op_missing: 'conn.err_op_missing',
+		op_not_found: 'conn.err_op_not_found',
+		op_no_token: 'devices.err_op_no_token',
 	};
 
 	// a sentence in the user's language; the agent's own message only for a reason this page does not know
-	function add_error(err: ApiError): string {
+	function add_error(err: ApiError, host = address.trim()): string {
 		const key = ADD_ERRORS[err.code ?? ''];
-		return key ? t(key, { host: address.trim() }) : err.message;
+		return key ? t(key, { host: peer_address(host) }) : err.message;
 	}
 
 	function menu(e: MouseEvent, p: Peer) {
@@ -139,7 +204,7 @@
 					<span class="name">{p.name}</span>
 					<small>
 						<span class="dot" class:on={p.online}></span>
-						{p.online ? t('devices.online') : t('devices.unreachable')} · {platform(p)} · {p.url.replace(/^https?:\/\//, '')}
+						{p.online ? t('devices.online') : t('devices.unreachable')} · {platform(p)} · {peer_address(p.url)}
 					</small>
 				</button>
 				<button class="more" aria-label={t('devices.rename')} onclick={(e) => menu(e, p)}><i class="f7-icons">ellipsis_circle</i></button>
@@ -148,10 +213,26 @@
 	</div>
 
 	<form class="card add" onsubmit={connect}>
+		<div class="row">
+			<span class="label">{t('devices.via')}</span>
+			<label class="popup">
+				<select bind:value={via} aria-label={t('devices.via')}>
+					<option value="network">{t('devices.via_network')}</option>
+					<option value="ssh">SSH</option>
+				</select>
+				<i class="f7-icons" aria-hidden="true">chevron_up_chevron_down</i>
+			</label>
+		</div>
 		<label class="row">
 			<span class="label">{t('devices.address')}</span>
-			<input class="field" bind:value={address} placeholder={t('devices.address_ph')} autocomplete="off" spellcheck="false" />
+			<input class="field" bind:value={address} placeholder={via === 'ssh' ? t('devices.ssh_address_ph') : t('devices.address_ph')} autocomplete="off" spellcheck="false" autocapitalize="off" />
 		</label>
+		{#if via === 'ssh'}
+			<label class="row">
+				<span class="label">{t('devices.remote_port')}</span>
+				<input class="field" bind:value={remote_port} placeholder="8686" inputmode="numeric" autocomplete="off" spellcheck="false" />
+			</label>
+		{/if}
 		<label class="row">
 			<span class="label">{t('devices.token')}</span>
 			<input class="field" bind:value={token} placeholder={t('devices.token_ph')} autocomplete="off" spellcheck="false" type="password" />
@@ -161,6 +242,38 @@
 			<button class="btn primary" type="submit" disabled={adding || !address.trim() || !token.trim()}>{adding ? t('devices.adding') : t('devices.add')}</button>
 		</div>
 	</form>
+
+	{#if op_ready && !EMBED}
+		<h2>1Password</h2>
+		<div class="card">
+			{#if op_list === null}
+				<div class="row end">
+					<button class="btn" disabled={op_loading} onclick={show_op}>{op_loading ? t('devices.op_loading') : t('devices.op_show')}</button>
+				</div>
+			{:else if op_list.length === 0}
+				<div class="row"><span class="grow muted">{t('devices.op_empty')}</span></div>
+			{:else}
+				{#each op_list as d (d.id)}
+					<div class="row">
+						<span class="grow">
+							<span class="name">{d.name}</span>
+							{#if d.urls.length > 1}
+								<label class="popup addr-pick">
+									<select bind:value={op_url[d.id]} aria-label={t('devices.address')}>
+										{#each d.urls as u (u)}<option value={u}>{peer_address(u)}</option>{/each}
+									</select>
+									<i class="f7-icons" aria-hidden="true">chevron_up_chevron_down</i>
+								</label>
+							{:else}
+								<small class="muted addr">{peer_address(d.urls[0])}</small>
+							{/if}
+						</span>
+						<button class="btn" disabled={!!op_adding} onclick={() => connect_op(d)}>{op_adding === d.id ? t('devices.adding') : t('devices.add')}</button>
+					</div>
+				{/each}
+			{/if}
+		</div>
+	{/if}
 
 	<!-- the token is handed only to a browser signed in to this device itself, not to a window shown on another desktop -->
 	{#if !EMBED}
@@ -227,8 +340,30 @@
 	}
 
 	.label {
-		width: 96px;
+		min-width: 96px;
 		flex: none;
+		white-space: nowrap;
+	}
+
+	.addr {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	/* several addresses: a small pop-up in place of the address line */
+	.addr-pick {
+		align-self: flex-start;
+		max-width: 100%;
+		margin-top: 2px;
+
+		select {
+			max-width: 100%;
+			height: 20px;
+			font-size: 11px;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
 	}
 
 	.field {

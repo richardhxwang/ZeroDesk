@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { devpath } from '🍎/lib/base.ts';
+	import { BASE, EMBED, devpath, tell_host } from '🍎/lib/base.ts';
 	// An app's own web UI in a ZeroDesk window (docs/APP-SPEC.md).
 	// The page runs in an opaque-origin sandbox; everything it may do on the
 	// desktop goes through this postMessage bridge, checked against the
@@ -29,13 +29,23 @@
 		try {
 			const r = await api<{ base: string; start: string }>(`/api/webapps/${encodeURIComponent(app_id)}/session`, { method: 'POST' });
 			capability = r.base.split('/')[2];
-			src = devpath(r.base + r.start);
+			// Inside another desktop the app gets a path of its own that reaches
+			// only its session: never this window's, which reaches the whole device.
+			const base = BASE ? (await api<{ base: string }>(`/.zerodesk/child`, { method: 'POST', body: JSON.stringify({ path: r.base }) })).base : devpath(r.base);
+			src = base + r.start;
 		} catch (e) {
 			failure = e instanceof ApiError && e.status === 409 ? 'device' : 'error';
 		}
 	});
 
+	// still open: a window shown by another desktop can be removed without a
+	// word, and the device closes one that stays silent (agent/webapps.go)
+	const alive = setInterval(() => {
+		if (capability) fetch(devpath(`/api/webapps/session/${capability}/alive`), { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+	}, 30_000);
+
 	onDestroy(() => {
+		clearInterval(alive);
 		if (capability) fetch(devpath(`/api/webapps/session/${capability}`), { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
 	});
 
@@ -87,34 +97,41 @@
 
 	async function handle(method: string, p: Record<string, unknown>): Promise<unknown> {
 		const ctl = window_controls[window_id];
+		// shown as a window on another desktop, that desktop holds the window
+		const hosted = EMBED === window_id;
 		switch (method) {
 			case 'hello':
 				send({ event: 'init', data: init_data() });
 				return;
 			case 'window.focus':
-				if (apps.active !== window_id) open_app(window_id);
+				if (hosted) tell_host('focus');
+				else if (apps.active !== window_id) open_app(window_id);
 				return;
 			case 'window.setTitle':
 				if (web_windows[window_id]) web_windows[window_id].title = String(p.title ?? '').slice(0, 80);
 				return;
 			case 'window.resize':
-				ctl?.resize(Number(p.width) || 0, Number(p.height) || 0);
+				if (hosted) tell_host('resize', { width: Number(p.width) || 0, height: Number(p.height) || 0 });
+				else ctl?.resize(Number(p.width) || 0, Number(p.height) || 0);
 				return;
 			case 'window.close':
 				close_app(window_id);
 				return;
 			case 'window.dragStart':
 				page_dragging = true;
-				if (apps.active !== window_id) open_app(window_id);
+				if (hosted) tell_host('focus');
+				else if (apps.active !== window_id) open_app(window_id);
 				return;
 			case 'window.dragMove':
-				ctl?.move_by(Number(p.dx) || 0, Number(p.dy) || 0);
+				if (hosted) tell_host('drag', { dx: Number(p.dx) || 0, dy: Number(p.dy) || 0 });
+				else ctl?.move_by(Number(p.dx) || 0, Number(p.dy) || 0);
 				return;
 			case 'window.dragEnd':
 				page_dragging = false;
 				return;
 			case 'window.zoom':
-				ctl?.zoom();
+				if (hosted) tell_host('zoom');
+				else ctl?.zoom();
 				return;
 			case 'storage.get': {
 				need('storage');

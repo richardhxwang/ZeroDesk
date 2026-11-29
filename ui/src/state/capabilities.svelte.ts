@@ -11,6 +11,9 @@ export type CapabilityKey =
 	| 'graphical_session'
 	| 'linux_desktop'
 	| 'store'
+	| 'app_store'
+	| 'flatpak'
+	| 'deb_packages'
 	| 'microphone'
 	| 'zagent';
 
@@ -20,6 +23,9 @@ export type CapabilitiesInfo = {
 	arch?: string;
 	agent_version?: string;
 	edition?: string;
+	start_command?: string;
+	/** the App Store this machine has */
+	store_kind?: 'cp0' | 'flathub';
 	capabilities: Partial<Record<CapabilityKey, boolean>>;
 };
 
@@ -29,6 +35,9 @@ export const caps = $state({
 	platform: 'cp0' as CapabilitiesInfo['platform'],
 	arch: '',
 	agent_version: '',
+	/** how the service is started again after Shut Down, on a computer */
+	start_command: '',
+	store_kind: '' as '' | 'cp0' | 'flathub',
 	has: {} as Partial<Record<CapabilityKey, boolean>>,
 });
 
@@ -44,6 +53,8 @@ export function set_capabilities(info: CapabilitiesInfo | undefined) {
 	caps.platform = info.platform;
 	caps.arch = info.arch ?? '';
 	caps.agent_version = info.agent_version ?? '';
+	caps.start_command = info.start_command ?? '';
+	caps.store_kind = info.store_kind ?? '';
 	caps.has = info.capabilities;
 	caps.loaded = true;
 }

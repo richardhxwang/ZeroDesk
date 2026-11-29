@@ -44,8 +44,55 @@ export function load_peers(): Promise<void> {
 	return inflight;
 }
 
-export async function add_peer(url: string, token: string): Promise<Peer> {
-	const p = await post<Peer>('/api/peers', { url, token });
+/** Connect a device. `via: 'ssh'`: url is user@host[:port] and the agent
+ * keeps an SSH tunnel to it; remote_port is ZeroDesk's port there (8686). */
+export async function add_peer(url: string, token: string, opts: { via?: 'ssh'; remote_port?: number } = {}): Promise<Peer> {
+	const p = await post<Peer>('/api/peers', { url, token, ...opts });
+	await load_peers();
+	return p;
+}
+
+/** How a device's address reads in a list: "pi.local:8686", "SSH · pi@box:22". */
+export function peer_address(url: string): string {
+	return url.startsWith('ssh://') ? `SSH · ${url.slice(6)}` : url.replace(/^https?:\/\//, '');
+}
+
+// ---- the 1Password connector (agent/onepassword.go) ----
+
+export type OPVault = { id: string; name: string };
+/** GET /api/connectors/1password: never holds a token. */
+export type OPStatus = {
+	installed: boolean;
+	connected: boolean;
+	account?: string;
+	vault?: OPVault;
+	saved_at?: string;
+	save_error?: string;
+	/** how Install installs the 1Password CLI here; '' or missing: link to `download` */
+	install?: 'apt' | 'dnf' | 'yum' | 'zypper' | '';
+	download: string;
+	vaults?: OPVault[];
+};
+/** A ZeroDesk item in the vault: a device and its addresses (the token stays in 1Password). */
+export type OPDevice = { id: string; name: string; urls: string[] };
+
+export const onepassword = $state({ status: null as OPStatus | null });
+
+export async function load_onepassword(): Promise<OPStatus | null> {
+	try {
+		onepassword.status = await api<OPStatus>('/api/connectors/1password');
+	} catch {
+		/* keep the last answer */
+	}
+	return onepassword.status;
+}
+
+/** Devices saved in 1Password, for Settings › Devices. */
+export const onepassword_devices = () => api<OPDevice[]>('/api/connectors/1password/devices');
+
+/** Connect a device of a 1Password item: the agent reads its token there. */
+export async function add_peer_from_1password(item_id: string, url: string): Promise<Peer> {
+	const p = await post<Peer>('/api/connectors/1password/connect', { item_id, url });
 	await load_peers();
 	return p;
 }

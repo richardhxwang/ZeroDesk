@@ -1,0 +1,544 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/url"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// SSH links: a device that is not on this network, reached through an SSH
+// tunnel this agent keeps itself. The peer's address stays
+// ssh://user@host:port (plus ?zerodesk=<port> when that device's ZeroDesk
+// does not listen on 8686); requests go to the local end of the tunnel,
+// http://127.0.0.1:<free port>, which the system ssh client forwards to
+// 127.0.0.1:<zerodesk port> on that device. The other ZeroDesk sees a
+// request from its own loopback address, which its Host rule accepts.
+//
+// ssh runs with BatchMode: it uses this user's keys, agent and known_hosts
+// and never asks anything. An unknown host key or a refused key ends it
+// with an error the page shows in the user's language.
+
+const (
+	sshDefaultPort    = 22
+	sshZeroDeskPort   = 8686
+	sshMaxStderr      = 8 << 10
+	sshRestartBackoff = 30 * time.Second
+)
+
+// Timings; tests shorten them.
+var (
+	sshReadyTimeout = 20 * time.Second
+	sshIdleStop     = 15 * time.Minute
+	sshRestartDelay = time.Second
+	sshRetryFailed  = 3 * time.Second // a failed start is retried no sooner than this
+)
+
+// Codes of SSH failures (peerError codes, turned into sentences by the page).
+const (
+	sshErrMissing  = "ssh_missing"     // no ssh client on this machine
+	sshErrHostKey  = "ssh_host_key"    // host key unknown or changed
+	sshErrAuth     = "ssh_auth"        // the key was not accepted
+	sshErrUnreach  = "ssh_unreachable" // no SSH answer at that address
+	sshErrFailed   = "ssh_failed"      // anything else
+	sshErrInternal = "ssh_bind"        // the local port was taken meanwhile: retried
+)
+
+type sshTarget struct {
+	User   string
+	Host   string
+	Port   int // SSH port
+	Remote int // ZeroDesk's port on that device
+}
+
+var (
+	// user names and host names: nothing that ssh could read as an option
+	// (no leading '-'), a space, '@', '%' or a shell character
+	sshUserRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
+	sshHostRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+)
+
+func isSSHAddress(raw string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "ssh://")
+}
+
+// parseSSHTarget reads ssh://[user@]host[:port][?zerodesk=<port>].
+func parseSSHTarget(raw string) (sshTarget, error) {
+	bad := func(why string) (sshTarget, error) {
+		return sshTarget{}, fmt.Errorf("not an SSH address (%s): use ssh://user@host or ssh://user@host:2222", why)
+	}
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "ssh") || u.Host == "" {
+		return bad("format")
+	}
+	if (u.Path != "" && u.Path != "/") || u.Fragment != "" || u.Opaque != "" {
+		return bad("path")
+	}
+	t := sshTarget{Port: sshDefaultPort, Remote: sshZeroDeskPort}
+	if u.User != nil {
+		if _, has := u.User.Password(); has {
+			return bad("password")
+		}
+		t.User = u.User.Username()
+		if !sshUserRe.MatchString(t.User) {
+			return bad("user name")
+		}
+	}
+	t.Host = u.Hostname()
+	if ip := net.ParseIP(t.Host); ip != nil {
+		t.Host = ip.String()
+	} else if !sshHostRe.MatchString(t.Host) || len(t.Host) > 253 {
+		return bad("host name")
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return bad("port")
+		}
+		t.Port = n
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return bad("query")
+	}
+	for k := range q {
+		if k != "zerodesk" {
+			return bad("query")
+		}
+	}
+	if v := q.Get("zerodesk"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 65535 {
+			return bad("ZeroDesk port")
+		}
+		t.Remote = n
+	}
+	return t, nil
+}
+
+// String is the canonical address, as stored in peers.json.
+func (t sshTarget) String() string {
+	s := "ssh://"
+	if t.User != "" {
+		s += t.User + "@"
+	}
+	s += net.JoinHostPort(t.Host, strconv.Itoa(t.Port))
+	if t.Remote != sshZeroDeskPort {
+		s += "?zerodesk=" + strconv.Itoa(t.Remote)
+	}
+	return s
+}
+
+// args for the ssh client: a local forward and nothing else. Everything
+// that came from the browser has passed parseSSHTarget, and the host comes
+// after "--", so none of it can be read as an option.
+func (t sshTarget) args(local string) []string {
+	a := []string{
+		"-N", "-T",
+		"-o", "BatchMode=yes",
+		"-o", "StrictHostKeyChecking=yes",
+		"-o", "ExitOnForwardFailure=yes",
+		"-o", "ServerAliveInterval=15",
+		"-o", "ServerAliveCountMax=3",
+		"-o", "ConnectTimeout=10",
+		"-o", "ControlMaster=no",
+		"-o", "ControlPath=none",
+		"-o", "PermitLocalCommand=no",
+		"-o", "ForwardAgent=no",
+		"-o", "ForwardX11=no",
+		"-L", local + ":127.0.0.1:" + strconv.Itoa(t.Remote),
+		"-p", strconv.Itoa(t.Port),
+	}
+	if t.User != "" {
+		a = append(a, "-l", t.User)
+	}
+	return append(a, "--", t.Host)
+}
+
+// ---- the tunnels ----
+
+type sshRun struct {
+	local string // 127.0.0.1:<port>
+	cmd   *exec.Cmd
+	ready chan struct{} // closed when the tunnel is up or failed
+	done  chan struct{} // closed when ssh has exited (or never started)
+	err   error         // why it failed; set before ready closes
+	up    bool
+	ended time.Time
+}
+
+func (r *sshRun) finished() bool {
+	select {
+	case <-r.done:
+		return true
+	default:
+		return false
+	}
+}
+
+type sshTunnel struct {
+	key      string
+	target   sshTarget
+	cur      *sshRun
+	lastUse  time.Time
+	stopped  bool
+	starts   int
+	deaths   int // deaths in a row soon after coming up: the restart waits longer
+	upSince  time.Time
+	restarts bool // a restart is scheduled
+}
+
+type sshTunnels struct {
+	mu sync.Mutex
+	m  map[string]*sshTunnel
+}
+
+func newSSHTunnels() *sshTunnels { return &sshTunnels{m: map[string]*sshTunnel{}} }
+
+// ensure returns the local base URL (http://127.0.0.1:<port>) of the tunnel
+// to addr, starting it if it is not running. The tunnel keeps starting when
+// ctx ends first; the next call finds it.
+func (ts *sshTunnels) ensure(ctx context.Context, addr string) (string, error) {
+	t, err := parseSSHTarget(addr)
+	if err != nil {
+		return "", &peerError{"bad_address", err}
+	}
+	key := t.String()
+	ts.mu.Lock()
+	if ts.m == nil {
+		ts.m = map[string]*sshTunnel{}
+	}
+	tn := ts.m[key]
+	if tn == nil {
+		tn = &sshTunnel{key: key, target: t}
+		ts.m[key] = tn
+	}
+	tn.stopped = false
+	tn.lastUse = time.Now()
+	r := tn.cur
+	if r == nil || r.finished() {
+		if r != nil && !r.up && r.err != nil && time.Since(r.ended) < sshRetryFailed {
+			// failed a moment ago: the same answer, without hammering the host
+			err := r.err
+			ts.mu.Unlock()
+			return "", err
+		}
+		r = ts.startLocked(tn)
+	}
+	ts.mu.Unlock()
+	select {
+	case <-r.ready:
+		ts.mu.Lock()
+		err, local, dead := r.err, r.local, r.finished()
+		ts.mu.Unlock()
+		if err != nil {
+			return "", err
+		}
+		if dead {
+			return "", &peerError{peerUnreachable, errors.New("the SSH connection closed")}
+		}
+		return "http://" + local, nil
+	case <-ctx.Done():
+		return "", &peerError{peerUnreachable, fmt.Errorf("SSH connection to %s: %w", t.Host, ctx.Err())}
+	}
+}
+
+// startLocked starts a new ssh for tn (ts.mu held).
+func (ts *sshTunnels) startLocked(tn *sshTunnel) *sshRun {
+	r := &sshRun{ready: make(chan struct{}), done: make(chan struct{})}
+	tn.cur = r
+	tn.starts++
+	tn.restarts = false
+	go ts.run(tn, r)
+	return r
+}
+
+func freeLocalPort() (string, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	return addr, nil
+}
+
+// finish ends a run that never came up (or stopped being up): err is why.
+func (ts *sshTunnels) finish(r *sshRun, err error) {
+	ts.mu.Lock()
+	r.err = err
+	r.ended = time.Now()
+	ts.mu.Unlock()
+	select {
+	case <-r.ready:
+	default:
+		close(r.ready)
+	}
+	close(r.done)
+}
+
+// spawn starts one ssh process for r; exited closes when it ends.
+func (ts *sshTunnels) spawn(tn *sshTunnel, r *sshRun) (cmd *exec.Cmd, exited chan struct{}, stderr *capBuffer, err error) {
+	path, err := exec.LookPath("ssh")
+	if err != nil {
+		return nil, nil, nil, &peerError{sshErrMissing, errors.New("this machine has no ssh client (install openssh-client)")}
+	}
+	local, err := freeLocalPort()
+	if err != nil {
+		return nil, nil, nil, &peerError{sshErrFailed, err}
+	}
+	stderr = &capBuffer{max: sshMaxStderr}
+	cmd = exec.Command(path, tn.target.args(local)...)
+	cmd.Stderr = stderr
+	sshProcAttr(cmd)
+	if err := cmd.Start(); err != nil {
+		return nil, nil, nil, &peerError{sshErrFailed, err}
+	}
+	ts.mu.Lock()
+	r.local = local
+	r.cmd = cmd
+	ts.mu.Unlock()
+	exited = make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
+	}()
+	return cmd, exited, stderr, nil
+}
+
+// waitUp waits until the local end accepts: ssh opens it only after
+// signing in and setting up the forward.
+func waitUp(local string, exited chan struct{}) bool {
+	deadline := time.Now().Add(sshReadyTimeout)
+	for {
+		select {
+		case <-exited:
+			return false
+		default:
+		}
+		if c, err := net.DialTimeout("tcp", local, 300*time.Millisecond); err == nil {
+			c.Close()
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-exited:
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func (ts *sshTunnels) run(tn *sshTunnel, r *sshRun) {
+	var (
+		cmd    *exec.Cmd
+		exited chan struct{}
+		stderr *capBuffer
+	)
+	for attempt := 0; ; attempt++ {
+		var err error
+		cmd, exited, stderr, err = ts.spawn(tn, r)
+		if err != nil {
+			ts.finish(r, err)
+			return
+		}
+		if waitUp(r.local, exited) {
+			break
+		}
+		select {
+		case <-exited:
+		default:
+			// still trying after sshReadyTimeout
+			killSSH(cmd)
+			<-exited
+			ts.finish(r, &peerError{sshErrUnreach, errors.New("the SSH connection did not open in time")})
+			return
+		}
+		pe := classifySSH(stderr.String())
+		ts.mu.Lock()
+		still := tn.cur == r && !tn.stopped
+		ts.mu.Unlock()
+		if pe.code == sshErrInternal && attempt < 2 && still {
+			continue // the free port was taken meanwhile: once more with another
+		}
+		if pe.code == sshErrInternal {
+			pe.code = sshErrFailed
+		}
+		log.Printf("ssh: %s: %s", tn.key, pe.err)
+		ts.finish(r, pe)
+		return
+	}
+	ts.mu.Lock()
+	r.up = true
+	tn.upSince = time.Now()
+	ts.mu.Unlock()
+	close(r.ready)
+	log.Printf("ssh: %s: tunnel up on %s", tn.key, r.local)
+
+	// stop when nobody used it for sshIdleStop; otherwise wait for ssh to end
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-exited:
+			why := lastLine(stderr.String())
+			ts.finish(r, &peerError{peerUnreachable, fmt.Errorf("the SSH connection closed: %s", why)})
+			ts.afterExit(tn, r, why)
+			return
+		case <-tick.C:
+			ts.mu.Lock()
+			idle := time.Since(tn.lastUse) > sshIdleStop
+			ts.mu.Unlock()
+			if idle {
+				killSSH(cmd)
+			}
+		}
+	}
+}
+
+// afterExit restarts a tunnel that died while it was in use.
+func (ts *sshTunnels) afterExit(tn *sshTunnel, r *sshRun, why string) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if tn.cur != r || tn.stopped || time.Since(tn.lastUse) > sshIdleStop {
+		return
+	}
+	if time.Since(tn.upSince) < 10*time.Second {
+		tn.deaths++
+	} else {
+		tn.deaths = 0
+	}
+	delay := sshRestartDelay << min(tn.deaths, 5)
+	if delay > sshRestartBackoff {
+		delay = sshRestartBackoff
+	}
+	log.Printf("ssh: %s: tunnel closed (%s); starting it again", tn.key, why)
+	tn.restarts = true
+	time.AfterFunc(delay, func() {
+		ts.mu.Lock()
+		defer ts.mu.Unlock()
+		if tn.cur == r && !tn.stopped && tn.restarts {
+			ts.startLocked(tn)
+		}
+	})
+}
+
+// stop ends the tunnel to addr (its device was removed).
+func (ts *sshTunnels) stop(addr string) {
+	key := addr
+	if t, err := parseSSHTarget(addr); err == nil {
+		key = t.String()
+	}
+	ts.mu.Lock()
+	tn := ts.m[key]
+	delete(ts.m, key)
+	var cmd *exec.Cmd
+	if tn != nil {
+		tn.stopped = true
+		if tn.cur != nil && !tn.cur.finished() {
+			cmd = tn.cur.cmd
+		}
+	}
+	ts.mu.Unlock()
+	killSSH(cmd)
+}
+
+// stopAll ends every tunnel.
+func (ts *sshTunnels) stopAll() {
+	ts.mu.Lock()
+	keys := make([]string, 0, len(ts.m))
+	for k := range ts.m {
+		keys = append(keys, k)
+	}
+	ts.mu.Unlock()
+	for _, k := range keys {
+		ts.stop(k)
+	}
+}
+
+func killSSH(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	killProcessGroup(cmd.Process.Pid)
+}
+
+// classifySSH turns ssh's last words into a code for the page.
+func classifySSH(stderr string) *peerError {
+	line := lastLine(stderr)
+	if line == "" {
+		line = "ssh ended"
+	}
+	err := errors.New(line)
+	has := func(subs ...string) bool {
+		for _, s := range subs {
+			if strings.Contains(stderr, s) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("Host key verification failed", "host key is known", "REMOTE HOST IDENTIFICATION HAS CHANGED", "Host key for", "No matching host key"):
+		return &peerError{sshErrHostKey, err}
+	case has("Permission denied", "Too many authentication failures", "No supported authentication", "no supported authentication"):
+		return &peerError{sshErrAuth, err}
+	case has("Address already in use", "cannot listen to port", "Could not request local forwarding"):
+		return &peerError{sshErrInternal, err}
+	case has("Could not resolve hostname", "Name or service not known", "Connection refused", "timed out", "No route to host", "Network is unreachable", "Connection closed by", "Connection reset", "kex_exchange_identification"):
+		return &peerError{sshErrUnreach, err}
+	}
+	return &peerError{sshErrFailed, err}
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := strings.TrimSpace(lines[i]); l != "" {
+			return l
+		}
+	}
+	return ""
+}
+
+// capBuffer keeps the first max bytes written to it (a child's stderr).
+type capBuffer struct {
+	mu  sync.Mutex
+	max int
+	b   bytes.Buffer
+}
+
+func (c *capBuffer) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if room := c.max - c.b.Len(); room > 0 {
+		if len(p) > room {
+			c.b.Write(p[:room])
+		} else {
+			c.b.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (c *capBuffer) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.b.String()
+}
+
+func (c *capBuffer) Bytes() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]byte(nil), c.b.Bytes()...)
+}

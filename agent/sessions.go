@@ -515,6 +515,8 @@ func (s *server) handleSessionsReset(w http.ResponseWriter, r *http.Request) {
 	}
 	// terminals and screens opened with the old token (scripts, other ZeroDesk desktops) close now
 	s.conns.closeOwner(tokenConnsOwner)
+	// the copy in 1Password, if connected, gets the new token (onepassword.go)
+	s.tokenReplaced()
 	// From a browser: keep that browser (and its Zagent hand-off). From a
 	// script (access token, no browser session): sign everyone out.
 	n, err := s.sessions.revokeWhere(func(rec *sessionRec) bool {

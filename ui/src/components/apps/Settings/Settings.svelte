@@ -10,6 +10,7 @@
 	import { preferences } from '🍎/state/preferences.svelte.ts';
 	import AppearancePane from './AppearancePane.svelte';
 	import BatteryPane from './BatteryPane.svelte';
+	import ConnectorsPane from './ConnectorsPane.svelte';
 	import DateTimePane from './DateTimePane.svelte';
 	import DevicesPane from './DevicesPane.svelte';
 	import DisplayPane from './DisplayPane.svelte';
@@ -27,7 +28,7 @@
 	// right. Each pane is its own file; they share the device's settings
 	// (settings_state.svelte.ts) and the card styles (settings.css).
 
-	type Pane = 'wifi' | 'network' | 'devices' | 'battery' | 'appearance' | 'terminal' | 'display' | 'sound' | 'ports' | 'datetime' | 'general';
+	type Pane = 'wifi' | 'network' | 'devices' | 'connectors' | 'battery' | 'appearance' | 'terminal' | 'display' | 'sound' | 'ports' | 'datetime' | 'general';
 
 	// cp0: settings of the CardputerZero's own hardware (Wi-Fi radio, battery gauge,
 	// backlight, sound card, expansion ports); other machines do not show them
@@ -35,6 +36,7 @@
 		{ id: 'wifi', label: 'settings.wifi', icon: 'wifi', tint: '#0a84ff', group: 0, cp0: true },
 		{ id: 'network', label: 'settings.network', icon: 'globe', tint: '#0a84ff', group: 0 },
 		{ id: 'devices', label: 'settings.devices', icon: 'device_laptop', tint: '#30b0c7', group: 0 },
+		{ id: 'connectors', label: 'settings.connectors', icon: 'link', tint: '#af52de', group: 0 },
 		{ id: 'battery', label: 'settings.battery', icon: 'battery_100', tint: '#34c759', group: 0, cp0: true },
 		{ id: 'general', label: 'settings.general', icon: 'gear_alt_fill', tint: '#8e8e93', group: 1 },
 		{ id: 'appearance', label: 'settings.appearance', icon: 'circle_lefthalf_fill', tint: '#3a3a3c', group: 1 },
@@ -45,10 +47,12 @@
 		{ id: 'datetime', label: 'settings.datetime', icon: 'clock_fill', tint: '#8e8e93', group: 2 },
 	];
 	// these two keep their own data; the others show the device's settings once they are in
-	const OWN_DATA: Pane[] = ['devices', 'terminal'];
+	const OWN_DATA: Pane[] = ['devices', 'connectors', 'terminal'];
 
-	// inside a window shown on another desktop, that desktop's own Settings manages devices
-	const PANES = $derived(ALL_PANES.filter((p) => (!p.cp0 || caps.platform === 'cp0') && !(EMBED && p.id === 'devices')));
+	// In a window shown on another desktop: devices, appearance and Terminal are
+	// that desktop's (its browser's preferences, its connections), set in its own Settings.
+	const HOST_PANES: Pane[] = ['devices', 'connectors', 'appearance', 'terminal'];
+	const PANES = $derived(ALL_PANES.filter((p) => (!p.cp0 || caps.platform === 'cp0') && !(EMBED && HOST_PANES.includes(p.id))));
 	let pane = $state<Pane>(caps.platform === 'cp0' ? 'wifi' : 'network');
 	let query = $state('');
 	$effect(() => {
@@ -116,6 +120,8 @@
 					<NetworkPane />
 				{:else if current.id === 'devices'}
 					<DevicesPane />
+				{:else if current.id === 'connectors'}
+					<ConnectorsPane />
 				{:else if current.id === 'battery'}
 					<BatteryPane />
 				{:else if current.id === 'general'}

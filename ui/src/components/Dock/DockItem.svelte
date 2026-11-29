@@ -141,6 +141,8 @@
 
 	/** the device app this item stands for, when it can be kept in the Dock */
 	const keep_target = $derived.by(() => {
+		// the Dock keeps apps of the device whose address this is; another device's window is not kept
+		if (peer_app(app_id) !== undefined) return undefined;
 		if (device_app) return device_app;
 		if (app_id.startsWith('web:')) return web_apps[app_id.slice(4)]?.device_app;
 		return (config_of(app_id) as { native_for?: string } | undefined)?.native_for;

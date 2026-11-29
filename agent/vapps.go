@@ -87,7 +87,15 @@ type vsession struct {
 	mu      sync.Mutex
 	exited  bool
 	reason  string
+	// viewers: open screen connections (/ws/vapp). A copy nobody watches for
+	// vappUnwatchedStop stops: its window closed, perhaps without saying so
+	// (another desktop removed the frame, or closed it while it was starting).
+	viewers int
+	idle    *time.Timer
 }
+
+// vappUnwatchedStop covers a window reconnecting (lib/screen.ts waits at most 4 s).
+var vappUnwatchedStop = 20 * time.Second
 
 type vappManager struct {
 	mu       sync.Mutex
@@ -146,6 +154,7 @@ func (m *vappManager) start(a desktopApp) (*vsession, error) {
 	}
 	for _, s := range m.sessions {
 		if s.AppID == a.ID && !s.isExited() {
+			s.unwatched() // asked for again: a window is on its way to it
 			return s, nil // one virtual copy per app
 		}
 	}
@@ -210,7 +219,7 @@ func (m *vappManager) start(a desktopApp) (*vsession, error) {
 	}
 	s.cmd = cmd
 	s.hub = newFileHub(s.fbPath, fbGeometry{width: vfbWidth, height: vfbHeight, stride: vfbStride, bpp: 16})
-	m.sessions[id] = s
+	m.addLocked(s)
 	log.Printf("vapps: %s started virtually (session %s, pid %d)", a.Name, id, cmd.Process.Pid)
 
 	go func() {
@@ -231,6 +240,51 @@ func (m *vappManager) start(a desktopApp) (*vsession, error) {
 		})
 	}()
 	return s, nil
+}
+
+// addLocked keeps a copy that just started; it waits for its window to connect.
+func (m *vappManager) addLocked(s *vsession) {
+	m.sessions[s.ID] = s
+	s.unwatched()
+}
+
+// watch counts a viewer; the returned func is called when it leaves.
+func (s *vsession) watch() func() {
+	s.mu.Lock()
+	s.viewers++
+	if s.idle != nil {
+		s.idle.Stop()
+		s.idle = nil
+	}
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		s.viewers--
+		s.mu.Unlock()
+		s.unwatched()
+	}
+}
+
+// unwatched (re)starts the countdown to stopping a copy no window watches.
+func (s *vsession) unwatched() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.viewers > 0 || s.exited {
+		return
+	}
+	if s.idle != nil {
+		s.idle.Stop()
+	}
+	s.idle = time.AfterFunc(vappUnwatchedStop, func() {
+		s.mu.Lock()
+		still := s.viewers == 0 && !s.exited
+		s.idle = nil
+		s.mu.Unlock()
+		if still {
+			log.Printf("vapps: %s (session %s) has no window: stopping it", s.Name, s.ID)
+			s.stop()
+		}
+	})
 }
 
 func (s *vsession) isExited() bool {
@@ -358,5 +412,6 @@ func (m *vappManager) handleWS(w http.ResponseWriter, r *http.Request) {
 	if s.ptr != nil {
 		sendPointer = s.ptr.send
 	}
+	defer s.watch()()
 	streamScreen(w, r, s.hub, s.sendKey, sendPointer)
 }

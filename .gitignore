@@ -6,3 +6,4 @@ agent/web/
 dist/
 .cache/
 packaging/linux/build/
+/agent/zerodesk

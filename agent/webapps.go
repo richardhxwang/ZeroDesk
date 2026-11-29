@@ -307,7 +307,17 @@ type webSession struct {
 	app     string
 	created time.Time
 	owner   string // browser session that opened the window ("" for scripts)
+	// seen: the window's last sign of life (a request, or its heartbeat). A
+	// window not tied to a browser session here (another device's desktop
+	// shows it, with that device's token) can vanish without saying so: its
+	// frame is removed. It is closed once it has been silent for
+	// webAppSilentClose, and its backend stops with it.
+	seen time.Time
 }
+
+// The window sends a heartbeat every 30 s (WebApp.svelte); a hidden browser
+// tab may delay timers to once a minute.
+const webAppSilentClose = 3 * time.Minute
 
 type webBackend struct {
 	socket  string
@@ -317,6 +327,7 @@ type webBackend struct {
 }
 
 type webApps struct {
+	reaper   sync.Once
 	mu       sync.Mutex
 	sessions map[string]webSession // capability -> session
 	backends map[string]*webBackend
@@ -435,7 +446,14 @@ func (wa *webApps) handleSessionOpen(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	wa.sessions[capability] = webSession{app: a.ID, created: now, owner: owner.ID}
+	wa.sessions[capability] = webSession{app: a.ID, created: now, owner: owner.ID, seen: now}
+	wa.reaper.Do(func() {
+		go func() {
+			for range time.Tick(30 * time.Second) {
+				wa.closeSilent(time.Now())
+			}
+		}()
+	})
 	if be := wa.backends[a.ID]; be != nil && be.stopAt != nil {
 		be.stopAt.Stop()
 		be.stopAt = nil
@@ -455,6 +473,43 @@ func (wa *webApps) handleSessionClose(w http.ResponseWriter, r *http.Request) {
 	}
 	wa.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// POST /api/webapps/session/{cap}/alive: the window is still open.
+func (wa *webApps) handleSessionAlive(w http.ResponseWriter, r *http.Request) {
+	if !wa.touch(r.PathValue("cap")) {
+		writeJSON(w, http.StatusGone, map[string]string{"error": "window closed"})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (wa *webApps) touch(capability string) bool {
+	wa.mu.Lock()
+	defer wa.mu.Unlock()
+	s, ok := wa.sessions[capability]
+	if ok {
+		s.seen = time.Now()
+		wa.sessions[capability] = s
+	}
+	return ok
+}
+
+// closeSilent closes the windows without a browser session here that have
+// gone quiet: the desktop showing them removed them without a word.
+func (wa *webApps) closeSilent(now time.Time) {
+	wa.mu.Lock()
+	defer wa.mu.Unlock()
+	apps := map[string]bool{}
+	for k, s := range wa.sessions {
+		if s.owner == "" && now.Sub(s.seen) > webAppSilentClose {
+			delete(wa.sessions, k)
+			apps[s.app] = true
+		}
+	}
+	for app := range apps {
+		wa.scheduleStopLocked(app)
+	}
 }
 
 // revokeOwner closes the web-app windows a browser session opened, when that
@@ -596,6 +651,10 @@ func (wa *webApps) handleCap(w http.ResponseWriter, r *http.Request) {
 		delete(wa.sessions, capability)
 		wa.scheduleStopLocked(s.app)
 		ok = false
+	}
+	if ok {
+		s.seen = time.Now()
+		wa.sessions[capability] = s
 	}
 	wa.mu.Unlock()
 	if ok && testHookAfterAuth != nil {

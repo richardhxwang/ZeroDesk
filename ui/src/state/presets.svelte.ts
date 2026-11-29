@@ -214,6 +214,8 @@ export const shell = $state({
 	state: { shell: 'bash', prompt: '', tools: [] } as ShellState,
 	/** zsh is installed on the device */
 	zsh: false,
+	/** zsh is installed or this machine's package manager can install it */
+	zsh_installable: true,
 	loaded: false,
 	/** what is being changed (a prompt or tool id, or "shell") */
 	busy: '',
@@ -221,9 +223,10 @@ export const shell = $state({
 });
 
 export async function load_shell(): Promise<void> {
-	const d = await api<{ state: ShellState; zsh: boolean }>('/api/shell');
+	const d = await api<{ state: ShellState; zsh: boolean; zsh_installable?: boolean }>('/api/shell');
 	shell.state = { ...d.state, tools: d.state.tools ?? [] };
 	shell.zsh = d.zsh;
+	shell.zsh_installable = d.zsh_installable ?? true; // older agents: apt
 	shell.loaded = true;
 }
 

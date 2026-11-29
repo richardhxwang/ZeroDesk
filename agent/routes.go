@@ -45,6 +45,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("PATCH /api/peers/{id}", s.auth(s.handlePeersRename))
 	mux.HandleFunc("DELETE /api/peers/{id}", s.auth(s.handlePeersRemove))
 	mux.HandleFunc("GET /api/access-token", s.auth(s.handleAccessToken))
+	s.connectorRoutes(mux) // Settings › Connectors (connectors.go)
 	// other devices: /d/<id>/… is that device's own ZeroDesk (peers.go)
 	mux.HandleFunc("POST /api/peers/{id}/window", s.auth(s.handlePeerWindowOpen))
 	mux.HandleFunc("DELETE /api/peers/windows/{cap}", s.auth(s.handlePeerWindowClose))
@@ -109,6 +110,25 @@ func (s *server) routes() *http.ServeMux {
 			mux.HandleFunc(p, s.auth(notOnThisMachine))
 		}
 	}
+	// Flathub, the App Store of a generic machine (flathub.go)
+	fhRoutes := map[string]http.HandlerFunc{
+		"GET /api/flathub/status": handleFlathubStatus,
+		"GET /api/flathub/list":   handleFlathubList,
+		"GET /api/flathub/search": handleFlathubSearch,
+		"GET /api/flathub/app":    handleFlathubApp,
+		"GET /api/flathub/asset":  handleFlathubAsset,
+		"POST /api/flathub/setup": handleFlathubSetup,
+	}
+	for p, h := range fhRoutes {
+		if isCP0() {
+			h = notOnThisMachine
+		}
+		mux.HandleFunc(p, s.auth(h))
+	}
+	// installs either store runs on its own, watched by the window (storejobs.go)
+	mux.HandleFunc("GET /api/store/jobs", s.auth(handleStoreJobs))
+	mux.HandleFunc("POST /api/store/jobs", s.auth(handleStoreJobAdd))
+	mux.HandleFunc("DELETE /api/store/jobs/{id}", s.auth(handleStoreJobRemove))
 	mux.HandleFunc("POST /api/rec/start", s.auth(handleRecStart))
 	mux.HandleFunc("POST /api/rec/stop", s.auth(handleRecStop))
 	mux.HandleFunc("POST /api/rec/pause", s.auth(handleRecPause))
@@ -123,6 +143,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/webapps/{id}/icon", s.auth(s.webapps.handleIcon))
 	mux.HandleFunc("POST /api/webapps/{id}/session", s.auth(s.webapps.handleSessionOpen))
 	mux.HandleFunc("DELETE /api/webapps/session/{cap}", s.auth(s.webapps.handleSessionClose))
+	mux.HandleFunc("POST /api/webapps/session/{cap}/alive", s.auth(s.webapps.handleSessionAlive))
 	mux.HandleFunc("GET /api/webapps/{id}/storage", s.auth(s.webapps.handleStorageGet))
 	mux.HandleFunc("PUT /api/webapps/{id}/storage", s.auth(s.webapps.handleStoragePut))
 	// window content: authorised by the capability in the path, not the cookie (docs/APP-SPEC.md §6)

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { devpath } from '🍎/lib/base.ts';
+	import { EMBED, devpath } from '🍎/lib/base.ts';
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import { fmt_time } from './library.ts';
 	import MusicGlyph from './MusicGlyph.svelte';
@@ -26,7 +26,11 @@
 				role="row"
 				tabindex="-1"
 				draggable="true"
-				ondragstart={(e) => e.dataTransfer?.setData('text/uri-list', location.origin + devpath(`/api/fs/get?path=${encodeURIComponent(track.path)}&download=1`))}
+				ondragstart={(e) => {
+					// a link to the song works only from this device's own page: in a window on
+					// another desktop it would carry that window's capability to wherever it is dropped
+					if (!EMBED) e.dataTransfer?.setData('text/uri-list', location.origin + devpath(`/api/fs/get?path=${encodeURIComponent(track.path)}&download=1`));
+				}}
 				onclick={() => (m.selected = track.path)}
 				ondblclick={() => m.play(track)}
 			>

@@ -77,3 +77,29 @@ func TestUsableAddrsIncludesIPv6(t *testing.T) {
 		t.Fatal("no addresses must be [], not null")
 	}
 }
+
+// A machine reached over link-local IPv6 only is connected: its hardware
+// interface is listed with that address; a virtual one with nothing else is not.
+func TestConnectedIfacesLinkLocalOnly(t *testing.T) {
+	sys := t.TempDir()
+	writeFile(t, filepath.Join(sys, "eth0", "device", "uevent"), "")
+	writeFile(t, filepath.Join(sys, "wlan0", "device", "uevent"), "")
+	writeFile(t, filepath.Join(sys, "wlan0", "wireless", "x"), "")
+	ip := net.ParseIP
+	got := connectedIfaces([]ifaceInfo{
+		{name: "eth0", running: true, ips: []net.IP{ip("fe80::1")}},
+		{name: "veth12", running: true, ips: []net.IP{ip("fe80::2")}},
+		{name: "wlan0", running: false, ips: []net.IP{ip("fe80::3")}},
+		{name: "wg0", running: true, ips: []net.IP{ip("10.0.0.2"), ip("fe80::4")}},
+	}, sys)
+	want := []netIface{
+		{Name: "eth0", Addrs: []string{"fe80::1%eth0"}, LinkLocalOnly: true},
+		{Name: "wg0", Addrs: []string{"10.0.0.2", "fe80::4%wg0"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ifaces = %+v, want %+v", got, want)
+	}
+	if got := connectedIfaces(nil, sys); got == nil {
+		t.Fatal("no interfaces must be [], not null")
+	}
+}

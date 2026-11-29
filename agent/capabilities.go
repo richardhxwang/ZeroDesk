@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"os"
 	"os/exec"
 	"runtime"
 	"sync"
@@ -16,11 +17,14 @@ var version = "dev"
 // UI shows only the windows that can work here instead of guessing from the
 // keyboard name or a missing battery.
 type capabilitiesInfo struct {
-	Platform     string          `json:"platform"`
-	OSFamily     string          `json:"os_family"`
-	Arch         string          `json:"arch"`
-	AgentVersion string          `json:"agent_version"`
-	Edition      string          `json:"edition"`
+	Platform     string `json:"platform"`
+	OSFamily     string `json:"os_family"`
+	Arch         string `json:"arch"`
+	AgentVersion string `json:"agent_version"`
+	Edition      string `json:"edition"`
+	StoreKind    string `json:"store_kind"`
+	// StartCommand starts ZeroDesk again after Shut Down, on a computer without a launcher
+	StartCommand string          `json:"start_command,omitempty"`
 	Capabilities map[string]bool `json:"capabilities"`
 	FS           fsCapabilities  `json:"fs"`
 }
@@ -44,6 +48,8 @@ func (s *server) capabilities() capabilitiesInfo {
 		Arch:         runtime.GOARCH,
 		AgentVersion: version,
 		Edition:      edition,
+		StoreKind:    storeKind(),
+		StartCommand: startCommand(),
 		Capabilities: map[string]bool{
 			// the CardputerZero's own LCD, mirrored and controlled from the browser
 			"device_screen": cp0,
@@ -60,6 +66,13 @@ func (s *server) capabilities() capabilitiesInfo {
 			"linux_desktop": cp0 || linuxDesktopAvailable(),
 			// the CardputerZero Store installs arm64 packages built for the device
 			"store": cp0,
+			// .deb files open in the Installer (dpkg and apt, debinfo.go)
+			"deb_packages": debPackagesSupported(),
+			// the App Store window: the CardputerZero Store there, Flathub on a
+			// generic machine Flathub builds for (store_kind says which)
+			"app_store": cp0 || flathubArch() != "",
+			// the flatpak command Flathub apps are installed with (flathub_cli.go)
+			"flatpak": !cp0 && onPath("flatpak"),
 			// Voice Memos records from this machine's sound card (recorder.go)
 			"microphone": cp0 || micErr == nil,
 			// the Zagent window talks to Zagent's own tools and web page (zagent.go)
@@ -67,6 +80,26 @@ func (s *server) capabilities() capabilitiesInfo {
 		},
 		FS: fsCapabilities{PosixMode: true, Symlink: true, Trash: true, CaseSensitive: true, MaxName: 255},
 	}
+}
+
+// startCommand is how the service is started from a terminal: OpenRC on
+// Alpine, systemd elsewhere; the CardputerZero starts it from its launcher.
+func startCommand() string {
+	if isCP0() {
+		return ""
+	}
+	if _, err := os.Stat("/run/openrc"); err == nil {
+		return "sudo rc-service zerodesk start"
+	}
+	return "sudo systemctl start zerodesk"
+}
+
+// storeKind is the App Store this machine has: "cp0" or "flathub".
+func storeKind() string {
+	if isCP0() {
+		return "cp0"
+	}
+	return "flathub"
 }
 
 func (s *server) handleCapabilities(w http.ResponseWriter, r *http.Request) {

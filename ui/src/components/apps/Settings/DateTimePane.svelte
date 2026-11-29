@@ -7,6 +7,9 @@
 	// Settings › Date & Time
 	// shown once the settings are in (Settings.svelte waits for them)
 	const s = $derived(sx.s as DeviceSettings);
+	// null: a machine without timedated where no time service could be found;
+	// neither "off" nor a reason to offer setting the clock by hand
+	const ntp_unknown = $derived(s.time.ntp === null);
 
 	function local_input(iso: string) {
 		const d = new Date(iso);
@@ -25,11 +28,15 @@
 	<div class="card">
 		<div class="row">
 			<span class="grow">{t('settings.auto_time')}{#if s.time.ntp && s.time.synced}<small class="muted">{t('settings.synced')}</small>{/if}</span>
-			<Toggle on={!!s.time.ntp} label={t('settings.auto_time')} onchange={(v) => set_setting('ntp', v)} disabled={sx.busy === 'ntp' || s.time.can_ntp === false} />
+			{#if ntp_unknown}
+				<span class="value">—</span>
+			{:else}
+				<Toggle on={!!s.time.ntp} label={t('settings.auto_time')} onchange={(v) => set_setting('ntp', v)} disabled={sx.busy === 'ntp' || s.time.can_ntp === false} />
+			{/if}
 		</div>
 		<div class="row">
 			<span class="grow">{t('settings.datetime')}</span>
-			{#if s.time.ntp}
+			{#if s.time.ntp || ntp_unknown}
 				<span class="value">{new Date(s.time.now).toLocaleString(locale_of())}</span>
 			{:else}
 				<input class="field" type="datetime-local" bind:value={manual} />

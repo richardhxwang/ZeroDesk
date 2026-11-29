@@ -19,7 +19,7 @@
 </script>
 
 <script lang="ts">
-	import { peer_app, web_apps, type AppID } from '🍎/state/apps.svelte.ts';
+	import { peer_app, peer_windows, web_apps, type AppID } from '🍎/state/apps.svelte.ts';
 	import { OFFICIAL_ART } from './DeviceIcon.svelte';
 	import { icon_url } from '🍎/lib/icons.svelte.ts';
 	import { ICON_TILE } from '🍎/lib/icon-shape.ts';
@@ -37,9 +37,14 @@
 	const HAS_CARDPUTER_ART = true;
 	const mode = $derived(icon_look());
 	// web-app windows: the redesigned art of the device app they replace, else the manifest icon
-	const web_device = $derived(id.startsWith('web:') ? web_apps[id.slice(4)]?.device_app : undefined);
+	// another device's app: what that device said (its manifest and icon), never this one's app of the same id
+	const peer = $derived(peer_app(window_id) !== undefined && (id.startsWith('web:') || id.startsWith('dev:')) ? peer_windows[window_id] : undefined);
+	const peer_official = $derived(peer ? (peer.meta?.device_app ?? (id.startsWith('dev:') ? id.slice(4) : undefined)) : undefined);
+	const web_device = $derived(peer ? peer_official : id.startsWith('web:') ? web_apps[id.slice(4)]?.device_app : undefined);
 	const src = $derived(
-		web_device && OFFICIAL_ART.has(web_device)
+		peer && !(web_device && OFFICIAL_ART.has(web_device))
+			? peer.icon
+			: web_device && OFFICIAL_ART.has(web_device)
 			? icon_url(`off-${web_device}-${mode === 'dark' ? 'dark' : 'light'}`)
 			: id.startsWith('web:')
 				? devpath(`/api/webapps/${encodeURIComponent(id.slice(4))}/icon?scheme=${mode === 'dark' ? 'dark' : 'light'}`)
@@ -99,7 +104,7 @@
 			</linearGradient>
 		</defs>
 		<g filter="url(#{uid}-tile)">
-			<image href={src} x={T0} y={T0} width={TS} height={TS} preserveAspectRatio="xMidYMid slice" clip-path="url(#{uid}-clip)" />
+			{#if src}<image href={src} x={T0} y={T0} width={TS} height={TS} preserveAspectRatio="xMidYMid slice" clip-path="url(#{uid}-clip)" />{/if}
 		</g>
 		<path d={ICON_TILE} fill="none" stroke="url(#{uid}-rim)" stroke-width="1.1" />
 	</svg>

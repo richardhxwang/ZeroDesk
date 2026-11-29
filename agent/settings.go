@@ -253,10 +253,24 @@ func handleSettingsGet(w http.ResponseWriter, _ *http.Request) {
 		// the switch is the time sync service itself (see handleSettingsSet "ntp")
 		t["ntp"] = len(state) > 0 && strings.TrimSpace(state[0]) == "active"
 		t["can_ntp"] = true
-	} else {
+	} else if tv["NTP"] != "" {
 		// any NTP client timedated manages (systemd-timesyncd, chronyd, ntpd)
 		t["ntp"] = tv["NTP"] == "yes"
 		t["can_ntp"] = tv["CanNTP"] == "yes"
+	} else {
+		// no timedated (Alpine and other OpenRC systems, containers): a running
+		// NTP daemon means on; otherwise the state is unknown (null), not off,
+		// and the switch cannot change it
+		t["can_ntp"] = false
+		t["ntp"] = nil
+		if d := runningTimeDaemon(timeProcRoot); d != "" {
+			t["ntp"], t["ntp_service"] = true, d
+		}
+		if _, ok := t["timezone"]; !ok {
+			if z := localZone("/etc/localtime", "/etc/timezone"); z != "" {
+				t["timezone"] = z
+			}
+		}
 	}
 	adb := len(state) > 1 && strings.TrimSpace(state[1]) == "active"
 	host, _ := os.Hostname()
@@ -412,6 +426,45 @@ func timedatectlValues(out string) map[string]string {
 		}
 	}
 	return m
+}
+
+// timeProcRoot is /proc except in tests.
+var timeProcRoot = "/proc"
+
+// timeDaemons are the network time clients looked for when timedated does
+// not answer, by process name (comm, at most 15 characters).
+var timeDaemons = []string{"chronyd", "ntpd", "openntpd", "systemd-timesyn", "ntpdate"}
+
+// runningTimeDaemon returns the name of a running network time client, of
+// any user, or "".
+func runningTimeDaemon(procRoot string) string {
+	ents, _ := os.ReadDir(procRoot)
+	running := map[string]bool{}
+	for _, e := range ents {
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		if b, err := os.ReadFile(filepath.Join(procRoot, e.Name(), "comm")); err == nil {
+			running[strings.TrimSpace(string(b))] = true
+		}
+	}
+	for _, d := range timeDaemons {
+		if running[d] {
+			return d
+		}
+	}
+	return ""
+}
+
+// localZone names the time zone without timedated: the zoneinfo link
+// /etc/localtime points to, else /etc/timezone.
+func localZone(localtime, timezone string) string {
+	if l, err := os.Readlink(localtime); err == nil {
+		if _, z, ok := strings.Cut(l, "zoneinfo/"); ok && z != "" {
+			return z
+		}
+	}
+	return readTrim(timezone)
 }
 
 var errNoNTP = errors.New("this machine has no time sync service that timedatectl can switch")

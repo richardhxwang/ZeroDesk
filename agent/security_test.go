@@ -344,15 +344,16 @@ func TestActiveFilesDownload(t *testing.T) {
 	}
 }
 
-// The browser that asked last gets a new code at once after a reload or an
-// expired code; another browser at the same address still waits, and so
-// does the same browser once its request was denied on the device.
-func TestPairOwnerRenewsWithoutCooldown(t *testing.T) {
+// A sign-in page left open asks for a new code each time its code expires.
+// That new code waits for the cooldown and counts against the attempt limit
+// like anyone else's, so an idle tab cannot keep the device's prompt to
+// itself and another computer gets its turn in between.
+func TestPairExpiredCodeWaitsItsTurn(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	s := newTestServer(t)
-	start := func(cookie string) (int, string) {
+	start := func(ip, cookie string) (int, string) {
 		r := httptest.NewRequest("POST", "/api/pair/start", strings.NewReader(`{}`))
-		r.RemoteAddr = "192.168.1.10:5000"
+		r.RemoteAddr = ip + ":5000"
 		if cookie != "" {
 			r.AddCookie(&http.Cookie{Name: pairOwnerCookie, Value: cookie})
 		}
@@ -368,36 +369,52 @@ func TestPairOwnerRenewsWithoutCooldown(t *testing.T) {
 		}
 		return w.Code, ""
 	}
-	end := func(denied bool) { // the prompt left the screen
+	expire := func() { // the code ran out; the prompt left the screen
 		s.pair.mu.Lock()
 		if s.pair.cancel != nil {
 			s.pair.cancel()
 		}
-		s.pair.id, s.pair.cancel, s.pair.denied = "", nil, denied
+		s.pair.id, s.pair.cancel = "", nil
 		s.pair.mu.Unlock()
 	}
-	code, mine := start("")
+	pairLock.Lock() // prompts wait here, so only handlePairStart moves the clocks
+	defer pairLock.Unlock()
+	const idle, other = "192.168.1.10", "192.168.1.11"
+	code, mine := start(idle, "")
 	if code != http.StatusOK || mine == "" {
 		t.Fatalf("first request: %d, cookie %q", code, mine)
 	}
-	end(false)               // reload (cancel) or expiry
-	for i := 0; i < 8; i++ { // more than the attempt limit
-		if code, _ := start(mine); code != http.StatusOK {
-			t.Fatalf("renewal %d by the same browser: %d", i, code)
+	expire()
+	if code, _ := start(idle, mine); code != http.StatusTooManyRequests {
+		t.Fatalf("the idle page took the device again at once: %d", code)
+	}
+	if code, _ := start(other, ""); code != http.StatusOK {
+		t.Fatalf("another computer did not get its turn: %d", code)
+	}
+	expire()
+	// past the cooldown each new code still counts against the limit
+	// (newTestServer allows 3 a minute per address)
+	for i := 0; ; i++ {
+		s.pair.mu.Lock()
+		s.pair.lastPrompt[idle] = time.Now().Add(-pairCooldown)
+		s.pair.mu.Unlock()
+		code, _ := start(idle, mine)
+		if code == http.StatusTooManyRequests {
+			if i != 2 {
+				t.Fatalf("limited after %d more codes, want 2", i)
+			}
+			break
 		}
-		end(false)
+		if code != http.StatusOK || i > 2 {
+			t.Fatalf("code %d for the idle page: %d", i, code)
+		}
+		expire()
 	}
-	if code, _ := start(""); code != http.StatusTooManyRequests {
-		t.Fatalf("another browser at the same address skipped the cooldown: %d", code)
-	}
-	if code, _ := start(strings.Repeat("ab", 16)); code != http.StatusTooManyRequests {
-		t.Fatalf("a made-up pairing cookie skipped the cooldown: %d", code)
-	}
-	// denied on the device: the same browser waits like anyone else
+	// denied on the device: asking again waits too
 	s.pair.mu.Lock()
 	s.pair.owner, s.pair.denied = mine, true
 	s.pair.mu.Unlock()
-	if code, _ := start(mine); code != http.StatusTooManyRequests {
+	if code, _ := start(idle, mine); code != http.StatusTooManyRequests {
 		t.Fatalf("a denied browser asked again at once: %d", code)
 	}
 }

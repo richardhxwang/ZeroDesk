@@ -1,14 +1,18 @@
+import { api, post } from '🍎/lib/api.ts';
 import { devpath } from '🍎/lib/base.ts';
-import { api_error, ApiError } from '🍎/lib/api.ts';
 import { install_progress } from '🍎/lib/install_progress.ts';
 import { revalidate } from '🍎/lib/swr.svelte.ts';
 import { as_admin, Cancelled } from '🍎/state/admin.svelte.ts';
 import { data } from '🍎/state/app_preload.ts';
+import { caps } from '🍎/state/capabilities.svelte.ts';
 import { t } from '🍎/state/i18n.svelte.ts';
 import { notify } from '🍎/state/notifications.svelte.ts';
 
-// The App Store's catalogue and running downloads, kept outside the window
-// so closing it does not lose an install in progress.
+// The App Store's catalogue and installs. Installs are jobs of the device
+// (agent/storejobs.go): the device runs them on its own, one at a time, and
+// this page only hands them over and watches them. Closing the window, or a
+// connected device's window going away, does not stop them; the window shows
+// their progress again when it opens.
 
 export type StoreApp = {
 	id: string;
@@ -31,107 +35,135 @@ export type StoreApp = {
 	installed?: string;
 	update?: boolean;
 	desktop_id?: string;
+	/** Flathub only */
+	homepage?: string;
+	installed_size?: number;
+	runtime?: string;
+	verified?: boolean;
 };
 
-/** queued: waiting its turn (one install at a time); auth: asking for the password */
-export type StoreTask = { pct: number; phase: 'queued' | 'auth' | 'waiting' | 'progress' };
+export type StoreAction = 'install' | 'update' | 'uninstall';
+
+/** queued: waiting its turn; auth: asking for the password; waiting: started, no progress yet */
+export type StoreTask = { pct: number; phase: 'queued' | 'auth' | 'waiting' | 'progress'; action: StoreAction; step?: string; job?: string; name?: string; icon?: string };
+
+type Job = {
+	id: string;
+	app: string;
+	action: StoreAction;
+	name: string;
+	icon?: string;
+	state: 'queued' | 'running' | 'done' | 'failed';
+	pct: number;
+	step?: string;
+	error?: string;
+	log?: string;
+};
+
+/** Which store this device has (agent/capabilities.go store_kind). */
+export const store_kind = (): 'cp0' | 'flathub' => (caps.store_kind === 'flathub' || (!caps.store_kind && caps.platform === 'generic') ? 'flathub' : 'cp0');
 
 export const store_state = $state({
 	loaded: false,
 	apps: [] as StoreApp[],
 	tasks: {} as Record<string, StoreTask>,
 	/** an install that failed, shown as an alert by the App Store window */
-	alert: null as { title: string; message: string } | null,
+	alert: null as { title: string; message: string; job?: string } | null,
 });
 
-// The Zero installs one package at a time (dpkg holds a system-wide lock), so
-// the App Store queues the rest, like the Mac App Store's "Waiting". The queue
-// lives here, outside the window, so closing the window does not stop it.
+/** apps asking for the password, before the device has the job */
+const asking = new Set<string>();
+/** what this page last saw of each job */
+const seen = new Map<string, Job['state']>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+let polling = false;
 
-type Job = { app: StoreApp; name: string };
-const queue: Job[] = [];
-/** apps cancelled while waiting for another device's install to finish */
-const cancelled = new Set<string>();
-let draining = false;
+const busy = () => Object.keys(store_state.tasks).length > 0;
 
-/** Get or update an app: start now, or wait for the ones before it. */
-export function enqueue(app: StoreApp, name: string) {
-	if (store_state.tasks[app.id]) return;
-	store_state.tasks[app.id] = { pct: 0, phase: 'queued' };
-	queue.push({ app, name });
-	void drain();
-}
-
-/** Take a waiting app out of the queue (one that has started cannot be stopped). */
-export function cancel_queued(id: string) {
-	if (store_state.tasks[id]?.phase !== 'queued') return;
-	const i = queue.findIndex((j) => j.app.id === id);
-	if (i >= 0) queue.splice(i, 1);
-	else cancelled.add(id); // its turn came but the Zero is busy: stop retrying
-	delete store_state.tasks[id];
-}
-
-async function drain() {
-	if (draining) return;
-	draining = true;
-	try {
-		for (let job = queue.shift(); job; job = queue.shift()) await install(job);
-	} finally {
-		draining = false;
-	}
-}
-
-const BUSY = 409; // another install on the Zero, e.g. from another browser
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-async function install({ app: a, name }: Job) {
-	const set = (t: StoreTask) => (store_state.tasks[a.id] = t);
-	try {
-		let res: Response | null = null;
-		while (!res) {
-			try {
-				res = await as_admin(
-					async (password) => {
-						set({ pct: 0, phase: password ? 'waiting' : 'auth' });
-						const r = await fetch(devpath('/api/store/install'), {
-							method: 'POST',
-							headers: { 'Content-Type': 'application/json' },
-							body: JSON.stringify({ id: a.id, password }),
-						});
-						if (!r.ok) throw await api_error(r);
-						set({ pct: 0, phase: 'waiting' });
-						return r;
-					},
-					{ title: t('admin.install_title'), action: t('admin.install_ok'), app: { name, icon: a.icon }, source: 'App Store', short: t(a.update ? 'store.update' : 'phone.install') },
-				);
-			} catch (e) {
-				// busy elsewhere: keep waiting (unless the user cancelled meanwhile)
-				if (!(e instanceof ApiError && e.status === BUSY)) throw e;
-				set({ pct: 0, phase: 'queued' });
-				await sleep(3000);
-				if (cancelled.delete(a.id)) throw new Cancelled('cancelled');
+function apply(jobs: Job[]) {
+	const tasks: Record<string, StoreTask> = {};
+	for (const id of asking) if (store_state.tasks[id]) tasks[id] = store_state.tasks[id];
+	let changed = false;
+	for (const j of jobs) {
+		const before = seen.get(j.id);
+		seen.set(j.id, j.state);
+		const who = { name: j.name, icon: j.icon && devpath(j.icon) };
+		if (j.state === 'queued') tasks[j.app] = { pct: 0, phase: 'queued', action: j.action, job: j.id, ...who };
+		else if (j.state === 'running') {
+			const p = store_kind() === 'cp0' ? install_progress(j.log ?? '', true) : j.pct >= 0 ? j.pct : null;
+			tasks[j.app] = { pct: p ?? 0, phase: p === null ? 'waiting' : 'progress', action: j.action, step: j.step, job: j.id, ...who };
+		} else if (before !== j.state) {
+			changed = true;
+			if (j.state === 'done' && before) {
+				const key = j.action === 'uninstall' ? 'store.uninstalled_note' : j.action === 'update' ? 'store.updated_note' : 'store.installed_note';
+				notify('appstore', j.name, t(key, { name: j.name }));
+			}
+			if (j.state === 'failed' && !store_state.alert) {
+				const key = j.action === 'uninstall' ? 'store.uninstall_failed_title' : 'store.failed_title';
+				store_state.alert = { title: t(key, { name: j.name }), message: j.error || t('store.failed'), job: j.id };
 			}
 		}
-		const reader = res.body!.getReader();
-		const dec = new TextDecoder();
-		let log = '';
-		for (;;) {
-			const { value, done } = await reader.read();
-			if (done) break;
-			log += dec.decode(value, { stream: true });
-			const p = install_progress(log, true);
-			set({ pct: p ?? 0, phase: p === null ? 'waiting' : 'progress' });
-		}
-		const exit = /\[exit\] (.*)\s*$/.exec(log.trim())?.[1];
-		if (exit !== '0') throw new Error(exit || t('store.failed'));
-		notify('appstore', name, t('store.installed_note', { name }));
+	}
+	store_state.tasks = tasks;
+	if (changed) {
 		revalidate('apps', data.apps).catch(() => {});
 		window.dispatchEvent(new Event('zerodesk-apps-changed'));
-	} catch (e) {
-		if (!(e instanceof Cancelled)) store_state.alert = { title: t('store.failed_title', { name }), message: (e as Error).message };
-	} finally {
-		cancelled.delete(a.id);
-		delete store_state.tasks[a.id];
 		window.dispatchEvent(new Event('zerodesk-store-changed'));
 	}
+}
+
+/** Read the device's jobs now, and keep reading while any is waiting or running. */
+export async function watch_jobs() {
+	clearTimeout(timer);
+	if (polling) return;
+	polling = true;
+	try {
+		const r = await api<{ jobs: Job[] }>('/api/store/jobs');
+		apply(r.jobs ?? []);
+	} catch {
+		/* the device is unreachable for a moment: try again */
+	} finally {
+		polling = false;
+	}
+	if (busy()) timer = setTimeout(watch_jobs, 1000);
+}
+
+/** The alert of a failed job was read: the device can forget the job. */
+export function dismiss_alert() {
+	const job = store_state.alert?.job;
+	store_state.alert = null;
+	if (job) api(`/api/store/jobs/${job}`, { method: 'DELETE' }).catch(() => {});
+}
+
+/** Get, update or uninstall an app: the device does it now or after the ones before it. */
+export async function enqueue(app: StoreApp, name: string, action: StoreAction = app.update ? 'update' : 'install') {
+	if (store_state.tasks[app.id]) return;
+	asking.add(app.id);
+	store_state.tasks[app.id] = { pct: 0, phase: 'auth', action, name, icon: app.icon };
+	try {
+		await as_admin(
+			async (password) => {
+				await post('/api/store/jobs', { action, id: app.id, name, icon: app.icon, password });
+			},
+			{ title: t('admin.install_title'), action: t('admin.install_ok'), app: { name, icon: app.icon }, source: 'App Store', short: t(action === 'update' ? 'store.update' : 'phone.install') },
+		);
+	} catch (e) {
+		if (!(e instanceof Cancelled)) store_state.alert = { title: t('store.failed_title', { name }), message: (e as Error).message };
+		delete store_state.tasks[app.id];
+		return;
+	} finally {
+		asking.delete(app.id);
+	}
+	store_state.tasks[app.id] = { pct: 0, phase: 'waiting', action, name, icon: app.icon };
+	void watch_jobs();
+}
+
+/** Take a waiting app out of the device's queue (one that has started cannot be stopped). */
+export function cancel_queued(id: string) {
+	const task = store_state.tasks[id];
+	if (task?.phase !== 'queued' || !task.job) return;
+	delete store_state.tasks[id];
+	api(`/api/store/jobs/${task.job}`, { method: 'DELETE' })
+		.catch(() => {})
+		.finally(() => void watch_jobs());
 }

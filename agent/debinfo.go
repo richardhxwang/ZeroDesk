@@ -145,7 +145,21 @@ func installedVersion(ctx context.Context, pkg string) string {
 	return version
 }
 
+// debPackagesSupported reports whether this machine installs .deb files:
+// dpkg reads them and apt resolves what they depend on. Fedora, Arch or
+// Alpine have neither, and the Installer must say so before it asks for a
+// password. The CardputerZero (Debian) always does.
+func debPackagesSupported() bool {
+	return isCP0() || (onPath("dpkg-deb") && onPath("dpkg") && onPath("apt-get"))
+}
+
+var errNoDebSupport = "this machine does not install .deb packages (it has no dpkg and apt)"
+
 func debPath(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if !debPackagesSupported() {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": errNoDebSupport})
+		return "", false
+	}
 	p, err := cleanPath(r.URL.Query().Get("path"))
 	if err != nil || !strings.HasSuffix(p, ".deb") {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path must be an absolute .deb file"})

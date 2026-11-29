@@ -3,11 +3,12 @@ import { api, post } from '🍎/lib/api.ts';
 import { available, caps } from '🍎/state/capabilities.svelte.ts';
 import { notify } from '🍎/state/notifications.svelte.ts';
 import { here, peer_of, several } from '🍎/state/devices.svelte.ts';
-import { EMBED } from '🍎/lib/base.ts';
+import { devpath, EMBED, tell_host } from '🍎/lib/base.ts';
+import { device_icons } from '🍎/lib/icons.svelte.ts';
 import { create_app_config, type AppConfig } from '🍎/helpers/create-app-config.ts';
 import { t } from '🍎/state/i18n.svelte.ts';
 import { launchpad, pinned } from '🍎/state/launchpad.svelte.ts';
-import { preferences } from '🍎/state/preferences.svelte.ts';
+import { icon_look, preferences } from '🍎/state/preferences.svelte.ts';
 
 /** Built-in windows (Cardputer, Finder, …). */
 export type BuiltinID = keyof typeof apps_config;
@@ -16,7 +17,8 @@ export type BuiltinID = keyof typeof apps_config;
 export type AppID = string;
 
 export const builtin_ids = Object.keys(apps_config) as BuiltinID[];
-const record = <T>(v: T) => Object.fromEntries(builtin_ids.map((id) => [id, v])) as Record<AppID, T>;
+const record = <T>(v: T) =>
+	Object.fromEntries(builtin_ids.map((id) => [id, v])) as Record<AppID, T>;
 
 /** Device apps currently open as their own window on the computer. */
 export type DeviceWindow = { app: string; name: string };
@@ -27,7 +29,23 @@ export const is_device_window = (id: AppID) => id.startsWith('dev:');
 /** Windows of another device on this desktop: peer:<device id>:<window id there>.
  * The window loads that device's own ZeroDesk under /d/<device id>/ (agent/peers.go). */
 /** pane: the Settings pane to open at */
-export type PeerWindow = { peer: string; app: AppID; name?: string; pane?: string };
+/** How another device's own app window is laid out, as that device knows it (its manifest). */
+export type WindowMeta = {
+	width: number;
+	height: number;
+	min_width: number;
+	min_height: number;
+	resizable: boolean;
+	device_app?: string;
+};
+export type PeerWindow = {
+	peer: string;
+	app: AppID;
+	name?: string;
+	pane?: string;
+	meta?: WindowMeta;
+	icon?: string;
+};
 export const peer_windows = $state<Record<string, PeerWindow>>({});
 export const is_peer_window = (id: AppID) => id.startsWith('peer:');
 export const peer_window_id = (peer: string, app: AppID) => `peer:${peer}:${app}`;
@@ -58,24 +76,31 @@ export const web_apps = $state<Record<string, WebAppInfo>>({});
 export const web_windows = $state<Record<string, { title?: string }>>({});
 export const is_web_window = (id: AppID) => id.startsWith('web:');
 
-let web_loading: Promise<void> | null = null;
-export function load_web_apps(force = false): Promise<void> {
+let web_loading: Promise<boolean> | null = null;
+/** Reads the device's web apps; resolves to whether the list is known (a failure is retried on the next call). */
+export function load_web_apps(force = false): Promise<boolean> {
 	if (web_loading && !force) return web_loading;
 	web_loading = api<WebAppInfo[]>('/api/webapps')
 		.then((list) => {
 			for (const k of Object.keys(web_apps)) if (!list.some((a) => a.id === k)) delete web_apps[k];
 			for (const a of list) web_apps[a.id] = a;
+			return true;
 		})
 		.catch(() => {
 			web_loading = null;
+			return false;
 		});
 	return web_loading;
 }
 
-export const web_for_device = (device_id: string) => Object.values(web_apps).find((a) => a.device_app === device_id);
+export const web_for_device = (device_id: string) =>
+	Object.values(web_apps).find((a) => a.device_app === device_id);
 
 /** Window operations an embedded page may ask for (move by drag, resize, zoom). */
-export const window_controls: Record<AppID, { move_by(dx: number, dy: number): void; resize(w: number, h: number): void; zoom(): void }> = {};
+export const window_controls: Record<
+	AppID,
+	{ move_by(dx: number, dy: number): void; resize(w: number, h: number): void; zoom(): void }
+> = {};
 
 const device_config = create_app_config({
 	title: 'app.device',
@@ -85,9 +110,19 @@ const device_config = create_app_config({
 	min_height: 340,
 });
 
-export function config_of(id: AppID): Required<Pick<AppConfig, 'resizable' | 'expandable' | 'width' | 'height' | 'min_width' | 'min_height'>> & AppConfig {
+export function config_of(
+	id: AppID,
+): Required<
+	Pick<AppConfig, 'resizable' | 'expandable' | 'width' | 'height' | 'min_width' | 'min_height'>
+> &
+	AppConfig {
 	const inner = peer_app(id);
-	if (inner !== undefined) return config_of(inner);
+	if (inner !== undefined) {
+		// another device's own app: the layout it sent; its id may mean another app here
+		const m = peer_windows[id]?.meta;
+		if (m) return create_app_config({ title: 'app.device', ...m, expandable: m.resizable });
+		return is_web_window(inner) || is_device_window(inner) ? device_config : config_of(inner);
+	}
 	if (is_web_window(id)) {
 		const a = web_apps[id.slice(4)];
 		if (a) {
@@ -110,7 +145,9 @@ export function title_of(id: AppID): string {
 	if (inner !== undefined) {
 		const w = peer_windows[id];
 		const peer = peer_of(w?.peer ?? id.split(':')[1]);
-		const own = w?.name || (inner.startsWith('dev:') || inner.startsWith('web:') ? '' : t(config_of(inner).title));
+		const own =
+			w?.name ||
+			(inner.startsWith('dev:') || inner.startsWith('web:') ? '' : t(config_of(inner).title));
 		return peer ? `${own} — ${peer.name}` : own;
 	}
 	// with several devices on the desktop every window names its device, this one's too
@@ -141,7 +178,7 @@ export const native_of: Record<string, BuiltinID> = {
  * On a generic Linux machine there is no LCD to copy: the app opens in that machine's own desktop. */
 export function open_device_app(app: { id: string; name: string }) {
 	if (is_web_window(app.id)) return open_web_app(app.id.slice(4));
-	if (caps.loaded && !caps.has.virtual_screen) {
+	if (opens_elsewhere()) {
 		post('/api/apps/open', { id: app.id })
 			.then(() => available('linux_desktop') && open_app('desktop'))
 			.catch((e: Error) => notify('finder', app.name, e.message));
@@ -149,12 +186,21 @@ export function open_device_app(app: { id: string; name: string }) {
 	}
 	const native = native_of[app.id];
 	if (native) return open_app(native);
-	const web = web_for_device(app.id);
-	if (web) return open_web_app(web.id);
-	const wid = `dev:${app.id}`;
-	device_windows[wid] = { app: app.id, name: app.name };
-	open_app(wid);
+	// an app with a web UI opens that: the list must be known before choosing
+	load_web_apps()
+		.then((known) => known || load_web_apps())
+		.then((known) => {
+			// still unknown after a second try: the virtual screen, as an older device without web apps
+			const web = known ? web_for_device(app.id) : undefined;
+			if (web) return open_web_app(web.id);
+			const wid = `dev:${app.id}`;
+			device_windows[wid] = { app: app.id, name: app.name };
+			open_app(wid);
+		});
 }
+
+/** Whether a device app opens on that machine's own screen rather than in a window here. */
+export const opens_elsewhere = () => caps.loaded && !caps.has.virtual_screen;
 
 /** Open an app's web UI in its own window. */
 export function open_web_app(id: string) {
@@ -198,6 +244,9 @@ export const settings_nav = $state({ pane: '' });
 
 /** Open Settings at one pane, e.g. 'terminal' from the Terminal's toolbar. */
 export function open_settings(pane: string) {
+	// in a window on another desktop these panes are that desktop's (Settings.svelte)
+	if (['devices', 'appearance', 'terminal'].includes(pane) && tell_host('host-settings', { pane }))
+		return;
 	settings_nav.pane = pane;
 	open_app('settings');
 }
@@ -218,7 +267,7 @@ export function closed_since(id: AppID): () => boolean {
 
 export function close_app(id: AppID) {
 	// the window shown inside another device's desktop: that desktop owns the frame
-	if (EMBED && id === EMBED && window.parent !== window) window.parent.postMessage({ zerodesk: 'close' }, '*');
+	if (id === EMBED) tell_host('close');
 	close_count[id] = (close_count[id] ?? 0) + 1;
 	apps.open[id] = false;
 	apps.minimized[id] = false;
@@ -254,7 +303,12 @@ export function minimize_app(id: AppID) {
 
 /** Every window id that can be open right now. */
 export function open_ids(): AppID[] {
-	return [...builtin_ids.filter((id) => id !== 'launchpad'), ...Object.keys(device_windows), ...Object.keys(web_windows), ...Object.keys(peer_windows)];
+	return [
+		...builtin_ids.filter((id) => id !== 'launchpad'),
+		...Object.keys(device_windows),
+		...Object.keys(web_windows),
+		...Object.keys(peer_windows),
+	];
 }
 
 /** Close the windows this machine cannot fill (the LCD window opens by default on a CardputerZero). */
@@ -268,20 +322,89 @@ export function apply_capabilities() {
 }
 
 /** Open a window of another device on this desktop. */
-export function open_peer_app(peer: string, app: AppID, name?: string, pane?: string) {
+export function open_peer_app(
+	peer: string,
+	app: AppID,
+	name?: string,
+	pane?: string,
+	meta?: WindowMeta,
+) {
 	const wid = peer_window_id(peer, app);
-	if (!peer_windows[wid]) peer_windows[wid] = { peer, app, name, pane };
+	if (!peer_windows[wid]) peer_windows[wid] = { peer, app, name, pane, meta };
+	else if (meta) peer_windows[wid].meta = meta;
 	open_app(wid);
 }
 
 /** In an embedded window: hand the request to the desktop around it. */
 function open_in_host(id: AppID): boolean {
 	if (window.parent === window) return false;
-	const name = is_device_window(id) ? device_windows[id]?.name : is_web_window(id) ? web_apps[id.slice(4)]?.name : undefined;
+	const web = is_web_window(id) ? web_apps[id.slice(4)] : undefined;
+	const name = is_device_window(id) ? device_windows[id]?.name : web?.name;
 	// Settings opened at one pane (the Terminal's Appearance button) keeps it
 	const pane = id === 'settings' ? settings_nav.pane || undefined : undefined;
 	settings_nav.pane = '';
-	// '*': this page has an opaque origin, and nothing in the message is secret
-	window.parent.postMessage({ zerodesk: 'open', window: id, name, pane }, '*');
+	// the desktop around knows only its own apps: this device's window layout goes along
+	const meta: WindowMeta | undefined = web && {
+		width: web.width,
+		height: web.height,
+		min_width: web.min_width,
+		min_height: web.min_height,
+		resizable: web.resizable,
+		device_app: web.device_app,
+	};
+	tell_host('open', { window: id, name, pane, meta });
+	// and this device's icon, once read (the desktop around cannot fetch it itself)
+	const src = web
+		? devpath(
+				`/api/webapps/${encodeURIComponent(web.id)}/icon?scheme=${icon_look() === 'dark' ? 'dark' : 'light'}`,
+			)
+		: is_device_window(id)
+			? device_icons[id.slice(4)]?.src
+			: undefined;
+	if (src) icon_data(src).then((icon) => icon && tell_host('icon', { window: id, icon }));
 	return true;
 }
+
+const ICON_MAX = 256 * 1024;
+const ICON_TYPE = /^data:image\/(png|webp|jpeg|gif);base64,[A-Za-z0-9+/=]+$/;
+
+/** An icon as a data: URL, for a desktop that cannot load this device's URLs. */
+async function icon_data(src: string): Promise<string | undefined> {
+	try {
+		const res = await fetch(src);
+		const blob = await res.blob();
+		if (!res.ok || blob.size > ICON_MAX) return undefined;
+		return await new Promise((done) => {
+			const r = new FileReader();
+			r.onload = () => done(typeof r.result === 'string' ? r.result : undefined);
+			r.onerror = () => done(undefined);
+			r.readAsDataURL(blob);
+		});
+	} catch {
+		return undefined;
+	}
+}
+
+const size_of = (v: unknown, lo: number) =>
+	typeof v === 'number' && Number.isFinite(v)
+		? Math.min(4000, Math.max(lo, Math.round(v)))
+		: undefined;
+
+/** What another device's page said about one of its windows, kept only if it is well formed. */
+export function clean_meta(v: unknown): WindowMeta | undefined {
+	if (!v || typeof v !== 'object') return undefined;
+	const m = v as Record<string, unknown>;
+	const width = size_of(m.width, 160),
+		height = size_of(m.height, 120);
+	if (width === undefined || height === undefined) return undefined;
+	const min_width = Math.min(width, size_of(m.min_width, 120) ?? 120),
+		min_height = Math.min(height, size_of(m.min_height, 90) ?? 90);
+	const device_app =
+		typeof m.device_app === 'string' && /^[\w.@+-]{1,120}$/.test(m.device_app)
+			? m.device_app
+			: undefined;
+	return { width, height, min_width, min_height, resizable: m.resizable === true, device_app };
+}
+
+export const clean_icon = (v: unknown) =>
+	typeof v === 'string' && v.length <= ICON_MAX * 1.4 && ICON_TYPE.test(v) ? v : undefined;

@@ -3,6 +3,7 @@
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import { power, confirm_power } from '🍎/state/power.svelte.ts';
 	import { preferences } from '🍎/state/preferences.svelte.ts';
+	import { caps } from '🍎/state/capabilities.svelte.ts';
 	import { fade } from 'svelte/transition';
 
 	// The confirmation for ZeroDesk menu › Restart… / Shut Down…, laid out
@@ -11,6 +12,9 @@
 	// with the S key picked out, in the device's words: it speaks Chinese or
 	// English.
 	const device_zh = $derived(preferences.lang === 'zh');
+	// a Linux computer has no launcher entry: the service is started again from a terminal
+	const generic = $derived(caps.platform === 'generic');
+	const START = $derived(caps.start_command || 'sudo systemctl start zerodesk');
 </script>
 
 {#snippet with_key(text: string)}
@@ -31,7 +35,10 @@
 		<div class="alert" role="alertdialog" aria-label={t(power.ask === 'restart' ? 'power.restart_title' : 'power.shutdown_title')}>
 			<AppIcon id="device" size={56} />
 			<b>{t(power.ask === 'restart' ? 'power.restart_title' : 'power.shutdown_title')}</b>
-			{#if power.ask === 'shutdown'}<p>{@render with_key(t('power.shutdown_body'))}</p>{/if}
+			{#if power.ask === 'shutdown'}
+				{#if generic}<p>{t('power.shutdown_body_generic')}<code>{START}</code></p>
+				{:else}<p>{@render with_key(t('power.shutdown_body'))}</p>{/if}
+			{/if}
 			{#if power.error}<p class="err">{power.error}</p>{/if}
 			<div class="alert-buttons">
 				<button class="alert-btn" disabled={power.busy} onclick={() => ((power.ask = null), (power.error = ''))}>{t('admin.cancel')}</button>
@@ -50,6 +57,9 @@
 			<b>{t('power.restarting')}</b>
 		{:else}
 			<b>{t('power.off')}</b>
+			{#if generic}
+				<p class="generic-start">{t('power.shutdown_body_generic')}<code>{START}</code></p>
+			{:else}
 			<div class="device" aria-hidden="true">
 				<div class="dev-head">
 					<span class="dev-name"><AppIcon id="device" size={20} />ZeroDesk</span>
@@ -68,11 +78,27 @@
 				<li><span class="n">1</span>{t('power.off_step1')}</li>
 				<li><span class="n">2</span><span>{@render with_key(t('power.off_step2'))}</span></li>
 			</ol>
+			{/if}
 		{/if}
 	</div>
 {/if}
 
 <style>
+	code {
+		display: block;
+		margin-top: 8px;
+		padding: 6px 10px;
+		border-radius: 6px;
+		background: hsla(0, 0%, 50%, 0.14);
+		font-size: 12px;
+		user-select: all;
+	}
+
+	.generic-start {
+		max-width: 340px;
+		text-align: center;
+	}
+
 	.alert-layer {
 		position: fixed;
 		inset: 0;

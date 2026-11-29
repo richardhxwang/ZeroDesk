@@ -1,0 +1,302 @@
+{
+ "hits": [
+  {
+   "name": "Sober",
+   "keywords": [
+    "roblox",
+    "vinegar",
+    "launcher"
+   ],
+   "localized_keywords": [
+    "launcher",
+    "roblox",
+    "vinegar"
+   ],
+   "summary": "Play, chat & explore on Roblox",
+   "description": "Not affiliated with Roblox. Research project, use at your own risk. Read the notice on our website\n      before using.\n      We ported Roblox to Linux because they wouldn't.\n      \n        Enjoy millions of experiences on Roblox, chat with friends, and explore!\n        Seamlessly run Roblox on Linux",
+   "id": "org_vinegarhq_Sober",
+   "type": "desktop-application",
+   "project_license": "LicenseRef-proprietary=https://sober.vinegarhq.org/notice.txt",
+   "is_free_license": false,
+   "app_id": "org.vinegarhq.Sober",
+   "icon": "https://dl.flathub.org/media/org/vinegarhq/Sober/c03b22f4ee6abe2a92b5ab30186843ca/icons/128x128/org.vinegarhq.Sober.png",
+   "main_categories": "game",
+   "sub_categories": [
+    "GNOME",
+    "GTK"
+   ],
+   "developer_name": "VinegarHQ & Sober contributors",
+   "verification_verified": true,
+   "verification_method": "website",
+   "verification_login_name": null,
+   "verification_login_provider": null,
+   "verification_login_is_organization": false,
+   "verification_website": "vinegarhq.org",
+   "verification_timestamp": "1743317849",
+   "runtime": "org.gnome.Platform/x86_64/51",
+   "updated_at": 1795714565,
+   "arches": [
+    "x86_64"
+   ],
+   "added_at": 1743316841,
+   "trending": -2.116626615052444,
+   "installs_last_month": 233411,
+   "favorites_count": 413,
+   "isMobileFriendly": false
+  },
+  {
+   "name": "Firefox",
+   "keywords": [
+    "Browser",
+    "Explorer",
+    "Internet"
+   ],
+   "localized_keywords": [
+    "Browser",
+    "Explorer",
+    "Internet"
+   ],
+   "summary": "Fast, Private & Safe Web Browser",
+   "description": "When it comes to your life online, you have a choice: accept the factory settings or put your privacy first. When you choose Firefox as your default browser, you’re choosing to protect your data while supporting an independent tech company. Firefox is also the only major browser backed by a non-prof",
+   "id": "org_mozilla_firefox",
+   "type": "desktop-application",
+   "project_license": "MPL-2.0",
+   "is_free_license": true,
+   "app_id": "org.mozilla.firefox",
+   "icon": "https://dl.flathub.org/media/icons/128x128/org.mozilla.firefox.png",
+   "main_categories": "network",
+   "sub_categories": [
+    "WebBrowser"
+   ],
+   "developer_name": "Mozilla",
+   "verification_verified": true,
+   "verification_method": "manual",
+   "verification_login_name": null,
+   "verification_login_provider": null,
+   "verification_login_is_organization": false,
+   "verification_website": null,
+   "verification_timestamp": "1675948428",
+   "runtime": "org.freedesktop.Platform/x86_64/25.08",
+   "updated_at": 1795529148,
+   "arches": [
+    "x86_64",
+    "aarch64"
+   ],
+   "added_at": 1689081703,
+   "trending": -0.5589290556742694,
+   "installs_last_month": 215544,
+   "favorites_count": 545,
+   "isMobileFriendly": false
+  },
+  {
+   "name": "Google Chrome",
+   "keywords": null,
+   "localized_keywords": null,
+   "summary": "The browser built to be yours",
+   "description": "Google Chrome is a browser that combines a minimal design with sophisticated technology to make\n      the web faster, safer, and easier.\n    ",
+   "id": "com_google_Chrome",
+   "type": "desktop-application",
+   "project_license": "LicenseRef-proprietary",
+   "is_free_license": false,
+   "app_id": "com.google.Chrome",
+   "icon": "https://dl.flathub.org/media/com/google/Chrome/7461438e484f2abc7555c89a7224d2e7/icons/128x128/com.google.Chrome.png",
+   "main_categories": "network",
+   "sub_categories": [
+    "WebBrowser"
+   ],
+   "developer_name": "Google",
+   "verification_verified": false,
+   "verification_method": "none",
+   "verification_login_name": null,
+   "verification_login_provider": null,
+   "verification_login_is_organization": null,
+   "verification_website": null,
+   "verification_timestamp": null,
+   "runtime": "org.freedesktop.Platform/x86_64/25.08",
+   "updated_at": 1795530421,
+   "arches": [
+    "x86_64",
+    "aarch64"
+   ],
+   "added_at": 1596138378,
+   "trending": -0.6090360066724915,
+   "installs_last_month": 175653,
+   "favorites_count": 301,
+   "isMobileFriendly": false
+  },
+  {
+   "name": "Discord",
+   "keywords": null,
+   "localized_keywords": null,
+   "summary": "Talk, play, hang out",
+   "description": "Discord is a free all in one messaging, voice, and video client thats available on your computer\n      and phone.\n      Whether you’re part of a school club, gaming group, worldwide art community, or just a handful\n      of friends that want to spend time together, Discord makes it easy to talk ever",
+   "id": "com_discordapp_Discord",
+   "type": "desktop-application",
+   "project_license": "LicenseRef-proprietary=https://discord.com/terms",
+   "is_free_license": false,
+   "app_id": "com.discordapp.Discord",
+   "icon": "https://dl.flathub.org/media/com/discordapp/Discord/e691035f7bbd54885d17d1debdec3948/icons/128x128/com.discordapp.Discord.png",
+   "main_categories": "network",
+   "sub_categories": [
+    "InstantMessaging"
+   ],
+   "developer_name": "Discord Inc.",
+   "verification_verified": true,
+   "verification_method": "website",
+   "verification_login_name": null,
+   "verification_login_provider": null,
+   "verification_login_is_organization": false,
+   "verification_website": "discordapp.com",
+   "verification_timestamp": "1698448427",
+   "runtime": "org.freedesktop.Platform/x86_64/26.08",
+   "updated_at": 1795537715,
+   "arches": [
+    "x86_64"
+   ],
+   "added_at": 1497772963,
+   "trending": -2.10374368174688,
+   "installs_last_month": 161361,
+   "favorites_count": 788,
+   "isMobileFriendly": false
+  },
+  {
+   "name": "Firefox",
+   "keywords": [
+    "Browser",
+    "Explorer",
+    "Internet"
+   ],
+   "localized_keywords": [
+    "Browser",
+    "Explorer",
+    "Internet"
+   ],
+   "summary": "Fast, Private & Safe Web Browser",
+   "description": "When it comes to your life online, you have a choice: accept the factory settings or put your privacy first. When you choose Firefox as your default browser, you’re choosing to protect your data while supporting an independent tech company. Firefox is also the only major browser backed by a non-prof",
+   "id": "org_mozilla_firefox",
+   "type": "desktop-application",
+   "project_license": "MPL-2.0",
+   "is_free_license": true,
+   "app_id": "org.example.ArmOnly",
+   "icon": "https://dl.flathub.org/media/icons/128x128/org.mozilla.firefox.png",
+   "main_categories": "network",
+   "sub_categories": [
+    "WebBrowser"
+   ],
+   "developer_name": "Mozilla",
+   "verification_verified": true,
+   "verification_method": "manual",
+   "verification_login_name": null,
+   "verification_login_provider": null,
+   "verification_login_is_organization": false,
+   "verification_website": null,
+   "verification_timestamp": "1675948428",
+   "runtime": "org.freedesktop.Platform/x86_64/25.08",
+   "updated_at": 1795529148,
+   "arches": [
+    "aarch64"
+   ],
+   "added_at": 1689081703,
+   "trending": -0.5589290556742694,
+   "installs_last_month": 215544,
+   "favorites_count": 545,
+   "isMobileFriendly": false
+  },
+  {
+   "name": "Firefox",
+   "keywords": [
+    "Browser",
+    "Explorer",
+    "Internet"
+   ],
+   "localized_keywords": [
+    "Browser",
+    "Explorer",
+    "Internet"
+   ],
+   "summary": "Fast, Private & Safe Web Browser",
+   "description": "When it comes to your life online, you have a choice: accept the factory settings or put your privacy first. When you choose Firefox as your default browser, you’re choosing to protect your data while supporting an independent tech company. Firefox is also the only major browser backed by a non-prof",
+   "id": "org_mozilla_firefox",
+   "type": "console-application",
+   "project_license": "MPL-2.0",
+   "is_free_license": true,
+   "app_id": "org.example.Tool",
+   "icon": "https://dl.flathub.org/media/icons/128x128/org.mozilla.firefox.png",
+   "main_categories": "network",
+   "sub_categories": [
+    "WebBrowser"
+   ],
+   "developer_name": "Mozilla",
+   "verification_verified": true,
+   "verification_method": "manual",
+   "verification_login_name": null,
+   "verification_login_provider": null,
+   "verification_login_is_organization": false,
+   "verification_website": null,
+   "verification_timestamp": "1675948428",
+   "runtime": "org.freedesktop.Platform/x86_64/25.08",
+   "updated_at": 1795529148,
+   "arches": [
+    "x86_64",
+    "aarch64"
+   ],
+   "added_at": 1689081703,
+   "trending": -0.5589290556742694,
+   "installs_last_month": 215544,
+   "favorites_count": 545,
+   "isMobileFriendly": false
+  },
+  {
+   "name": "Firefox",
+   "keywords": [
+    "Browser",
+    "Explorer",
+    "Internet"
+   ],
+   "localized_keywords": [
+    "Browser",
+    "Explorer",
+    "Internet"
+   ],
+   "summary": "Fast, Private & Safe Web Browser",
+   "description": "When it comes to your life online, you have a choice: accept the factory settings or put your privacy first. When you choose Firefox as your default browser, you’re choosing to protect your data while supporting an independent tech company. Firefox is also the only major browser backed by a non-prof",
+   "id": "org_mozilla_firefox",
+   "type": "desktop-application",
+   "project_license": "MPL-2.0",
+   "is_free_license": true,
+   "app_id": "--option.bad.id",
+   "icon": "https://dl.flathub.org/media/icons/128x128/org.mozilla.firefox.png",
+   "main_categories": "network",
+   "sub_categories": [
+    "WebBrowser"
+   ],
+   "developer_name": "Mozilla",
+   "verification_verified": true,
+   "verification_method": "manual",
+   "verification_login_name": null,
+   "verification_login_provider": null,
+   "verification_login_is_organization": false,
+   "verification_website": null,
+   "verification_timestamp": "1675948428",
+   "runtime": "org.freedesktop.Platform/x86_64/25.08",
+   "updated_at": 1795529148,
+   "arches": [
+    "x86_64",
+    "aarch64"
+   ],
+   "added_at": 1689081703,
+   "trending": -0.5589290556742694,
+   "installs_last_month": 215544,
+   "favorites_count": 545,
+   "isMobileFriendly": false
+  }
+ ],
+ "query": "",
+ "processingTimeMs": 1,
+ "hitsPerPage": 4,
+ "page": 1,
+ "totalPages": 852,
+ "totalHits": 3408,
+ "facetDistribution": null,
+ "facetStats": null
+}

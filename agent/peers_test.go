@@ -143,7 +143,7 @@ func TestPeerWindowProxiesWithTheDevicesToken(t *testing.T) {
 	s.peers.peers = []peer{{ID: "abcd1234", Name: "box", URL: peerSrv.URL, Token: "peertoken"}}
 	gw := httptest.NewServer(gatewayMux(s))
 	t.Cleanup(gw.Close)
-	c := s.peerWins.open("abcd1234", "")
+	c := s.peerWins.open("abcd1234", "", &s.conns)
 
 	req, _ := http.NewRequest("POST", gw.URL+"/p/"+c+"/echo/x?y=1", strings.NewReader("{}"))
 	req.Header.Set("Cookie", "zd_session=gateway-secret")
@@ -193,27 +193,54 @@ func TestPeerWindowProxiesWithTheDevicesToken(t *testing.T) {
 
 // The window's page is served sandboxed, so it never shares this desktop's origin.
 func TestPeerWindowPageIsSandboxed(t *testing.T) {
+	// the device's own policy: looser (scripts with same-origin), on an SVG that could be opened in a tab
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'self'")
-		_, _ = w.Write([]byte("<!doctype html>"))
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-same-origin; frame-ancestors 'self'")
+		_, _ = w.Write([]byte("<svg xmlns='http://www.w3.org/2000/svg'/>"))
 	})
 	peerSrv := httptest.NewServer(mux)
 	t.Cleanup(peerSrv.Close)
 	s := gatewayWithPeers(t)
 	s.peers.peers = []peer{{ID: "abcd1234", Name: "box", URL: peerSrv.URL, Token: "t"}}
-	c := s.peerWins.open("abcd1234", "")
+	c := s.peerWins.open("abcd1234", "", &s.conns)
 	rec := httptest.NewRecorder()
 	gatewayMux(s).ServeHTTP(rec, httptest.NewRequest("GET", "/p/"+c+"/", nil))
-	csp := rec.Header().Get("Content-Security-Policy")
-	if !strings.Contains(csp, "sandbox allow-scripts") || strings.Contains(csp, "allow-same-origin") || strings.Contains(csp, "frame-ancestors") {
-		t.Fatalf("CSP = %q", csp)
+	policies := rec.Header().Values("Content-Security-Policy")
+	ours := false
+	for _, p := range policies {
+		if strings.Contains(p, "frame-ancestors") {
+			t.Errorf("frame-ancestors kept: %q", p)
+		}
+		if p == peerWindowSandbox {
+			ours = true
+		}
+	}
+	// the device's policy may stay (browsers apply every policy), ours must be there too
+	if !ours {
+		t.Fatalf("this desktop's sandbox missing: %q", policies)
 	}
 }
 
-// A window ends with the session that opened it, when it is closed, and when
-// its device is removed; connections it had open close too.
+// Windows are opened by a signed-in browser only: a script's token has no
+// session the window could end with.
+func TestPeerWindowNeedsABrowserSession(t *testing.T) {
+	s := newTestServer(t)
+	s.peers = &peerStore{path: filepath.Join(t.TempDir(), "peers.json")}
+	s.peers.peers = []peer{{ID: "abcd1234", Name: "box", URL: "http://127.0.0.1:1", Token: "t"}}
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/peers/abcd1234/window", nil)
+	r.SetPathValue("id", "abcd1234")
+	r.Header.Set("X-ZeroDesk-Token", "devicetoken123")
+	s.auth(s.handlePeerWindowOpen)(rec, r)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("with the token: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A window ends — with every connection it opened — when its session ends,
+// when it is closed, when its device is removed, and when it expires.
 func TestPeerWindowEnds(t *testing.T) {
 	peerSrv, _ := fakePeer(t, "peertoken")
 	s := newTestServer(t)
@@ -222,6 +249,7 @@ func TestPeerWindowEnds(t *testing.T) {
 	s.sessions.onRevoke = func(id string) { s.conns.closeOwner(id) }
 	gw := httptest.NewServer(gatewayMux(s))
 	t.Cleanup(gw.Close)
+	wsURL := "ws" + strings.TrimPrefix(gw.URL, "http")
 
 	status := func(c string) int {
 		res, err := http.Get(gw.URL + "/p/" + c + "/api/session")
@@ -231,41 +259,116 @@ func TestPeerWindowEnds(t *testing.T) {
 		res.Body.Close()
 		return res.StatusCode
 	}
+	// a browser signed in here, and a window it opened through the real route
+	browser := func() (string, string) {
+		tok, _, _ := s.sessions.create(nil, "token")
+		req, _ := http.NewRequest("POST", gw.URL+"/api/peers/abcd1234/window", nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: tok})
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var v struct{ Cap string }
+		_ = json.NewDecoder(res.Body).Decode(&v)
+		if res.StatusCode != http.StatusOK || v.Cap == "" {
+			t.Fatalf("opening a window: %d", res.StatusCode)
+		}
+		return tok, v.Cap
+	}
+	openWS := func(c string) *websocket.Conn {
+		ws, _, err := websocket.Dial(context.Background(), wsURL+"/p/"+c+"/ws/echo", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ws.CloseNow() })
+		return ws
+	}
+	closed := func(what string, ws *websocket.Conn) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if _, _, err := ws.Read(ctx); err == nil || ctx.Err() != nil {
+			t.Errorf("the window's WebSocket stayed open after %s: %v", what, err)
+		}
+	}
+	do := func(method, path, tok string) {
+		req, _ := http.NewRequest(method, gw.URL+path, nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: tok})
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s: %d", method, path, res.StatusCode)
+		}
+	}
 
-	_, rec, _ := s.sessions.create(nil, "token")
-	c := s.peerWins.open("abcd1234", rec.ID)
+	// sign-out
+	tok, c := browser()
 	if got := status(c); got != http.StatusOK {
 		t.Fatalf("open window: %d", got)
 	}
-	// a WebSocket of that window, open when the device is removed
-	ws, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(gw.URL, "http")+"/p/"+c+"/ws/echo", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws.CloseNow()
-	if _, err := s.sessions.revoke(rec.ID); err != nil {
-		t.Fatal(err)
-	}
+	ws := openWS(c)
+	do("POST", "/api/logout", tok)
 	if got := status(c); got != http.StatusGone {
 		t.Errorf("after sign-out: %d", got)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if _, _, err := ws.Read(ctx); err == nil || ctx.Err() != nil {
-		t.Errorf("the window's WebSocket stayed open after sign-out: %v", err)
-	}
+	closed("sign-out", ws)
 
-	_, rec2, _ := s.sessions.create(nil, "token")
-	c2 := s.peerWins.open("abcd1234", rec2.ID)
-	s.peerWins.close(c2, &s.conns)
-	if got := status(c2); got != http.StatusGone {
+	// the window closes
+	tok, c = browser()
+	ws = openWS(c)
+	do("DELETE", "/api/peers/windows/"+c, tok)
+	if got := status(c); got != http.StatusGone {
 		t.Errorf("after closing the window: %d", got)
 	}
+	closed("closing the window", ws)
 
-	c3 := s.peerWins.open("abcd1234", rec2.ID)
-	s.peerWins.closePeer("abcd1234", &s.conns)
-	if got := status(c3); got != http.StatusGone {
+	// expiry
+	tok, c = browser()
+	ws = openWS(c)
+	s.peerWins.mu.Lock()
+	w := s.peerWins.m[c]
+	w.created = time.Now().Add(-peerWindowTTL - time.Minute)
+	s.peerWins.m[c] = w
+	s.peerWins.mu.Unlock()
+	if got := status(c); got != http.StatusGone {
+		t.Errorf("after expiry: %d", got)
+	}
+	closed("expiry", ws)
+
+	// the device leaves this desktop
+	_, c = browser()
+	ws = openWS(c)
+	do("DELETE", "/api/peers/abcd1234", tok)
+	if got := status(c); got != http.StatusGone {
 		t.Errorf("after removing the device: %d", got)
+	}
+	closed("removing the device", ws)
+}
+
+// A terminal opened with the token while the token is being replaced is not
+// left running: it is checked again once registered.
+func TestTokenReplacedWhileConnecting(t *testing.T) {
+	s := newTestServer(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".config", "zerodesk"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reached := false
+	testHookAfterAuth = func() { _ = s.rotateToken() }
+	defer func() { testHookAfterAuth = nil }()
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/ws/term", nil)
+	r.Header.Set("X-ZeroDesk-Token", "devicetoken123")
+	r.Header.Set("Upgrade", "websocket")
+	r.Header.Set("Connection", "Upgrade")
+	s.auth(func(http.ResponseWriter, *http.Request) { reached = true })(rec, r)
+	if reached || rec.Code != http.StatusUnauthorized {
+		t.Fatalf("connection went through with the replaced token: %d", rec.Code)
 	}
 }
 
@@ -403,5 +506,115 @@ func TestTokenConnectionsCloseOnTokenRotation(t *testing.T) {
 	case <-ended:
 	case <-time.After(3 * time.Second):
 		t.Fatal("a terminal opened with the old token stayed open")
+	}
+}
+
+// A web app framed in another device's window gets a path of its own that
+// reaches only its /x/ session there: the window's own path, which reaches
+// the whole device with its token, never appears in the app's URL.
+func TestPeerWindowChildReachesOnlyItsApp(t *testing.T) {
+	const app = "/x/0123456789abcdef0123456789abcdef/"
+	var seen []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.Path)
+		switch r.URL.Path {
+		case app + "go":
+			w.Header().Set("Location", app+"next")
+		case app + "away":
+			w.Header().Set("Location", "/api/session")
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"path": r.URL.Path})
+	})
+	dev := httptest.NewServer(mux)
+	t.Cleanup(dev.Close)
+	s := gatewayWithPeers(t)
+	s.peers.peers = []peer{{ID: "abcd1234", Name: "box", URL: dev.URL, Token: "peertoken"}}
+	gw := httptest.NewServer(gatewayMux(s))
+	t.Cleanup(gw.Close)
+	c := s.peerWins.open("abcd1234", "", &s.conns)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	do := func(method, path, body string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(method, gw.URL+path, strings.NewReader(body))
+		req.Header.Set("Origin", "null")
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { res.Body.Close() })
+		return res
+	}
+
+	for _, bad := range []string{"/api/", "/x/../api/", "/x/0123/", "/"} {
+		if res := do("POST", "/p/"+c+"/.zerodesk/child", `{"path":"`+bad+`"}`); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("child for %q: %d", bad, res.StatusCode)
+		}
+	}
+	res := do("POST", "/p/"+c+"/.zerodesk/child", `{"path":"`+app+`"}`)
+	var got struct{ Base string }
+	if err := json.NewDecoder(res.Body).Decode(&got); err != nil || !strings.HasPrefix(got.Base, "/p/") || strings.Contains(got.Base, c) {
+		t.Fatalf("child: %d %+v %v", res.StatusCode, got, err)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("asking for a child reached the device: %v", seen)
+	}
+	child := strings.TrimSuffix(got.Base, "/")
+
+	if res := do("GET", child+"/index.html?a=1", ""); res.StatusCode != http.StatusOK || seen[len(seen)-1] != app+"index.html" {
+		t.Fatalf("child page: %d, device saw %v", res.StatusCode, seen)
+	}
+	if res := do("GET", child+"/go", ""); res.Header.Get("Location") != child+"/next" {
+		t.Errorf("Location inside the app = %q", res.Header.Get("Location"))
+	}
+	if res := do("GET", child+"/away", ""); res.Header.Get("Location") != "" {
+		t.Errorf("Location outside the app reached the page: %q", res.Header.Get("Location"))
+	}
+	for _, p := range []string{child + "/%2e%2e/%2e%2e/api/session", child + "/./x"} {
+		do("GET", p, "")
+	}
+	for _, p := range seen {
+		if !strings.HasPrefix(p, app) {
+			t.Errorf("the app's path reached %q on the device", p)
+		}
+	}
+	// a child cannot issue children of its own (that is sent to its app, under its scope)
+	do("POST", child+"/.zerodesk/child", `{"path":"`+app+`"}`)
+	if last := seen[len(seen)-1]; last != app+".zerodesk/child" {
+		t.Errorf("child asking for a child: device saw %q", last)
+	}
+
+	// the window closes: so does every app framed in it
+	// the router cleans "..", but the handler does not rely on it
+	for _, p := range []string{child + "/../../api/session", child + "/a/./b"} {
+		req := httptest.NewRequest("GET", "http://zerodesk"+p, nil)
+		req.URL.Path = p
+		req.SetPathValue("cap", strings.TrimPrefix(child, "/p/"))
+		rec := httptest.NewRecorder()
+		s.handlePeerWindow(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", p, rec.Code)
+		}
+	}
+
+	s.peerWins.close(c, &s.conns)
+	s.peerWins.mu.Lock()
+	left := len(s.peerWins.m)
+	s.peerWins.mu.Unlock()
+	if left != 0 {
+		t.Errorf("%d windows left after the only window closed", left)
+	}
+	if res := do("GET", child+"/index.html", ""); res.StatusCode != http.StatusGone {
+		t.Errorf("child after its window closed: %d", res.StatusCode)
+	}
+
+	// however the window went, its child goes with it
+	c2 := s.peerWins.open("abcd1234", "", &s.conns)
+	k2, _ := s.peerWins.child(c2, app)
+	s.peerWins.mu.Lock()
+	delete(s.peerWins.m, c2)
+	s.peerWins.mu.Unlock()
+	if res := do("GET", "/p/"+k2+"/index.html", ""); res.StatusCode != http.StatusGone {
+		t.Errorf("child of a window that is gone: %d", res.StatusCode)
 	}
 }

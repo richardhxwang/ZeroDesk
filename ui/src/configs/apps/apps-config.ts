@@ -37,7 +37,7 @@ export const apps_config = {
 	}),
 	appstore: create_app_config({
 		title: 'app.appstore',
-		requires: 'store',
+		requires: 'app_store',
 		width: 980,
 		height: 640,
 		min_width: 420,

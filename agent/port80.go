@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -29,6 +28,7 @@ var alsoListen struct {
 	addr    string
 	handler http.Handler
 	up      bool
+	bound   string // the socket's address while up, e.g. 127.0.0.1:80 or [::]:80
 }
 
 func startAlsoListen(addr string, h http.Handler) {
@@ -67,13 +67,13 @@ func bindAlsoListen() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	alsoListen.up = true
+	alsoListen.up, alsoListen.bound = true, ln.Addr().String()
 	srv := &http.Server{Handler: alsoListen.handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		err := srv.Serve(ln)
 		log.Printf("also-listen %s: %v", ln.Addr(), err)
 		alsoListen.mu.Lock()
-		alsoListen.up = false
+		alsoListen.up, alsoListen.bound = false, ""
 		alsoListen.mu.Unlock()
 		publishServing()
 	}()
@@ -97,37 +97,110 @@ func allowPort80() error {
 }
 
 // Where ZeroDesk can be reached, for the links the device screen shows (its
-// address and the sign-in QR code). It comes from what this process bound,
-// never from probing ports: another server on port 80 (nginx, say) answers
-// a probe too, and a sign-in link sent there would hand it the one-time key.
+// address and the sign-in QR code). It comes from the sockets this process
+// bound, never from probing: another server on port 80 (nginx, say)
+// answers a probe too, and a sign-in link sent there would hand it the
+// one-time key. Both the port and the address count: an extra listener on
+// 127.0.0.1:80 does not make http://<LAN address>/ reach ZeroDesk.
 
-// mainListenPort is the port of -addr, the listener main() serves on.
-func mainListenPort() string {
-	addr := ":8686"
+// mainListenAddr is -addr, the listener main() serves on.
+func mainListenAddr() string {
 	if f := flag.Lookup("addr"); f != nil { // main.go's -addr; absent in tests
-		addr = f.Value.String()
+		return f.Value.String()
 	}
-	if _, port, err := net.SplitHostPort(addr); err == nil && port != "" {
-		return port
-	}
-	return "8686"
+	return ":8686"
 }
 
-// servedPort is the port to put in links to this device: "" when ZeroDesk
-// itself serves port 80, so links need none, else the -addr port.
-func servedPort() string {
-	main := mainListenPort()
+// serving is where this ZeroDesk listens. The service publishes it for the
+// launcher entry (zerodesk-screen, a separate process).
+type serving struct {
+	PID  int    `json:"pid"`
+	Main string `json:"main"` // -addr
+	Also string `json:"also"` // the extra listener's socket, "" when not bound
+}
+
+// currentServing is this process's own listeners.
+func currentServing() serving {
 	alsoListen.mu.Lock()
 	defer alsoListen.mu.Unlock()
-	if main == "80" {
-		return ""
-	}
+	sv := serving{PID: os.Getpid(), Main: mainListenAddr()}
 	if alsoListen.up {
-		if _, p, err := net.SplitHostPort(alsoListen.addr); err == nil && p == "80" {
-			return ""
+		sv.Also = alsoListen.bound
+	}
+	return sv
+}
+
+// listensOn reports whether a socket bound to addr (host:port) accepts
+// connections to ip, and its port. An empty or unspecified host (":80",
+// "0.0.0.0:80", "[::]:80") accepts them on every address; a host name is
+// not resolved, so it never matches.
+func listensOn(addr, ip string) (port string, ok bool) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return "", false
+	}
+	if host == "" {
+		return port, true
+	}
+	h, want := net.ParseIP(host), net.ParseIP(ip)
+	if h == nil || want == nil {
+		return "", false
+	}
+	if h.IsUnspecified() {
+		// 0.0.0.0 takes IPv4 only; :: (Go's dual-stack default) takes both
+		return port, h.To4() == nil || want.To4() != nil
+	}
+	return port, h.Equal(want)
+}
+
+// linkPort is the port a link to ip names: "" when ZeroDesk itself listens
+// on port 80 at that address, else the -addr port. ok is false when no
+// listener of ZeroDesk takes connections to ip.
+func (sv serving) linkPort(ip string) (port string, ok bool) {
+	if sv.Also != "" {
+		if p, ok := listensOn(sv.Also, ip); ok && p == "80" {
+			return "", true
 		}
 	}
-	return main
+	if p, ok := listensOn(sv.Main, ip); ok {
+		if p == "80" {
+			p = ""
+		}
+		return p, true
+	}
+	return "", false
+}
+
+// link picks the first of addrs ZeroDesk can be reached at, with its port.
+func (sv serving) link(addrs []string) (ip, port string, ok bool) {
+	for _, a := range addrs {
+		if p, ok := sv.linkPort(a); ok {
+			return a, p, true
+		}
+	}
+	return "", "", false
+}
+
+// mainPort is the -addr port, for the name.local address when there is no
+// network address to check against.
+func (sv serving) mainPort() string {
+	_, p, err := net.SplitHostPort(sv.Main)
+	if err != nil || p == "80" {
+		return ""
+	}
+	return p
+}
+
+// probeAddr is where to check that the main listener answers on this device.
+func (sv serving) probeAddr() string {
+	host, port, err := net.SplitHostPort(sv.Main)
+	if err != nil {
+		return ""
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
 }
 
 // portSuffix is ":port", or "" for port 80.
@@ -138,21 +211,13 @@ func portSuffix(port string) string {
 	return ":" + port
 }
 
-// serving is what the service tells the launcher entry (zerodesk-screen, a
-// separate process) about where it listens.
-type serving struct {
-	PID    int    `json:"pid"`
-	Listen string `json:"listen"` // the -addr port, for checking the service answers
-	Port   string `json:"port"`   // servedPort
-}
-
 func servingPath() string {
 	return filepath.Join(filepath.Dir(pairingFlagPath()), "zerodesk-serving")
 }
 
 // publishServing writes servingPath; the screen reads it with readServing.
 func publishServing() {
-	b, _ := json.Marshal(serving{PID: os.Getpid(), Listen: mainListenPort(), Port: servedPort()})
+	b, _ := json.Marshal(currentServing())
 	tmp := servingPath() + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return
@@ -165,10 +230,7 @@ func publishServing() {
 func readServing() (serving, bool) {
 	var sv serving
 	b, err := os.ReadFile(servingPath())
-	if err != nil || json.Unmarshal(b, &sv) != nil || sv.PID <= 0 || sv.Listen == "" {
-		return serving{}, false
-	}
-	if _, err := strconv.Atoi(sv.Listen); err != nil {
+	if err != nil || json.Unmarshal(b, &sv) != nil || sv.PID <= 0 || sv.probeAddr() == "" {
 		return serving{}, false
 	}
 	if err := syscall.Kill(sv.PID, 0); err != nil && !errors.Is(err, syscall.EPERM) {

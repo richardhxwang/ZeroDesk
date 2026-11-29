@@ -97,13 +97,15 @@ func TestRunningDesktopDecidesWallpaper(t *testing.T) {
 	xfcePic := filepath.Join(root, "xfce.png")
 	gnomePic := filepath.Join(root, "gnome.png")
 	pcmanPic := filepath.Join(root, "pcman.png")
-	for _, p := range []string{kdePic, xfcePic, gnomePic, pcmanPic} {
+	lxqtPic := filepath.Join(root, "lxqt.png")
+	for _, p := range []string{kdePic, xfcePic, gnomePic, pcmanPic, lxqtPic} {
 		writeFile(t, p, "png")
 	}
 	writeFile(t, filepath.Join(home, ".config", "plasma-org.kde.plasma.desktop-appletsrc"), "Image="+kdePic+"\n")
 	writeFile(t, filepath.Join(home, ".config", "xfce4", "xfconf", "xfce-perchannel-xml", "xfce4-desktop.xml"),
 		`<channel name="xfce4-desktop"><property name="last-image" type="string" value="`+xfcePic+`"/></channel>`)
 	writeFile(t, filepath.Join(home, ".config", "pcmanfm", "default", "desktop-items-0.conf"), "[*]\nwallpaper="+pcmanPic+"\n")
+	writeFile(t, filepath.Join(home, ".config", "pcmanfm-qt", "lxqt", "settings.conf"), lxqtSettings(lxqtPic, "stretch"))
 	gs := func(schema, key string) string {
 		if schema == "org.gnome.desktop.background" && key == "picture-uri" {
 			return "'file://" + gnomePic + "'"
@@ -115,7 +117,8 @@ func TestRunningDesktopDecidesWallpaper(t *testing.T) {
 		"plasmashell": kdePic,
 		"gnome-shell": gnomePic,
 		"wf-panel-pi": pcmanPic,
-		"pcmanfm-qt":  pcmanPic,
+		"pcmanfm-qt":  lxqtPic,
+		"lxqt-panel":  lxqtPic,
 	}
 	for comm, want := range cases {
 		if got := findOtherDesktopWallpaper(home, root, fakeProc(t, comm), gs); got != want {
@@ -195,5 +198,45 @@ func TestXfceWallpaperXMLEntities(t *testing.T) {
 </channel>`)
 	if got := findOtherDesktopWallpaper(home, root, fakeProc(t, "xfdesktop"), noGsettings); got != pic {
 		t.Fatalf("xfce wallpaper = %q, want %q", got, pic)
+	}
+}
+
+// lxqtSettings is a pcmanfm-qt settings.conf as pcmanfm-qt writes it
+// (pcmanfm/settings.cpp: QSettings, [Desktop] Wallpaper= / WallpaperMode=).
+func lxqtSettings(wallpaper, mode string) string {
+	return "[Behavior]\nBookmarkOpenMethod=current_tab\nConfirmDelete=true\n\n" +
+		"[Desktop]\nBgColor=#000000\nDesktopCellMargins=@Size(3 1)\nDesktopIconSize=48\n" +
+		"Font=\"Sans Serif,10,-1,5,50,0,0,0,0,0\"\nFgColor=#ffffff\nShadowColor=#000000\nShowHidden=false\n" +
+		"Wallpaper=" + wallpaper + "\nWallpaperMode=" + mode + "\n\n" +
+		"[System]\nArchiver=xarchiver\nFallbackIconThemeName=oxygen\nTerminal=qterminal\n"
+}
+
+func TestLXQtWallpaper(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	user, sys, gtk := filepath.Join(root, "mine.jpg"), filepath.Join(root, "usr", "share", "lxqt", "wallpapers", "kde-plasma.png"), filepath.Join(root, "gtk.png")
+	for _, p := range []string{user, sys, gtk} {
+		writeFile(t, p, "img")
+	}
+	proc := fakeProc(t, "pcmanfm-qt")
+	// GTK PCManFM's format is not pcmanfm-qt's: it does not count on LXQt
+	writeFile(t, filepath.Join(home, ".config", "pcmanfm-qt", "lxqt", "desktop-items-0.conf"), "[*]\nwallpaper="+gtk+"\n")
+	if got := findOtherDesktopWallpaper(home, root, proc, noGsettings); got != "" {
+		t.Fatalf("GTK desktop-items read for LXQt: %q", got)
+	}
+	// the system default LXQt installs
+	writeFile(t, filepath.Join(root, "etc", "xdg", "pcmanfm-qt", "lxqt", "settings.conf"), lxqtSettings(sys, "stretch"))
+	if got := findOtherDesktopWallpaper(home, root, proc, noGsettings); got != sys {
+		t.Fatalf("system default: %q, want %q", got, sys)
+	}
+	// the user's own, in the lxqt profile, before another profile and the default
+	writeFile(t, filepath.Join(home, ".config", "pcmanfm-qt", "default", "settings.conf"), lxqtSettings(gtk, "zoom"))
+	writeFile(t, filepath.Join(home, ".config", "pcmanfm-qt", "lxqt", "settings.conf"), lxqtSettings(user, "zoom"))
+	if got := findOtherDesktopWallpaper(home, root, proc, noGsettings); got != user {
+		t.Fatalf("user wallpaper: %q, want %q", got, user)
+	}
+	// Wallpaper= outside [Desktop] is not the wallpaper; WallpaperMode=none is a plain color
+	writeFile(t, filepath.Join(home, ".config", "pcmanfm-qt", "lxqt", "settings.conf"), "[System]\nWallpaper="+user+"\n[Desktop]\nWallpaper="+user+"\nWallpaperMode=none\n")
+	if got := pcmanfmQtWallpaper(home, root); got != "" {
+		t.Fatalf("WallpaperMode=none: %q", got)
 	}
 }

@@ -30,11 +30,11 @@ import (
 // naming it (its id), not just by coming from the same address, since
 // browsers behind one proxy share an address; asking again with its pairing
 // cookie while that request waits returns the same request, so all its tabs
-// show one code. A new
-// prompt from an address needs pairCooldown since its last one, however
-// that one ended, and each address can start only a few per ten minutes;
-// the browser that asked last is exempt (a reload, an expired code) until
-// someone denies it on the device.
+// show one code. Every new prompt, including one for the same browser once
+// its code expired, needs pairCooldown since the last one from its address
+// left the screen, however that one ended, and each address can start only
+// a few per ten minutes: a sign-in page left open cannot keep the device's
+// screen and keyboard to itself, and another computer gets its turn.
 
 const (
 	pairTimeout  = 60 * time.Second
@@ -67,14 +67,13 @@ type pairState struct {
 	// a request that was still waiting
 	lastEnd map[string]time.Time
 	// owner: the pairing cookie of the browser that started the latest
-	// prompt. While that prompt was not denied, the same browser asking
-	// again (after a reload or once its code expired) gets a new code at
-	// once: the cooldown and the attempt limit are for other computers.
+	// prompt. While that prompt waits, the same browser asking again (a
+	// reload, another tab) gets it back rather than a new one.
 	owner string
 }
 
 // pairOwnerCookie names the browser that asked, across reloads. It carries
-// no credential: it only lets a browser renew its own request.
+// no credential: it only lets a browser get back its own waiting request.
 const pairOwnerCookie = "zd_pairer"
 
 func pairOwnerOf(r *http.Request) string {
@@ -312,13 +311,13 @@ func (s *server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	p := &s.pair
 	p.mu.Lock()
 	pending := p.cancel != nil && now.Before(p.expires)
-	// the browser that asked last, while nobody denied it on the device
-	renew := p.owner != "" && p.owner == owner && p.ip == ip && !p.denied
 	// Another tab of the same browser shares the pairing cookie: it gets the
 	// request that is already waiting, the same code, instead of replacing
 	// it, or two tabs would keep invalidating each other's code (each one
-	// asks again when its code expires).
-	if pending && renew {
+	// asks again when its code expires). Once that code has expired, a new
+	// one waits for the cooldown and counts against the limit like any other.
+	sameBrowser := p.owner != "" && p.owner == owner && p.ip == ip && !p.denied
+	if pending && sameBrowser {
 		id, code, confirm, left := p.id, p.code, p.confirm, p.expires.Sub(now)
 		p.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"id": id, "code": code, "expiresIn": max(1, int(left/time.Second)), "confirm": confirm})
@@ -335,17 +334,15 @@ func (s *server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	}
 	// A new prompt from this address needs pairCooldown since its last one,
 	// however that one ended (denied, cancelled, expired).
-	if last, ok := p.lastPrompt[ip]; ok && !renew && now.Sub(last) < pairCooldown {
+	if last, ok := p.lastPrompt[ip]; ok && now.Sub(last) < pairCooldown {
 		p.mu.Unlock()
 		writeRetryAfterReason(w, pairCooldown-now.Sub(last), "cooldown")
 		return
 	}
-	if !renew {
-		if ok, wait := s.pairLimit.allow(ip, now); !ok {
-			p.mu.Unlock()
-			writeRetryAfter(w, wait)
-			return
-		}
+	if ok, wait := s.pairLimit.allow(ip, now); !ok {
+		p.mu.Unlock()
+		writeRetryAfter(w, wait)
+		return
 	}
 	if p.lastPrompt == nil {
 		p.lastPrompt = map[string]time.Time{}
@@ -374,7 +371,7 @@ func (s *server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	p.expires, p.cancel = now.Add(pairTimeout), cancel
 	p.mu.Unlock()
 
-	go s.runPairing(ctx, cancel, id, code, ip, requesterLabel(ip, r.UserAgent()), lang, confirm, renew)
+	go s.runPairing(ctx, cancel, id, code, ip, requesterLabel(ip, r.UserAgent()), lang, confirm)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "code": code, "expiresIn": int(pairTimeout.Seconds()), "confirm": confirm})
 }
 
@@ -383,25 +380,25 @@ func (s *server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 // under it. Either may be empty.
 func pairSignInQR() (qr, addr string) {
 	info := gatherScreenInfo()
-	// this process knows what it bound; gatherScreenInfo reads the same from
-	// the file it published, which another process could have replaced
-	port := servedPort()
-	addr = info.Host + portSuffix(port)
-	if len(info.Addrs) == 0 {
+	// this process knows its own sockets; gatherScreenInfo read the copy it
+	// published, which another process could have replaced
+	info.useServing(currentServing())
+	addr = info.Host + portSuffix(info.Port)
+	if info.Link == "" {
 		return "", addr
 	}
 	k, err := currentQRKey(qrKeyPath(), time.Now())
 	if err != nil {
 		return "", addr
 	}
-	return qrLoginURL(info.Addrs[0], port, k.key), addr
+	return qrLoginURL(info.Link, info.Port, k.key), addr
 }
 
 // pairLock serialises device prompts so a replaced request has fully
 // restored the screen before the next one paints.
 var pairLock sync.Mutex
 
-func (s *server) runPairing(ctx context.Context, cancel context.CancelFunc, id, code, ip, who, lang, confirm string, renew bool) {
+func (s *server) runPairing(ctx context.Context, cancel context.CancelFunc, id, code, ip, who, lang, confirm string) {
 	defer cancel()
 	pairLock.Lock()
 	defer pairLock.Unlock()
@@ -411,7 +408,7 @@ func (s *server) runPairing(ctx context.Context, cancel context.CancelFunc, id, 
 	s.pair.mu.Lock()
 	ended, hadPrompt := s.pair.lastEnd[ip]
 	s.pair.mu.Unlock()
-	if wait := pairCooldown - time.Since(ended); hadPrompt && !renew && wait > 0 {
+	if wait := pairCooldown - time.Since(ended); hadPrompt && wait > 0 {
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():

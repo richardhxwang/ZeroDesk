@@ -16,7 +16,7 @@ func TestRenderScreen(t *testing.T) {
 	dir := os.Getenv("ZERODESK_PREVIEW_DIR")
 	for _, lang := range []string{"en", "zh"} {
 		for _, running := range []bool{true, false} {
-			info := screenInfo{Running: running, Host: "cardputerzero.local", Addrs: []string{"192.0.2.10"}, Port: "", Lang: lang, WiFi: "Home"}
+			info := screenInfo{Running: running, Host: "cardputerzero.local", Addrs: []string{"192.0.2.10"}, Link: "192.0.2.10", Port: "", Lang: lang, WiFi: "Home"}
 			if running {
 				info.QR = qrLoginURL("192.0.2.10", "", "aaaaaaaaaaaaaaaa")
 			}
@@ -90,7 +90,7 @@ func TestRenderScreenPending(t *testing.T) {
 	for _, lang := range []string{"en", "zh"} {
 		for _, pending := range []string{"starting", "stopping"} {
 			running := pending == "stopping"
-			info := screenInfo{Running: running, Host: "cardputerzero.local", Addrs: []string{"192.0.2.10"}, Port: "", Lang: lang, Pending: pending}
+			info := screenInfo{Running: running, Host: "cardputerzero.local", Addrs: []string{"192.0.2.10"}, Link: "192.0.2.10", Port: "", Lang: lang, Pending: pending}
 			if running {
 				info.QR = qrLoginURL("192.0.2.10", "", "aaaaaaaaaaaaaaaa")
 			}

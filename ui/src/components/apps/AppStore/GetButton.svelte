@@ -1,11 +1,16 @@
 <script module lang="ts">
 	import { open_device_app } from '🍎/state/apps.svelte.ts';
-	import { enqueue, type StoreApp } from '🍎/state/appstore.svelte.ts';
+	import { enqueue, store_kind, type StoreApp } from '🍎/state/appstore.svelte.ts';
 	import { title } from './catalog.ts';
+	import { fh } from './flathub.svelte.ts';
 
 	// ---- Get / Update / Open ----
 
 	export const get = (a: StoreApp) => enqueue(a, title(a));
+	export const uninstall = (a: StoreApp) => enqueue(a, title(a), 'uninstall');
+
+	/** Flathub apps open in the computer's own desktop session, if it has one */
+	const no_session = () => store_kind() === 'flathub' && fh.status?.graphical_session === false;
 
 	function open(a: StoreApp) {
 		if (a.desktop_id) open_device_app({ id: a.desktop_id, name: title(a) });
@@ -27,7 +32,7 @@
 {:else if task && task.phase !== 'auth'}
 	<!-- the Mac App Store's ring: it fills with the download and install;
 	     a short spinning arc only until the first progress arrives -->
-	<span class="ring" class:spin={task.phase === 'waiting'} title={t('store.installing')} style:--p={task.phase === 'waiting' ? 0.2 : task.pct}>
+	<span class="ring" class:spin={task.phase === 'waiting'} title={task.step ? t('store.step', { name: task.step }) : t('store.installing')} style:--p={task.phase === 'waiting' ? 0.2 : task.pct}>
 		<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
 			<circle cx="12" cy="12" r="10" class="track" />
 			<circle cx="12" cy="12" r="10" class="fill" />
@@ -40,7 +45,7 @@
 {:else if a.update}
 	<button class="get" onclick={(e) => (e.stopPropagation(), get(a))}>{t('store.update')}</button>
 {:else if a.installed}
-	<button class="get" disabled={!a.desktop_id} onclick={(e) => (e.stopPropagation(), open(a))}>{t('store.open')}</button>
+	<button class="get" disabled={!a.desktop_id || no_session()} title={no_session() ? t('store.no_session') : undefined} onclick={(e) => (e.stopPropagation(), open(a))}>{t('store.open')}</button>
 {:else}
 	<button class="get" onclick={(e) => (e.stopPropagation(), get(a))}>{t('store.get')}</button>
 {/if}

@@ -31,7 +31,9 @@ type sysInfo struct {
 	TempC      float64           `json:"tempC"`
 	Battery    map[string]string `json:"battery,omitempty"`
 	Addrs      []ifaceAddr       `json:"addrs"`
-	Time       time.Time         `json:"time"`
+	// the network interfaces that are connected, link-local-only ones included
+	Ifaces []netIface `json:"ifaces"`
+	Time   time.Time  `json:"time"`
 }
 
 type ifaceAddr struct {
@@ -107,21 +109,74 @@ func handleSys(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var found []ifaceIP
+	var infos []ifaceInfo
 	if ifs, err := net.Interfaces(); err == nil {
 		for _, i := range ifs {
 			if i.Flags&net.FlagLoopback != 0 || i.Flags&net.FlagUp == 0 {
 				continue
 			}
+			info := ifaceInfo{name: i.Name, running: i.Flags&net.FlagRunning != 0}
 			addrs, _ := i.Addrs()
 			for _, a := range addrs {
 				if ipn, ok := a.(*net.IPNet); ok {
 					found = append(found, ifaceIP{i.Name, ipn.IP})
+					info.ips = append(info.ips, ipn.IP)
 				}
 			}
+			infos = append(infos, info)
 		}
 	}
 	s.Addrs = usableAddrs(found)
+	s.Ifaces = connectedIfaces(infos, netSysDir)
 	writeJSON(w, http.StatusOK, s)
+}
+
+// netSysDir is /sys/class/net except in tests.
+var netSysDir = "/sys/class/net"
+
+type ifaceInfo struct {
+	name    string
+	running bool // the link has a carrier
+	ips     []net.IP
+}
+
+type netIface struct {
+	Name     string `json:"name"`
+	Wireless bool   `json:"wireless"`
+	// addresses others can reach, then link-local IPv6 with its zone (fe80::1%eth0)
+	Addrs         []string `json:"addrs"`
+	LinkLocalOnly bool     `json:"link_local_only"`
+}
+
+// connectedIfaces lists the interfaces that are up with a carrier: those with
+// an address others can reach, and hardware interfaces (with a device in
+// sysDir) that only have a link-local IPv6 address, which a browser on the
+// same link can still use. Virtual links with nothing but link-local
+// addresses (veth pairs, empty bridges) are left out. Never nil.
+func connectedIfaces(infos []ifaceInfo, sysDir string) []netIface {
+	out := []netIface{}
+	for _, in := range infos {
+		if !in.running {
+			continue
+		}
+		var usable, local []string
+		for _, ip := range in.ips {
+			switch {
+			case ip.To4() != nil || ip.IsGlobalUnicast():
+				usable = append(usable, ip.String())
+			case ip.IsLinkLocalUnicast():
+				local = append(local, ip.String()+"%"+in.name)
+			}
+		}
+		if len(usable) == 0 {
+			if _, err := os.Stat(filepath.Join(sysDir, in.name, "device")); err != nil || len(local) == 0 {
+				continue
+			}
+		}
+		_, werr := os.Stat(filepath.Join(sysDir, in.name, "wireless"))
+		out = append(out, netIface{Name: in.name, Wireless: werr == nil, Addrs: append(usable, local...), LinkLocalOnly: len(usable) == 0})
+	}
+	return out
 }
 
 type ifaceIP struct {
@@ -156,6 +211,10 @@ func handleDebInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	if !debPackagesSupported() { // before the password is asked for
+		writeJSON(w, http.StatusConflict, map[string]string{"error": errNoDebSupport})
 		return
 	}
 	p, err := cleanPath(body.Path)

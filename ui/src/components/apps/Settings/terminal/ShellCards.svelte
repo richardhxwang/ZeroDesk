@@ -22,8 +22,11 @@
 	// add-ons this machine cannot run (e.g. arm64-only programs on a PC) are not in the
 	// catalog; what needs an add-on shows once the catalog says it is there
 	const listed = $derived(presets.shell.length > 0);
-	const shown_prompts = $derived(PROMPTS.filter((p) => !PROMPT_ADDON[p.id] || (listed && addon(PROMPT_ADDON[p.id]))));
-	const shown_tools = $derived(TOOLS.filter((tool) => listed && addon(tool.id)));
+	// without zsh and no package manager to install it (agent/shell.go), what needs zsh is not offered
+	const zsh_ok = $derived(shell.zsh || shell.zsh_installable || shell.state.shell === 'zsh');
+	const usable = (id: string) => zsh_ok || !addon(id)?.zsh;
+	const shown_prompts = $derived(PROMPTS.filter((p) => !PROMPT_ADDON[p.id] || (listed && addon(PROMPT_ADDON[p.id]) && usable(PROMPT_ADDON[p.id]))));
+	const shown_tools = $derived(TOOLS.filter((tool) => listed && addon(tool.id) && usable(tool.id)));
 
 	function pick_prompt(id: Prompt) {
 		if (shell.busy || id === shell.state.prompt) return;
@@ -53,10 +56,12 @@
 		<span class="grow">{t('settings.shell')}</span>
 		{#if shell.busy === 'shell'}<span class="spinner"></span>{/if}
 		<Segmented
-			options={[
-				{ value: 'bash' as const, label: 'bash' },
-				{ value: 'zsh' as const, label: 'zsh' },
-			]}
+			options={zsh_ok
+				? [
+						{ value: 'bash' as const, label: 'bash' },
+						{ value: 'zsh' as const, label: 'zsh' },
+					]
+				: [{ value: 'bash' as const, label: 'bash' }]}
 			value={shell.state.shell}
 			onchange={pick_shell}
 		/>

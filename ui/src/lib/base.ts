@@ -15,3 +15,13 @@ export function devpath(path: string): string {
 /** The window this page shows on its own, inside another device's desktop
  * (?embed=<window id>), or '' for a whole desktop. */
 export const EMBED: string = new URLSearchParams(location.search).get('embed') ?? '';
+
+/** In a window shown on another desktop: tell the desktop around it to act on
+ * this window (focus, drag, zoom, resize, close, open). It holds the window;
+ * this page only draws its content. '*': this page has an opaque origin, and
+ * nothing in these messages is secret. Returns false on a page of its own. */
+export function tell_host(type: string, data: Record<string, unknown> = {}): boolean {
+	if (!EMBED || window.parent === window) return false;
+	window.parent.postMessage({ ...data, zerodesk: type }, '*');
+	return true;
+}

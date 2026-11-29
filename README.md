@@ -16,6 +16,7 @@ ZeroDesk runs on the M5Stack CardputerZero, or on any Linux computer (preview), 
 - [Install](#install)
 - [First connection](#first-connection)
 - [Connect another device](#connect-another-device)
+- [Connectors](#connectors)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Troubleshooting and FAQ](#troubleshooting-and-faq)
 - [Security and privacy](#security-and-privacy)
@@ -36,11 +37,13 @@ Connect your ZeroDesk devices to each other in **Settings → Devices**, for exa
 
 ### Linux computers (preview)
 
-On a Linux computer, ZeroDesk shows the machine's files in Finder, a Terminal, its installed desktop apps (each opens in the computer's graphical session, when there is one), the Linux desktop window (a wlroots Wayland session such as labwc, sway or Wayfire, with `wayvnc` and `wlr-randr`), Music, Piano and Voice Memos (when the computer has a microphone), and Settings for network, appearance, Terminal, connected devices and date and time. The CardputerZero's screen, hardware windows and App Store appear when you connect a CardputerZero.
+On a Linux computer, ZeroDesk shows the machine's files in Finder, a Terminal, its installed desktop apps (each opens in the computer's graphical session, when there is one), the Linux desktop window (a wlroots Wayland session such as labwc, sway or Wayfire, with `wayvnc` and `wlr-randr`), Music, Piano and Voice Memos (when the computer has a microphone), and Settings for network, appearance, Terminal, connected devices and date and time, and an App Store with the apps of [Flathub](https://flathub.org). The CardputerZero's screen and hardware windows appear when you connect a CardputerZero.
 
 ### App Store
 
 Every app in the CardputerZero Store, laid out like the Mac App Store: Discover, Categories, search and Updates (with a badge when an update is waiting). Each app has its page with screenshots, permissions, size and source code link. **Get** downloads the package on the Zero, checks it against the Store's checksum and installs it together with what it depends on; the button turns into a progress ring and then into **Open**. Works on the computer and on the phone.
+
+On a Linux computer the App Store shows Flathub instead, and installs its apps with `flatpak` for the signed-in user (no administrator rights, except once to install `flatpak` itself with **Install Flatpak**); installed apps can be updated and uninstalled, and appear in **Apps**. The first app may take a while: it also downloads the shared runtime it needs, which can be several hundred MB. With several devices connected, pick a device at the top of the sidebar to see its store. Installs run on the device: closing the window does not stop them, and the window shows their progress again when it opens.
 
 ![App Store: Discover, an app page, Categories and Updates](docs/media/appstore.webp)
 
@@ -234,6 +237,31 @@ A Linux computer has no screen of its own to confirm a code on, so it does not o
 
 The desktop you use reaches the other device itself, so the other device only needs to be reachable from that machine, not from your browser.
 
+### On another network
+
+A device elsewhere (a VPS, a computer at another place) can be connected in three ways:
+
+- **Tailscale:** enter its Tailscale address (`100.x.y.z`) or MagicDNS name.
+- **HTTPS:** behind a reverse proxy or Cloudflare Tunnel, enter its `https://` address. The certificate must be valid; add the name in that device's **Settings → General → Names**.
+- **SSH:** choose **Connect via → SSH** and enter `user@host` (or `user@host:2222`). The desktop you use opens an SSH tunnel to that device with its own user's SSH keys and `known_hosts`, and keeps it open while the device is connected. It never asks for a password or accepts an unknown host key: connect once with `ssh user@host` in Terminal first. **ZeroDesk port** is the port ZeroDesk listens on there (8686).
+
+A plain `http://` address outside your local network, Tailscale or this machine is refused, because the access token would cross the Internet unencrypted.
+
+## Connectors
+
+**Settings → Connectors** links ZeroDesk to services it uses for you.
+
+### 1Password
+
+ZeroDesk keeps device access tokens in 1Password, so you never have to look one up on a device:
+
+1. On each device, open **Settings → Connectors**. If the 1Password CLI is missing, click **Install** (from 1Password's own package repository: Debian, Ubuntu, Raspberry Pi OS, Fedora, RHEL, openSUSE; elsewhere **Download** opens 1Password's download page).
+2. Paste a [1Password service account](https://developer.1password.com/docs/service-accounts/) token, click **Connect** and choose a vault the service account can write to.
+3. The device saves its access token in that vault as a Login item, `ZeroDesk — <hostname>`, tagged `zerodesk`, with its addresses. **Sign Out All** saves the new token there.
+4. On the desktop you use, **Settings → Devices → 1Password → Show Devices** lists the devices in the vault. **Connect** reads the token from 1Password on the device itself; it never reaches your browser.
+
+The sign-in page also works with the 1Password browser extension, which can fill in the token from that item.
+
 ## Keyboard shortcuts
 
 | Where | Keys | Action |
@@ -289,9 +317,10 @@ The desktop you use reaches the other device itself, so the other device only ne
 - **How signing in works:** a browser gets in only after someone presses OK on the device itself, scans the one-time code shown on the device's screen, or enters the device's access token. The browser then keeps a session cookie that scripts cannot read and that is never sent to other sites. Log out to remove it.
 - **Encryption:** the connection is plain HTTP, like most devices on a home network. Use ZeroDesk on networks you trust.
 - **Connected devices:** the desktop you sign in to keeps the access tokens of the devices you connect (in `~/.config/zerodesk/peers.json`, readable only by its user) and talks to them for you; the tokens never reach the browser. Anyone signed in to that desktop can use the connected devices, so connect only devices you would let that desktop's users into. **Sign Out All** on a device replaces its token and cuts every desktop that connected with the old one.
+- **1Password:** the service account token is kept in `~/.config/zerodesk/connectors/1password.json`, readable only by the device's user, and is never sent to a browser. Tokens go to the 1Password CLI through its environment and input, never its command line. Anyone signed in to the device can use what the service account can reach, so give it access to the ZeroDesk vault only.
 - **Privileges:** ZeroDesk runs as the device's normal user, never as root. Actions that need administrator rights ask for your password each time (GitHub edition: unless the device allows `sudo` without one); the password is used once and not stored.
 - **Apps with their own windows** run in an isolated frame: they cannot read your session or call ZeroDesk's functions except through the permissions they declare.
-- **Your data stays on the device.** ZeroDesk sends nothing about you anywhere. Outside requests: the App Store reads the official CardputerZero Store catalogue, icons, screenshots and packages from GitHub or the Store's China mirror (chosen with a country lookup at ipinfo.io, as the device's own Store does), and checks every package against the Store's checksum; the first use of Piano downloads the piano samples from a public sample library.
+- **Your data stays on the device.** ZeroDesk sends nothing about you anywhere. Outside requests: the App Store reads the official CardputerZero Store catalogue, icons, screenshots and packages from GitHub or the Store's China mirror (chosen with a country lookup at ipinfo.io, as the device's own Store does), and checks every package against the Store's checksum; on a Linux computer the App Store reads Flathub's catalogue and images from flathub.org and installs from Flathub with `flatpak`; the first use of Piano downloads the piano samples from a public sample library.
 
 ## Update
 

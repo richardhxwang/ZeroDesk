@@ -152,7 +152,7 @@ func (s *server) handleQRLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// qrLoginURL is what the screen encodes; port is servedPort ("" for 80).
+// qrLoginURL is what the screen encodes; port is serving.linkPort ("" for 80).
 func qrLoginURL(addr, port, key string) string {
 	return fmt.Sprintf("http://%s%s%s%s", addr, portSuffix(port), qrLoginPrefix, key)
 }

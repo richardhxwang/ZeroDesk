@@ -20,7 +20,7 @@ Developer notes. End-user documentation is in the [README](../README.md).
 
 ## Platforms
 
-The same binary runs on two kinds of machine (`agent/platform.go`): **cp0**, the CardputerZero (found by its `tca8418` keyboard, or `-platform cp0`), and **generic**, any other Linux computer. `GET /api/capabilities` (also inside `GET /api/session`) says what this machine offers: `device_screen`, `device_keyboard`, `launcher_apps`, `virtual_screen`, `desktop_apps`, `graphical_session`, `linux_desktop`, `store`, `microphone`, `zagent`. A window in `ui/src/configs/apps/apps-config.ts` with `requires: '<capability>'` is shown only where it is available (Dock, menus, Apps, phone); routes that make no sense on a generic machine answer `404 {"error":"not available on this machine"}` instead of falling through to the web UI. Before sign-in, `GET /api/hello` tells the sign-in page only the platform and whether pairing applies.
+The same binary runs on two kinds of machine (`agent/platform.go`): **cp0**, the CardputerZero (found by its `tca8418` keyboard, or `-platform cp0`), and **generic**, any other Linux computer. `GET /api/capabilities` (also inside `GET /api/session`) says what this machine offers: `device_screen`, `device_keyboard`, `launcher_apps`, `virtual_screen`, `desktop_apps`, `graphical_session`, `linux_desktop`, `store` (the CardputerZero Store), `app_store` (the App Store window: the CardputerZero Store, or Flathub on a generic machine Flathub builds for; `store_kind` says which), `flatpak`, `microphone`, `zagent`. A window in `ui/src/configs/apps/apps-config.ts` with `requires: '<capability>'` is shown only where it is available (Dock, menus, Apps, phone); routes that make no sense on a generic machine answer `404 {"error":"not available on this machine"}` instead of falling through to the web UI. Before sign-in, `GET /api/hello` tells the sign-in page only the platform and whether pairing applies.
 
 On a generic machine:
 
@@ -33,9 +33,49 @@ On a generic machine:
 
 ## Several devices on one desktop
 
-`agent/peers.go`. The desktop the browser signed in to keeps the other devices in `~/.config/zerodesk/peers.json` (0600: id, name, URL, token) and proxies `/d/<8-hex id>/…` to each with `httputil.ReverseProxy`: the browser's cookies, `Origin`, `Referer` and `Sec-Fetch-*` are dropped and the device's token goes in `X-ZeroDesk-Token`, so the other device sees a script with its token; `Set-Cookie` is dropped from answers and `Location` gets the prefix back; WebSockets pass through. Tokens never reach the browser (`GET /api/peers` lists devices without them).
+`agent/peers.go`. The desktop the browser signed in to keeps the other devices in `~/.config/zerodesk/peers.json` (0600: id, name, URL, token; written before the list in memory changes). Tokens never reach the browser: `GET /api/peers` lists devices without them, and `GET /api/access-token` (this device's own token, to paste into another desktop) answers only a signed-in browser. Adding a device probes it without redirects and checks that it is a ZeroDesk before the token is stored; this device's own token is never sent.
 
-A window of another device (`PeerApp.svelte`) is a same-origin iframe of `/d/<id>/?embed=<window id>`, which mounts `Embed.svelte` instead of the desktop: just that window's content. Every absolute path the UI uses goes through `devpath()` (`ui/src/lib/base.ts`) so it carries the `/d/<id>` prefix there; `api()`, `post()` and `ws_url()` do it already, and links the agent sends back (icons, store assets) are prefixed where they are loaded. The embedded page asks the desktop around it to open or close windows with `postMessage({zerodesk: 'open' | 'close'})`; the desktop accepts it only from one of its own `iframe[data-peer]` frames. Window ids are `peer:<peer id>:<window id>`.
+**A window of another device is not trusted with this desktop's origin.** The desktop asks for a capability (`POST /api/peers/{id}/window`, signed-in browser only; a script with the token gets 403) and `PeerApp.svelte` frames `/p/<capability>/?embed=<window id>` in an iframe sandboxed without `allow-same-origin`. The page gets an opaque origin: no cookies or storage of this desktop, no access to its document or API. Every answer from `/p/` carries `Access-Control-Allow-Origin: *`, `Cross-Origin-Resource-Policy: cross-origin`, `Referrer-Policy: no-referrer` and this desktop's own sandbox as a separate `Content-Security-Policy` (the device's `frame-ancestors` is dropped; its other policies stay, and the browser enforces all of them).
+
+- **Proxying:** `/p/<cap>/…` goes to the device with `httputil.ReverseProxy`. The browser's cookies, `Origin`, `Referer` and `Sec-Fetch-*` are dropped and the device's token goes in `X-ZeroDesk-Token`. `Set-Cookie` is dropped from answers and a `Location` inside the window's reach gets the prefix back (others are removed). WebSockets pass through.
+- **Web apps inside such a window:** a `/x/` web app gets a child capability (`POST /p/<cap>/.zerodesk/child {"path":"/x/<app cap>/"}`, answered by this desktop, never sent on). `/p/<child>/…` reaches only `/x/<app cap>/…` on the device, so the app's URL never holds the window's capability, which reaches the whole device.
+- **Revocation:** a capability ends with the browser session that asked for it (sign-out, Sign Out All), when the window closes (`DELETE /api/peers/windows/{cap}`), when the device is removed, and after 12 hours. Its children end with it. Each end also closes every connection it opened (tracked as `pw:<cap>`).
+- **Reclaiming on the device:** the other device cannot tell when the frame disappears. A virtual copy of an app stops 20 s after its last `/ws/vapp` viewer leaves, or 20 s after it starts if no viewer ever connects. A web app window opened with a token (no browser session there) sends a heartbeat every 30 s and closes after 3 minutes of silence, and its backend stops with it.
+
+**Reaching a device.** Each device is reached one of three ways:
+
+- **`http://`:** only to an address on a local network (private, link-local and loopback ranges, and 100.64/10 for Tailscale and CGNAT), checked on the address actually connected to. Anywhere else the token would cross the Internet in clear text, so the device is refused with `public_http`, both when it is added and on every connection. Plain-http devices never use a proxy from the environment.
+- **`https://`:** certificates are checked, and redirects are not followed.
+- **`ssh://[user@]host[:port][?zerodesk=<port>]`:** for a VPS or a computer on another network (`agent/sshtunnel.go`). The agent runs `ssh -N -L` with BatchMode and `StrictHostKeyChecking=yes`, as the service's own user and with that user's keys and `known_hosts`, so it never prompts. Failures come back as `ssh_host_key`, `ssh_auth`, `ssh_unreachable` or `ssh_missing`. There is one tunnel per device, started on demand and restarted with backoff. It stops when the device is removed, after 15 minutes unused, or when the agent exits.
+
+**Connectors** (`agent/connectors.go`, Settings › Connectors). 1Password (`agent/onepassword.go`) is the first:
+
+- The agent holds a service account token in `~/.config/zerodesk/connectors/1password.json` (0600).
+- It keeps this device's token in the chosen vault as a Login item, `ZeroDesk — <hostname>`, tagged `zerodesk`, with the device's addresses as URLs. The item is saved again after Sign Out All.
+- From the same vault it adds other devices: the agent reads their tokens itself, and the browser never sees one.
+- Tokens reach `op` through its environment and stdin, never argv. `op` gets a home of its own, and the daemons it starts are ended after use.
+- The CLI is installed from 1Password's apt repository after its signing key is checked against the published fingerprint.
+
+`Embed.svelte` mounts just that window's content instead of the desktop. Every absolute path the UI uses goes through `devpath()` (`ui/src/lib/base.ts`) so it carries the `/p/<cap>` prefix there; `api()`, `post()` and `ws_url()` do it already, and links the agent sends back (icons, store assets) are prefixed where they are loaded.
+
+**Messages.** The page has an opaque origin, so it posts with target `'*'` through `tell_host()` and nothing it sends is secret. The desktop accepts a message only if `e.origin === 'null'` and `e.source` is one of its own `iframe[data-peer]` frames, and it opens only windows that device offers (`peer_can_open`).
+
+- **Page to desktop:** `open` (with the window's layout from the device's manifest, checked and clamped), `icon` (that device's icon as a `data:image` URL of at most 256 KB), `close`, `focus`, `drag`, `zoom`, `resize`, `ready` and `host-settings`.
+- **Desktop to page:** `prefs` (scheme, language, reduced motion, terminal settings) and `nav` (a Settings pane).
+
+Window ids are `peer:<peer id>:<window id>`.
+
+## App Store
+
+One window (`ui/src/components/apps/AppStore/`) for every device: the sidebar lists the devices that have a store (`StoreDevices.svelte`, hidden inside another device's window). This device's store is `StoreMain.svelte`; a connected device's is that device's own page in a frame (`PeerStore.svelte`: `/p/<cap>/?embed=appstore&nested=1`, sandboxed like `PeerApp.svelte`, `data-window="appstore"` so its title bar moves this window). With `nested` the page shows no sidebar or tabs; the window around it sends `{zerodesk: 'store-nav', pane, query, reset}` and gets `{zerodesk: 'store-state', pane, query, updates}` back.
+
+| | CardputerZero | Generic Linux |
+|---|---|---|
+| Catalogue | `GET /api/store/catalog`, `/api/store/asset` (`store.go`) | Flathub API v2, fetched and cached by the agent (`flathub.go`): `GET /api/flathub/list?c=popular\|new\|updated\|trending\|cat:<id>&page&per&lang`, `/search?q`, `/app?id`, `/asset?u` (dl.flathub.org only), `/status` (flatpak present, Flathub remote, installed apps, updates from `flatpak remote-ls --updates`) |
+| Install | download, sha256, one root command (`cp0Install`) | `flatpak install --user -y flathub <id>` (`flathub_cli.go`); also `update` and `uninstall`; ids checked with `validFlatpakID`, no shell |
+| Without flatpak | | `POST /api/flathub/setup {password}`: the distribution's package (apt, dnf, zypper, pacman, apk) through the password flow (`privileged.go`), then `flatpak remote-add --user --if-not-exists flathub …` |
+
+Installs are jobs of the device (`storejobs.go`): `POST /api/store/jobs {action, id, name, icon, password}` answers at once (`202 {id}`; a CardputerZero Store job checks the password now and keeps it in memory only until its root command has run); `GET /api/store/jobs` lists them (`state` queued, running, done, failed; `pct` 0..1 or -1; `step`, the Flatpak operation running; `log`, the end of the output); `DELETE /api/store/jobs/{id}` cancels a waiting job or clears a finished one. One job runs at a time; closing the window does not stop them. Flatpak apps appear in Apps because `xdgDataDirs` adds Flatpak's export directories (the user's, then `/var/lib/flatpak`) on a generic machine.
 
 ## Windows and their data sources
 

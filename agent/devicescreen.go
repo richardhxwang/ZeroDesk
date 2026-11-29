@@ -37,7 +37,8 @@ type screenInfo struct {
 	Running bool
 	Host    string   // e.g. cardputerzero.local
 	Addrs   []string // LAN IPv4 addresses
-	Port    string   // the port in links to the device, "" for 80 (servedPort)
+	Link    string   // the address links use: one of Addrs ZeroDesk listens on, "" if none
+	Port    string   // the port links use, "" for 80 (serving.linkPort)
 	Lang    string
 	QR      string // sign-in link shown as a QR code; empty hides it
 	Pending string // "starting" or "stopping" while S is being acted on
@@ -56,16 +57,6 @@ func gatherScreenInfo() screenInfo {
 	info := screenInfo{Lang: launcherLang()}
 	host, _ := os.Hostname()
 	info.Host = strings.ToLower(host) + ".local"
-	// Where the service listens is what it published (port80.go), not what
-	// answers on port 80: that may be another web server.
-	info.Port = "8686"
-	if sv, ok := readServing(); ok {
-		info.Port = sv.Port
-		if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", sv.Listen), 300*time.Millisecond); err == nil {
-			c.Close()
-			info.Running = true
-		}
-	}
 	ifs, _ := net.Interfaces()
 	for _, ifc := range ifs {
 		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 || strings.HasPrefix(ifc.Name, "tailscale") || strings.HasPrefix(ifc.Name, "docker") {
@@ -78,7 +69,25 @@ func gatherScreenInfo() screenInfo {
 			}
 		}
 	}
+	// Where the service listens is what it published (port80.go), not what
+	// answers on port 80: that may be another web server.
+	sv, ok := readServing()
+	if !ok {
+		sv = serving{Main: ":8686"}
+	} else if c, err := net.DialTimeout("tcp", sv.probeAddr(), 300*time.Millisecond); err == nil {
+		c.Close()
+		info.Running = true
+	}
+	info.useServing(sv)
 	return info
+}
+
+// useServing sets Link and Port from where ZeroDesk listens.
+func (info *screenInfo) useServing(sv serving) {
+	info.Link, info.Port = "", sv.mainPort()
+	if ip, port, ok := sv.link(info.Addrs); ok {
+		info.Link, info.Port = ip, port
+	}
 }
 
 // launcherLang follows the launcher's language setting when it has one.
@@ -224,8 +233,8 @@ func renderScreen(w, h int, info screenInfo) (*image.RGBA, error) {
 	}
 	drawText(img, small, open, 16, 62+y, dim)
 	drawText(img, big, "http://"+info.Host+port, 16, 88+y, white)
-	if len(info.Addrs) > 0 {
-		alt := t.or + "  http://" + info.Addrs[0] + port
+	if info.Link != "" {
+		alt := t.or + "  http://" + info.Link + port
 		drawText(img, small, fitText(small, alt, w-32), 16, 110+y, dim)
 	}
 	if info.WiFi != "" {
@@ -464,9 +473,9 @@ func runDeviceScreen(fbPath, kbdMatch string) int {
 			}
 			info.WiFi = wifi
 		}
-		if info.Running && len(info.Addrs) > 0 {
+		if info.Running && info.Link != "" {
 			if k, err := currentQRKey(qrKeyPath(), time.Now()); err == nil {
-				info.QR = qrLoginURL(info.Addrs[0], info.Port, k.key)
+				info.QR = qrLoginURL(info.Link, info.Port, k.key)
 			}
 		}
 		img, err := renderScreen(geo.width, geo.height, info)

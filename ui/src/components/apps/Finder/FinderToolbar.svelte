@@ -5,6 +5,7 @@
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import { APPS_LOCATION, TRASH_LOCATION } from '🍎/state/finder_nav.svelte.ts';
 	import { install_path } from '🍎/state/installer.svelte.ts';
+	import { available } from '🍎/state/capabilities.svelte.ts';
 	import type { FinderState } from './finder_state.svelte.ts';
 
 	let {
@@ -51,7 +52,7 @@
 			</label>
 		{:else}
 		{#if sel && !sel.dir}
-			{#if sel.name.toLowerCase().endsWith('.deb')}
+			{#if sel.name.toLowerCase().endsWith('.deb') && available('deb_packages')}
 				<ToolButton label={t('finder.install')} onclick={() => sel && install_path(sel.path)} text>
 					<Glyph name="arrow_down_to_line" size={14} />
 				</ToolButton>

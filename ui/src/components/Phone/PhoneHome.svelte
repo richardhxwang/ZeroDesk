@@ -3,7 +3,7 @@
 	import { learn_device_icons } from '🍎/lib/icons.svelte.ts';
 	import { cached, revalidate } from '🍎/lib/swr.svelte.ts';
 	import { data, type DeviceApp } from '🍎/state/app_preload.ts';
-	import { config_of, load_web_apps, native_of, open_app, open_device_app, open_peer_app, title_of, web_apps } from '🍎/state/apps.svelte.ts';
+	import { config_of, load_web_apps, native_of, open_app, open_device_app, open_peer_app, opens_elsewhere, title_of, web_apps } from '🍎/state/apps.svelte.ts';
 	import { devices, peer_windows_for } from '🍎/state/devices.svelte.ts';
 	import { available, caps } from '🍎/state/capabilities.svelte.ts';
 	import { format_bytes, t } from '🍎/state/i18n.svelte.ts';
@@ -45,7 +45,8 @@
 	});
 
 	const items = $derived.by<Item[]>(() => {
-		const system: Item[] = SYSTEM.map((id) => ({ key: id, id, name: title_of(id), kind: 'builtin' }));
+		// the page says whose apps these are: a tile names only the app
+		const system: Item[] = SYSTEM.map((id) => ({ key: id, id, name: t(config_of(id).title), kind: 'builtin' }));
 		const devices: Item[] = device_list
 			.filter((a) => !a.terminal)
 			.map((a) => ({ key: `dev:${a.id}`, id: a.id, name: a.name, kind: 'device' as const }));
@@ -54,10 +55,10 @@
 			.map((w) => ({ key: `web:${w.id}`, id: `web:${w.id}`, name: w.name, kind: 'web' as const }));
 		// apps being installed from the App Store, as on iOS: a grey icon whose ring fills
 		const installing: Item[] = Object.entries(store_state.tasks)
-			.filter(([, task]) => task.phase !== 'auth')
+			.filter(([, task]) => task.phase !== 'auth' && task.action !== 'uninstall')
 			.map(([id, task]) => {
 				const a = store_state.apps.find((x) => x.id === id);
-				return { key: `inst:${id}`, id, name: a?.title ?? '', kind: 'installing' as const, icon: a?.icon, pct: task.pct };
+				return { key: `inst:${id}`, id, name: a?.title ?? task.name ?? '', kind: 'installing' as const, icon: a?.icon ?? task.icon, pct: task.pct };
 			})
 			.filter((it) => !device_list.some((d) => d.name === it.name));
 		return [...system, ...[...devices, ...web_only].sort((a, b) => a.name.localeCompare(b.name)), ...installing];
@@ -74,7 +75,7 @@
 		// the title takes about one row
 		const room = Math.max(4, per_page - 4);
 		for (const p of devices.peers.filter((d) => d.online)) {
-			const list: Item[] = peer_windows_for(p).map((id) => ({ key: `peer:${p.id}:${id}`, id, name: title_of(id), kind: 'peer', peer: p.id }));
+			const list: Item[] = peer_windows_for(p).map((id) => ({ key: `peer:${p.id}:${id}`, id, name: t(config_of(id).title), kind: 'peer', peer: p.id }));
 			for (let i = 0; i < list.length; i += room) out.push({ title: p.name, items: list.slice(i, i + room) });
 		}
 		return out;
@@ -84,7 +85,8 @@
 		if (it.kind === 'builtin') open_app(it.id);
 		else if (it.kind === 'peer' && it.peer) open_peer_app(it.peer, it.id);
 		else open_device_app({ id: it.id, name: it.name });
-		phone.home = false;
+		// a Linux computer's desktop app opens on its own screen, not here: stay on the home screen
+		if (it.kind !== 'device' || !opens_elsewhere()) phone.home = false;
 	}
 
 	function on_scroll() {

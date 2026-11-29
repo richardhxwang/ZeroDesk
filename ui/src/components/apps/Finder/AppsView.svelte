@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { EMBED } from '🍎/lib/base.ts';
 	import { fetch_device_apps } from '🍎/state/app_preload.ts';
+	import { learn_device_icons } from '🍎/lib/icons.svelte.ts';
 	import { onMount } from 'svelte';
 	import { post } from '🍎/lib/api.ts';
 	import AppIcon from '🍎/components/SVG/AppIcon.svelte';
 	import DeviceIcon from '🍎/components/SVG/DeviceIcon.svelte';
-	import { native_of, open_app, open_device_app } from '🍎/state/apps.svelte.ts';
+	import { load_web_apps, native_of, open_app, open_device_app, web_apps } from '🍎/state/apps.svelte.ts';
 	import { show_context_menu } from '🍎/state/contextmenu.svelte.ts';
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import { available } from '🍎/state/capabilities.svelte.ts';
@@ -14,7 +15,7 @@
 	// Finder ▸ Applications: every app installed on the Zero, as icons.
 	// Double-click opens it on this computer. Apps are not deleted from here:
 	// the Cardputer Zero manages its own apps.
-	type DeviceApp = { id: string; name: string; terminal: boolean; hasIcon: boolean };
+	type DeviceApp = { id: string; name: string; terminal: boolean; hasIcon: boolean; icon?: string; iconOpaque?: boolean };
 
 	let { query = '' }: { query?: string } = $props();
 
@@ -28,7 +29,14 @@
 
 	async function load() {
 		try {
-			list = (await fetch_device_apps()).filter((a) => !a.terminal);
+			const [all] = await Promise.all([fetch_device_apps(), load_web_apps()]);
+			// the icons are this device's: the grid draws them from here, also inside another desktop
+			learn_device_icons(all);
+			// as in Launchpad: apps that only exist as a ZeroDesk web UI too (docs/APP-SPEC.md)
+			const web_only: DeviceApp[] = Object.values(web_apps)
+				.filter((w) => !w.device_app)
+				.map((w) => ({ id: `web:${w.id}`, name: w.name, terminal: false, hasIcon: true }));
+			list = [...all.filter((a) => !a.terminal), ...web_only].sort((x, y) => x.name.localeCompare(y.name));
 		} catch (e) {
 			error = (e as Error).message;
 		}
@@ -60,7 +68,7 @@
 		selected = a.id;
 		show_context_menu(e, [
 			{ label: t('apps.open'), action: () => open(a) },
-			...(available('device_screen') ? [{ label: t('vapp.open_on_zero'), action: () => open_on_zero(a), break_after: true }] : []),
+			...(available('device_screen') && !a.id.startsWith('web:') ? [{ label: t('vapp.open_on_zero'), action: () => open_on_zero(a), break_after: true }] : []),
 			// the Dock belongs to the desktop around a window of another device, which would not know the app
 			...(EMBED ? [] : [{ label: t('apps.keep_in_dock'), action: () => pin({ id: a.id, name: a.name }) }]),
 		]);
@@ -86,7 +94,9 @@
 			ondragstart={(e) => drag_start(e, a)}
 		>
 			<span class="icon">
-				{#if native_of[a.id]}
+				{#if a.id.startsWith('web:')}
+					<AppIcon id={a.id} size={56} />
+				{:else if native_of[a.id]}
 					<AppIcon id={native_of[a.id]} size={56} />
 				{:else if a.hasIcon}
 					<DeviceIcon id={a.id} size={56} />

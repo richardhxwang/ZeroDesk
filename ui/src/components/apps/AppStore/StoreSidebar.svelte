@@ -1,9 +1,12 @@
 <script lang="ts">
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import StoreSearch from './StoreSearch.svelte';
+	import type { StoreDevice } from './StoreDevices.svelte';
+	import StoreDevices from './StoreDevices.svelte';
 
-	// The window's sidebar, as in Settings: search, then the Store's pages.
-	// A narrow window hides it and shows the same pages as tabs instead.
+	// The window's sidebar, as in Settings: the devices (when there are
+	// several), search, then the Store's pages. A narrow window hides it and
+	// shows the same as tabs instead.
 
 	type Pane = 'discover' | 'categories' | 'updates';
 
@@ -14,6 +17,9 @@
 		updates,
 		ongo,
 		onsearch,
+		devices = [],
+		device = '',
+		onpick,
 	}: {
 		pane: Pane;
 		query: string;
@@ -22,11 +28,18 @@
 		updates: number;
 		ongo: (p: Pane) => void;
 		onsearch: () => void;
+		devices?: StoreDevice[];
+		/** '' for this device */
+		device?: string;
+		onpick?: (id: string) => void;
 	} = $props();
 </script>
 
 <aside class="sidebar">
 	<div class="lights-band app-window-drag-handle"></div>
+	{#if devices.length > 1 && onpick}
+		<StoreDevices {devices} {device} {onpick} />
+	{/if}
 	<StoreSearch bind:value={query} oninput={onsearch} />
 	<nav>
 		<button class="item" class:active={pane === 'discover' && browsing} onclick={() => ongo('discover')}>

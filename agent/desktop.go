@@ -88,6 +88,75 @@ func pcmanfmWallpaper(home, root string, accept func(string) string) string {
 	return ""
 }
 
+// pcmanfmQtWallpaper reads LXQt's wallpaper. pcmanfm-qt (unlike GTK
+// PCManFM's desktop-items-<n>.conf) keeps it in <profile>/settings.conf, a
+// QSettings file: Wallpaper= and WallpaperMode= in [Desktop]. LXQt starts it
+// with the "lxqt" profile; the user's files come before the system defaults
+// in /etc/xdg. WallpaperMode=none is a plain color: no wallpaper.
+func pcmanfmQtWallpaper(home, root string) string {
+	var confs []string
+	for _, base := range []string{filepath.Join(home, ".config", "pcmanfm-qt"), filepath.Join(root, "etc", "xdg", "pcmanfm-qt")} {
+		m, _ := filepath.Glob(filepath.Join(base, "*", "settings.conf"))
+		rank := func(p string) int {
+			switch filepath.Base(filepath.Dir(p)) {
+			case "lxqt":
+				return 0
+			case "default":
+				return 1
+			}
+			return 2
+		}
+		sort.SliceStable(m, func(i, j int) bool { return rank(m[i]) < rank(m[j]) })
+		confs = append(confs, m...)
+	}
+	for _, c := range confs {
+		wall, mode, ok := qtDesktopWallpaper(c)
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(mode, "none") {
+			return ""
+		}
+		if p := usableWallpaper(wall); p != "" {
+			return p
+		}
+	}
+	return ""
+}
+
+// qtDesktopWallpaper returns Wallpaper= and WallpaperMode= of the [Desktop]
+// group; ok when the file has a Wallpaper= there.
+func qtDesktopWallpaper(conf string) (wall, mode string, ok bool) {
+	f, _, err := openRegular(conf)
+	if err != nil {
+		return "", "", false
+	}
+	defer f.Close()
+	inDesktop := false
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, "[") {
+			inDesktop = line == "[Desktop]"
+			continue
+		}
+		if !inDesktop {
+			continue
+		}
+		k, v, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		switch strings.TrimSpace(k) {
+		case "Wallpaper":
+			wall, ok = strings.TrimSpace(v), true
+		case "WallpaperMode":
+			mode = strings.Trim(strings.TrimSpace(v), `"`)
+		}
+	}
+	return wall, mode, ok
+}
+
 // handleLogout ends this browser's session on the server, not just its cookie.
 func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil && s.sessions != nil {
@@ -194,11 +263,12 @@ const (
 	deskKDE      = "kde"
 	deskXfce     = "xfce"
 	deskPCManFM  = "pcmanfm" // LXDE, Raspberry Pi OS
+	deskLXQt     = "lxqt"    // pcmanfm-qt draws LXQt's desktop
 )
 
 // desktopOrder is the order the settings are tried in when no running
 // desktop is recognised.
-var desktopOrder = []string{deskGNOME, deskCinnamon, deskMATE, deskKDE, deskXfce, deskPCManFM}
+var desktopOrder = []string{deskGNOME, deskCinnamon, deskMATE, deskKDE, deskXfce, deskLXQt, deskPCManFM}
 
 // desktopProcs maps the process that draws a desktop to that desktop, in the
 // order they are looked for (pcmanfm also runs as a plain file manager, so it
@@ -211,7 +281,8 @@ var desktopProcs = [][2]string{
 	{"mate-panel", deskMATE},
 	{"caja", deskMATE},
 	{"wf-panel-pi", deskPCManFM},
-	{"pcmanfm-qt", deskPCManFM},
+	{"pcmanfm-qt", deskLXQt},
+	{"lxqt-panel", deskLXQt},
 	{"pcmanfm", deskPCManFM},
 }
 
@@ -312,6 +383,8 @@ func desktopWallpaper(desk, home, root string, gsettings func(schema, key string
 		return xfceWallpaper(home)
 	case deskPCManFM:
 		return pcmanfmWallpaper(home, root, usableWallpaper)
+	case deskLXQt:
+		return pcmanfmQtWallpaper(home, root)
 	}
 	return ""
 }

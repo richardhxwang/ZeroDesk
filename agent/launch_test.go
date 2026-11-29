@@ -376,3 +376,66 @@ func TestGraphicalEnvAddsXWayland(t *testing.T) {
 		t.Fatalf("env without XWayland = %v", env)
 	}
 }
+
+// fakeLoginctl answers for this user's logind sessions: session 4 is the
+// active local Xorg one on :3, c2 a text console.
+func fakeLoginctl(t *testing.T, session4 string) map[string]string {
+	t.Helper()
+	uid := strconv.Itoa(os.Getuid())
+	return map[string]string{"loginctl": `case "$1 $2" in
+"show-user ` + uid + `") printf 'Display=4\nSessions=c2 4\n' ;;
+"show-session c2") printf 'Display=\nType=tty\nActive=no\nRemote=no\nUser=` + uid + `\n' ;;
+"show-session 4") printf '` + session4 + `' ;;
+*) exit 1 ;;
+esac`}
+}
+
+// A display manager's Xorg owns its socket as root. An agent started as a
+// system service (no $DISPLAY) takes the display of this user's active local
+// X11 session from logind, and that session's X authorization, but does not
+// accept root's sockets it merely finds.
+func TestGraphicalEnvFromLogindXorgSession(t *testing.T) {
+	rt := shortTempDir(t)
+	t.Setenv("XDG_RUNTIME_DIR", rt)
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("DISPLAY", "")
+	t.Setenv("XAUTHORITY", "")
+	oldX, oldOwner, oldProc := x11SocketDir, socketOwner, sessionProcRoot
+	t.Cleanup(func() { x11SocketDir, socketOwner, sessionProcRoot = oldX, oldOwner, oldProc })
+	x11SocketDir = filepath.Join(rt, "x11")
+	socketOwner = func(os.FileInfo) int { return 0 } // every X socket is root's, as Xorg.wrap makes them
+	if err := os.Mkdir(x11SocketDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	listenUnix(t, filepath.Join(x11SocketDir, "X0")) // another seat's server
+	listenUnix(t, filepath.Join(x11SocketDir, "X3"))
+	// a process of session 4 carries the authorization file
+	auth := filepath.Join(t.TempDir(), "xauth_Ab12Cd")
+	writeFile(t, auth, "cookie")
+	proc := t.TempDir()
+	writeFile(t, filepath.Join(proc, "2001", "cgroup"), "0::/user.slice/user-"+strconv.Itoa(os.Getuid())+".slice/session-4.scope\n")
+	writeFile(t, filepath.Join(proc, "2001", "environ"), "HOME=/home/me\x00DISPLAY=:3\x00XAUTHORITY="+auth+"\x00")
+	sessionProcRoot = proc
+	uid := strconv.Itoa(os.Getuid())
+
+	fakeBin(t, nil)
+	if env := graphicalEnv(); env != nil {
+		t.Fatalf("root's X sockets accepted without a login session: %v", env)
+	}
+	fakeBin(t, fakeLoginctl(t, `Display=:3\nType=x11\nActive=yes\nRemote=no\nUser=`+uid+`\n`))
+	env := graphicalEnv()
+	if !containsVar(env, "DISPLAY=:3") || !containsVar(env, "XAUTHORITY="+auth) {
+		t.Fatalf("env = %v, want DISPLAY=:3 and the session's XAUTHORITY", env)
+	}
+	// a remote or inactive session, or another user's, is not this desktop
+	for _, s := range []string{
+		`Display=:3\nType=x11\nActive=yes\nRemote=yes\nUser=` + uid + `\n`,
+		`Display=:3\nType=x11\nActive=no\nRemote=no\nUser=` + uid + `\n`,
+		`Display=:3\nType=x11\nActive=yes\nRemote=no\nUser=99999\n`,
+	} {
+		fakeBin(t, fakeLoginctl(t, s))
+		if env := graphicalEnv(); env != nil {
+			t.Fatalf("session %q accepted: %v", s, env)
+		}
+	}
+}

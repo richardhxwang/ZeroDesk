@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -32,8 +34,19 @@ func xdgDataDirs() []string {
 	if sys == "" {
 		sys = "/usr/local/share:/usr/share"
 	}
+	if !isCP0() {
+		// Flatpak apps (the user's, then the machine's), as flatpak's profile
+		// script puts them in a login's XDG_DATA_DIRS; a system service is
+		// started without it (flathub_cli.go)
+		sys = strings.Join(flatpakExportDirs(), ":") + ":" + sys
+	}
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		seen[d] = true
+	}
 	for _, d := range strings.Split(sys, ":") {
-		if d = strings.TrimSpace(d); d != "" && filepath.IsAbs(d) {
+		if d = filepath.Clean(strings.TrimSpace(d)); d != "" && filepath.IsAbs(d) && !seen[d] {
+			seen[d] = true
 			dirs = append(dirs, d)
 		}
 	}
@@ -234,16 +247,20 @@ func x11Socket(display string) string {
 	return filepath.Join(x11SocketDir, "X"+num)
 }
 
-// x11OwnerOK decides whose X socket is this user's display. Xorg.wrap runs the
-// server as root, so a root-owned socket counts when $DISPLAY names it; found
-// by scanning, only this user's own server does.
+// x11OwnerOK decides whose X socket is this user's display. Xorg.wrap and
+// display managers run the server as root, so a root-owned socket counts
+// when $DISPLAY or this user's logind session names it; found by scanning,
+// only this user's own server does.
 func x11OwnerOK(owner, me int, named bool) bool {
 	return owner == me || (named && owner == 0)
 }
 
+// socketOwner is fileUID except in tests, which cannot make root-owned sockets.
+var socketOwner = fileUID
+
 func x11Usable(p string, named bool) bool {
 	st, err := os.Stat(p)
-	return err == nil && x11OwnerOK(fileUID(st), os.Getuid(), named) && liveSocket(p)
+	return err == nil && x11OwnerOK(socketOwner(st), os.Getuid(), named) && liveSocket(p)
 }
 
 func runtimeDir() string {
@@ -293,7 +310,8 @@ func graphicalEnv() []string {
 	if os.Getenv("XDG_RUNTIME_DIR") == "" {
 		env = append(env, "XDG_RUNTIME_DIR="+rt)
 	}
-	w, display := waylandSocket(), x11Display()
+	w := waylandSocket()
+	display, xauth := x11Display()
 	if w == "" && display == "" {
 		return nil
 	}
@@ -303,8 +321,11 @@ func graphicalEnv() []string {
 	if display != "" {
 		env = append(withoutVar(env, "DISPLAY"), "DISPLAY="+display)
 		if os.Getenv("XAUTHORITY") == "" {
-			if xa := sessionXauthority(rt); xa != "" {
-				env = append(env, "XAUTHORITY="+xa)
+			if xauth == "" {
+				xauth = sessionXauthority(rt)
+			}
+			if xauth != "" {
+				env = append(env, "XAUTHORITY="+xauth)
 			}
 		}
 	}
@@ -317,18 +338,106 @@ func graphicalEnv() []string {
 }
 
 // x11Display returns this user's live X display: $DISPLAY when its socket
-// answers, otherwise the first live X socket of this user's own (Xorg or
-// XWayland), or "".
-func x11Display() string {
+// answers, then the X display of this user's active local logind session
+// (a display manager's Xorg, whose socket root owns), then the first live X
+// socket of this user's own (Xorg or XWayland). xauth is the authorization
+// file that session's processes use, when it was found. "" when none.
+func x11Display() (display, xauth string) {
 	if d := os.Getenv("DISPLAY"); d != "" {
 		if p := x11Socket(d); p != "" && x11Usable(p, true) {
-			return d
+			return d, ""
 		}
+	}
+	if d, xa := logindX11(os.Getuid()); d != "" {
+		return d, xa
 	}
 	socks, _ := filepath.Glob(filepath.Join(x11SocketDir, "X*"))
 	for _, p := range socks {
 		if x11Usable(p, false) {
-			return ":" + strings.TrimPrefix(filepath.Base(p), "X")
+			return ":" + strings.TrimPrefix(filepath.Base(p), "X"), ""
+		}
+	}
+	return "", ""
+}
+
+func loginctlValues(args ...string) map[string]string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "loginctl", args...).Output()
+	if err != nil {
+		return nil
+	}
+	return timedatectlValues(string(out)) // KEY=value lines
+}
+
+// logindX11 finds uid's active, local X11 session in logind (an agent
+// started as a system service has no $DISPLAY) and returns its display when
+// that socket answers, with the session's X authorization file.
+func logindX11(uid int) (display, xauth string) {
+	if !onPath("loginctl") {
+		return "", ""
+	}
+	me := strconv.Itoa(uid)
+	u := loginctlValues("show-user", me, "-p", "Display", "-p", "Sessions")
+	if u == nil {
+		return "", ""
+	}
+	ids := append([]string{u["Display"]}, strings.Fields(u["Sessions"])...)
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		v := loginctlValues("show-session", id, "-p", "Display", "-p", "Type", "-p", "Active", "-p", "Remote", "-p", "User")
+		if v == nil || v["User"] != me || v["Type"] != "x11" || v["Active"] != "yes" || v["Remote"] == "yes" || v["Display"] == "" {
+			continue
+		}
+		if p := x11Socket(v["Display"]); p != "" && x11Usable(p, true) {
+			return v["Display"], sessionEnvXauthority(sessionProcRoot, uid, id, v["Display"])
+		}
+	}
+	return "", ""
+}
+
+// sessionProcRoot is /proc except in tests.
+var sessionProcRoot = "/proc"
+
+// sessionEnvXauthority reads XAUTHORITY from the environment of uid's
+// processes in logind session id (their cgroup is …/session-<id>.scope) that
+// use display, and returns it when it is a regular file of uid's.
+func sessionEnvXauthority(procRoot string, uid int, id, display string) string {
+	ents, _ := os.ReadDir(procRoot)
+	scope := "/session-" + id + ".scope"
+	for _, e := range ents {
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		dir := filepath.Join(procRoot, e.Name())
+		if st, err := os.Stat(dir); err != nil || fileUID(st) != uid {
+			continue
+		}
+		cg, err := os.ReadFile(filepath.Join(dir, "cgroup"))
+		if err != nil || !strings.Contains(string(cg), scope) {
+			continue
+		}
+		env, err := os.ReadFile(filepath.Join(dir, "environ"))
+		if err != nil {
+			continue
+		}
+		var xa, d string
+		for _, kv := range strings.Split(string(env), "\x00") {
+			if v, ok := strings.CutPrefix(kv, "XAUTHORITY="); ok {
+				xa = v
+			} else if v, ok := strings.CutPrefix(kv, "DISPLAY="); ok {
+				d = v
+			}
+		}
+		if xa == "" || d != display {
+			continue
+		}
+		if st, err := os.Stat(xa); err == nil && st.Mode().IsRegular() && fileUID(st) == uid {
+			return xa
 		}
 	}
 	return ""
