@@ -1,6 +1,6 @@
 import { api, ApiError } from '🍎/lib/api.ts';
 import { BASE, EMBED } from '🍎/lib/base.ts';
-import { tour_ended, with_tour_state } from './session.svelte.ts';
+import { tour_active, tour_ended, with_tour_state } from './session.svelte.ts';
 
 /** Settings › General › Secure address (agent/https.go). */
 export type HTTPSMode = 'zerodesk' | 'domain' | 'server' | 'off';
@@ -43,18 +43,35 @@ function is_status(v: unknown): v is HTTPSStatus {
 	return !!s && typeof s === 'object' && MODES.includes(s.mode) && STATES.includes(s.state) && typeof s.ready === 'boolean';
 }
 
+// Replies can arrive in another order than they were asked for. Every read and change gets
+// the next number: a read sent before a change, or while one was on its way, may show the
+// setting from before it and is dropped, as is a reply older than the one shown.
+let seq = 0;
+/** the number of the reply https.status shows */
+let shown = 0;
+/** the number of the last change sent */
+let changed_at = 0;
+/** changes on their way */
+let changing = 0;
+
 /** Reads the setting. Returns it when the read worked, else null (and
- *  https.status keeps what an earlier read found). */
+ *  https.status keeps what an earlier read found). A reply overtaken by a
+ *  change or by a newer reply is dropped: null, and nothing is updated. */
 export async function load_https(): Promise<HTTPSStatus | null> {
+	const n = ++seq;
+	const during_change = changing > 0;
+	const current = () => !during_change && n > changed_at && n > shown;
 	https.loading = true;
 	try {
 		const st = await api<unknown>('/api/https');
+		if (!current()) return null;
 		if (!is_status(st)) throw new Error('not a secure address status');
+		shown = n;
 		https.status = st;
 		https.failed = false;
 		return st;
 	} catch {
-		https.failed = true;
+		if (current()) https.failed = true;
 		return null;
 	} finally {
 		https.loading = false;
@@ -62,13 +79,24 @@ export async function load_https(): Promise<HTTPSStatus | null> {
 }
 
 export async function save_https(body: { mode: HTTPSMode; domain?: string; server?: string; token?: string }): Promise<HTTPSStatus> {
-	const st = await api<HTTPSStatus>('/api/https', {
-		method: 'PUT',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(body),
-	});
-	https.status = st;
-	return st;
+	const n = ++seq;
+	changed_at = n;
+	changing++;
+	try {
+		const st = await api<HTTPSStatus>('/api/https', {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(body),
+		});
+		if (n > shown) {
+			shown = n;
+			https.status = st;
+			https.failed = false;
+		}
+		return st;
+	} finally {
+		changing--;
+	}
 }
 
 /** The HTTPS name answers from this browser (DNS-rebinding protection in
@@ -157,14 +185,19 @@ async function move_step(): Promise<HTTPSMove | 'later' | 'no_answer'> {
 		if (st.mode === 'off' || st.mode === 'invalid') return 'stay';
 		if (!st.ready || !st.url) return 'later';
 		if (!(await answers(st.url + 'api/hello'))) return 'no_answer';
-		// a tour in progress is finished first; the key is asked for after it (it lasts a minute)
-		await tour_ended();
-		const res = await fetch('/api/https/handoff', { method: 'POST', credentials: 'same-origin' });
-		if (!res.ok) return res.status >= 500 || res.status === 409 ? 'later' : refused();
-		const { url } = (await res.json()) as { url: string };
-		if (!url?.startsWith('https://')) return refused();
-		location.replace(with_tour_state(url));
-		return 'moving';
+		for (;;) {
+			// a tour in progress is finished first; the key is asked for after it (it lasts a minute)
+			await tour_ended();
+			const res = await fetch('/api/https/handoff', { method: 'POST', credentials: 'same-origin' });
+			if (!res.ok) return res.status >= 500 || res.status === 409 ? 'later' : refused();
+			const { url } = (await res.json()) as { url: string };
+			if (!url?.startsWith('https://')) return refused();
+			// a tour that started while the key was on its way (its timer, or the menu) is not
+			// cut off either: after it a new key is asked for, this one may have expired by then
+			if (tour_active()) continue;
+			location.replace(with_tour_state(url));
+			return 'moving';
+		}
 	} catch (e) {
 		if (e instanceof ApiError && e.status === 401) return 'stay'; // signed out
 		return 'later';

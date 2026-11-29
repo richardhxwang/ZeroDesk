@@ -207,6 +207,41 @@ const tests = {
 		await ctx.close();
 	},
 
+	// The tour starts (here from the menu) while the hand-off key is on its way: when the key
+	// comes, the page does not move in the middle of the tour; once it is closed a new key
+	// is asked for (the first may have expired meanwhile) and the page moves with that one.
+	async tour_starts_during_handoff() {
+		const { ctx, p } = await page();
+		await ctx.route('**/api/https', (r) => r.fulfill({ json: https_status() }));
+		Object.assign(name_state, { app: false, hello: () => true, seen: { hello: 0, q: 0 } });
+		let posts = 0;
+		let release = null;
+		await ctx.route(`${BASE}/api/https/handoff`, async (r) => {
+			const n = ++posts;
+			if (n === 1) await new Promise((res) => (release = res));
+			return r.fulfill({ json: { url: `${HTTPS_NAME}/q/key${n}`, check: `${HTTPS_NAME}/api/hello` } });
+		});
+		const used = [];
+		ctx.on('request', (r) => {
+			if (r.url().startsWith(`${HTTPS_NAME}/q/`)) used.push(r.url().slice(HTTPS_NAME.length));
+		});
+		await p.goto(BASE);
+		expect(await until(async () => release !== null, 15000), `the hand-off key was asked for (${posts})`);
+		await p.evaluate(() => {
+			localStorage.removeItem('zerodesk:tour:v1');
+			window.dispatchEvent(new Event('zerodesk-tour'));
+		});
+		expect(await until(() => tour_popover(p).isVisible(), 8000), 'the tour is playing');
+		release();
+		await sleep(3000);
+		expect(p.url().startsWith(BASE) && (await tour_popover(p).isVisible()), `the key came during the tour: no move in the middle of it (${p.url()})`);
+		expect(used.length === 0, `no key used during the tour (${used})`);
+		await p.getByRole('button', { name: 'Close Tour' }).click();
+		expect(await until(async () => p.url().startsWith(HTTPS_NAME), 15000), `moved on once the tour ended (${p.url()})`);
+		expect(posts === 2 && used.length === 1 && used[0] === '/q/key2', `with a new key (${posts} asked, used ${used})`);
+		await ctx.close();
+	},
+
 	// A tour finished at the plain address is not shown again at the HTTPS name the browser
 	// moves to (and one not finished yet is shown there, not before the move).
 	async tour_carried_to_https() {
@@ -341,6 +376,61 @@ const tests = {
 		expect(p.url() === before, `move.stay: the page stays (${p.url()})`);
 		await shot(p, 'secure-address-stay');
 		await ctx.close();
+	},
+
+	// Secure Address: a read sent before a change and answered after it shows the setting from
+	// before: it is dropped. The form and the setting stay as saved, and a stale "ready" does
+	// not stop following a change whose certificate is still on its way.
+	async t_r7_stale_read_after_save() {
+		const domain = { mode: 'domain', own_domain: 'a.example', domain: 'a.example', has_token: true };
+		const working = { state: 'working', ready: false, url: '' };
+		for (const [what, first, pick, saved, stale] of [
+			['Off saved', https_status(working), 'off', https_status({ mode: 'off', state: 'off', ready: false, url: '' }), https_status()],
+			['ZeroDesk saved over a domain', https_status({ ...domain, ...working }), 'zerodesk', https_status(working), https_status(domain)],
+		]) {
+			const { ctx, p } = await page();
+			await ctx.addInitScript(() => sessionStorage.setItem('zd_https_tried', '1')); // this page does not move
+			let phase = 'before';
+			let release = null;
+			let puts = 0;
+			let after = 0;
+			await ctx.route(`${BASE}/api/https`, async (r) => {
+				if (r.request().method() === 'PUT') {
+					puts++;
+					return r.fulfill({ json: saved });
+				}
+				if (phase === 'hold' && !release) {
+					await new Promise((res) => (release = res));
+					return r.fulfill({ json: stale });
+				}
+				if (phase === 'after') after++;
+				return r.fulfill({ json: phase === 'after' ? saved : first });
+			});
+			await p.goto(BASE, { waitUntil: 'networkidle' });
+			await close_windows(p);
+			await p.locator('[aria-label="Settings"]').first().click();
+			await sleep(1000);
+			const win = p.locator('section.window.active');
+			await win.getByText('General', { exact: true }).first().click();
+			const sel = win.locator('select[aria-label="Certificate"]');
+			expect(await until(async () => (await sel.inputValue()) === first.mode, 8000), `${what}: the form shows the setting read (${await sel.inputValue()})`);
+			phase = 'hold';
+			expect(await until(async () => release !== null, 8000), `${what}: a read is on its way`);
+			await sel.scrollIntoViewIfNeeded();
+			await sel.selectOption(pick);
+			expect(await until(async () => puts === 1 && (await sel.inputValue()) === pick, 8000), `${what}: saved (${puts} saves, ${await sel.inputValue()})`);
+			phase = 'after';
+			release(); // the read sent before the change answers now
+			await sleep(1500);
+			const shown = (await sel.locator('option:checked').innerText()).trim();
+			expect((await sel.inputValue()) === pick, `${what}: the late read does not change the form back (${await sel.inputValue()}, "${shown}")`);
+			expect((await win.getByText('zd-name.test', { exact: false }).count()) === 0, `${what}: the late read's address is not shown`);
+			if (saved.state === 'working') {
+				const n = after;
+				expect(await until(async () => after > n, 8000), `${what}: the change is still followed (${n} → ${after} reads)`);
+			}
+			await ctx.close();
+		}
 	},
 
 	// Finder: a device app opens its virtual screen only once the device is known to have no
