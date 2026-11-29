@@ -375,21 +375,64 @@ function open_in_host(id: AppID): boolean {
 
 const ICON_MAX = 256 * 1024;
 const ICON_TYPE = /^data:image\/(png|webp|jpeg|gif);base64,[A-Za-z0-9+/=]+$/;
+const ICON_RASTER = /^image\/(png|webp|jpeg|gif)$/;
+/** the size an icon in another format is drawn at for the desktop around (the Dock's largest tile, 2x) */
+const ICON_PX = 256;
 
-/** An icon as a data: URL, for a desktop that cannot load this device's URLs. */
+/** An icon as a data: URL, for a desktop that cannot load this device's URLs.
+ * PNG, WebP, JPEG and GIF go as they are; anything else (an SVG from a manifest
+ * or a .desktop file) is drawn here and goes as a PNG, so the desktop around
+ * only ever receives a bitmap and never markup from an app. */
 async function icon_data(src: string): Promise<string | undefined> {
 	try {
 		const res = await fetch(src);
+		if (!res.ok) return undefined;
 		const blob = await res.blob();
-		if (!res.ok || blob.size > ICON_MAX) return undefined;
-		return await new Promise((done) => {
-			const r = new FileReader();
-			r.onload = () => done(typeof r.result === 'string' ? r.result : undefined);
-			r.onerror = () => done(undefined);
-			r.readAsDataURL(blob);
-		});
+		if (blob.size > ICON_MAX * 4) return undefined;
+		const raster = ICON_RASTER.test(blob.type) && blob.size <= ICON_MAX;
+		const url = raster ? await data_url(blob) : await rasterize(blob);
+		return clean_icon(url);
 	} catch {
 		return undefined;
+	}
+}
+
+function data_url(blob: Blob): Promise<string | undefined> {
+	return new Promise((done) => {
+		const r = new FileReader();
+		r.onload = () => done(typeof r.result === 'string' ? r.result : undefined);
+		r.onerror = () => done(undefined);
+		r.readAsDataURL(blob);
+	});
+}
+
+/** Draws an image (an SVG as an image runs no scripts and loads nothing) into a PNG. */
+async function rasterize(blob: Blob): Promise<string | undefined> {
+	const url = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: 'image/svg+xml' }));
+	try {
+		const img = new Image();
+		img.decoding = 'async';
+		img.src = url;
+		await img.decode();
+		const canvas = document.createElement('canvas');
+		canvas.width = canvas.height = ICON_PX;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return undefined;
+		const w = img.naturalWidth,
+			h = img.naturalHeight;
+		if (blob.type.startsWith('image/') && !blob.type.startsWith('image/svg') && w > 0 && h > 0) {
+			// a bitmap too large to send: fills the square like the tile does (xMidYMid slice)
+			const k = Math.max(ICON_PX / w, ICON_PX / h);
+			ctx.drawImage(img, (ICON_PX - w * k) / 2, (ICON_PX - h * k) / 2, w * k, h * k);
+		} else {
+			// an SVG: its viewBox scaled to the square, as its own preserveAspectRatio says
+			ctx.drawImage(img, 0, 0, ICON_PX, ICON_PX);
+		}
+		return canvas.toDataURL('image/png');
+	} catch {
+		return undefined;
+	} finally {
+		URL.revokeObjectURL(url);
 	}
 }
 
