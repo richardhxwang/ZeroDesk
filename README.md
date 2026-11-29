@@ -2,11 +2,15 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
+<!-- #region intro -->
+
 **A desktop for any Linux computer or server, in your computer's or phone's browser.**
 
 ZeroDesk runs on a Linux computer, a cloud server (VPS) or a Raspberry Pi, and on the M5Stack CardputerZero. You use it from the browser of any computer or phone: directly on the same network, at a cloud server's internet address, or from elsewhere through port forwarding, Tailscale or Cloudflare Tunnel; zerodesk.cc gives each device an HTTPS address that browsers trust. On a computer it is a full desktop with windows and a Dock; on a phone it is a home screen of apps. Manage the device's files in Finder, run a Terminal, open its installed desktop apps and its Linux desktop, install apps from Flathub in the App Store, play music and the piano, record voice memos and change settings. Connect several devices and use their windows side by side on one desktop. On a CardputerZero, ZeroDesk also brings its own Store, its screen and its hardware into windows; see [CardputerZero](#cardputerzero). Nothing to install on the computer or phone you open it from, unless you use Tailscale, which runs on both ends.
 
 ![ZeroDesk on a Linux server: Finder on the home folder, a Terminal, then Apps](docs/media/linux-hero.webp)
+
+<!-- #endregion intro -->
 
 ## Contents
 
@@ -30,6 +34,8 @@ ZeroDesk runs on a Linux computer, a cloud server (VPS) or a Raspberry Pi, and o
 - [Contributing](#contributing)
 - [Acknowledgements](#acknowledgements)
 - [License](#license)
+
+<!-- #region features -->
 
 ## Features
 
@@ -118,6 +124,10 @@ Connect your ZeroDesk devices to each other in **Settings → Devices**, for exa
 On a phone ZeroDesk becomes an iPhone-style home screen: pages of app icons, a widget with the device's name, system, address and free space (and its battery and temperature when it has them), a Dock, and apps that open full screen. At an HTTPS address, add it to your home screen for a full-screen app. To sign in on the phone, open the one-time sign-in link from the device or enter a sign-in code on zerodesk.cc (see [Sign in on the local network](#sign-in-on-the-local-network)); a CardputerZero also shows a code on its screen to scan with the phone's camera.
 
 ![ZeroDesk on a phone, connected to a CardputerZero: home screen, App Store and Compass](docs/media/phone.webp)
+
+<!-- #endregion features -->
+
+<!-- #region install -->
 
 ## What you need
 
@@ -340,6 +350,10 @@ ZeroDesk runs as the account that ran `sudo`, starts on port 8686, and starts ag
 
 On a CardputerZero the command is `zerodesk-cp0`.
 
+<!-- #endregion install -->
+
+<!-- #region signin -->
+
 ## Sign in on the local network
 
 Without a sign-in code from zerodesk.cc, you can sign in directly on the same network.
@@ -353,6 +367,10 @@ cat ~/.config/zerodesk/token
 ```
 
 A Linux device has no screen of its own to confirm a code on, so it does not offer four-digit pairing. A CardputerZero does, and also shows a code to scan with a phone: see [Sign in on the CardputerZero](#sign-in-on-the-cardputerzero).
+
+<!-- #endregion signin -->
+
+<!-- #region connect -->
 
 ## Connect another device
 
@@ -378,6 +396,10 @@ A device elsewhere (a cloud server, a computer at another place) can be connecte
 - **Connect them** on zerodesk.cc, as above.
 
 A plain `http://` address outside your local network, Tailscale or this device is refused, because the access token would cross the internet unencrypted.
+
+<!-- #endregion connect -->
+
+<!-- #region connectors -->
 
 ## Connectors
 
@@ -433,6 +455,10 @@ Publishes ZeroDesk under your own domain on Cloudflare, with no port opened.
 2. On the device: in **Settings → Connectors → Cloudflare Tunnel**, click **Install**, paste the token under **Tunnel token** and click **Connect**. You can also add `--cloudflare-tunnel-token <your token>` to the ZeroDesk install command, or put it in **Options** on zerodesk.cc.
 3. Back in Cloudflare, under the tunnel's **Published application routes** (**Public Hostname** in older dashboards), add a hostname (for example `desk.example.com`) with the service shown on the card under **Service** (`http://localhost:8686`).
 4. Enter the same hostname under **Public hostname** on the card and save it, so ZeroDesk accepts that address. Then open `https://desk.example.com`. Cloudflare serves that address over HTTPS and passes it through the tunnel to `http://localhost:8686` on the device, whichever mode is set under Secure Address.
+
+<!-- #endregion connectors -->
+
+<!-- #region cardputerzero -->
 
 ## CardputerZero
 
@@ -541,6 +567,10 @@ On a CardputerZero, **Apps** lists every app of its launcher, sorted by category
 - **Network:** ZeroDesk also answers on port 80, so `http://zerodesk.local` and `http://cardputerzero.local` work without a port number.
 - **Commands** are named `zerodesk-cp0`, for example `sudo zerodesk-cp0 -signin-code`.
 
+<!-- #endregion cardputerzero -->
+
+<!-- #region tested -->
+
 ## Tested systems
 
 Results in x86-64 (amd64) test containers. Each run covers install, service start, start at boot, upgrade, removal, and the sign-in endpoints answering.
@@ -558,6 +588,10 @@ Results in x86-64 (amd64) test containers. Each run covers install, service star
 | CardputerZero (arm64) | Store `.deb` | 0.4.3 passed on the device; 0.5.0 still to be checked on the device |
 
 Not verified yet: the Debian 12 and Ubuntu 24.04 packages (only runtime tests on those); Rocky Linux and openSUSE Leap; the Linux packages and first boot on a Raspberry Pi or other arm64 computer; SELinux in enforcing mode; port forwarding on a real router, a real Cloudflare Tunnel connection and a full Tailscale sign-in; opening desktop apps and the Linux desktop window with a real graphical session. If something goes wrong on a system not listed, please open an issue with the output of `sudo journalctl -u zerodesk -n 100`.
+
+<!-- #endregion tested -->
+
+<!-- #region shortcuts -->
 
 ## Keyboard shortcuts
 
@@ -583,6 +617,10 @@ Not verified yet: the Debian 12 and Ubuntu 24.04 packages (only runtime tests on
 | Cardputer and app windows (CardputerZero) | any key | Sent to the device (⌘ shortcuts stay with your computer) |
 | Cardputer and app windows (CardputerZero) | scroll | Arrow keys, both directions |
 | Menus, sheets | Esc | Close |
+
+<!-- #endregion shortcuts -->
+
+<!-- #region troubleshooting -->
 
 ## Troubleshooting and FAQ
 
@@ -617,6 +655,10 @@ Not verified yet: the Debian 12 and Ubuntu 24.04 packages (only runtime tests on
 - **Typing in the Cardputer window does nothing.** Click the screen first; a ring around it shows that it receives your keys.
 - **An app runs on the device instead of in a window.** Some launcher apps need hardware access only the device can give; choose them in Apps and pick **Open on Zero**.
 
+<!-- #endregion troubleshooting -->
+
+<!-- #region security -->
+
 ## Security and privacy
 
 The full privacy notes (what the service sees, how long it keeps it, what is public, and how to check it yourself) are in [docs/PRIVACY.md](docs/PRIVACY.md).
@@ -634,6 +676,10 @@ The full privacy notes (what the service sees, how long it keeps it, what is pub
 - **Connectors:** the 1Password service account token, Tailscale auth key and Cloudflare tokens are kept under `~/.config/zerodesk/` in files readable only by the device's account, are never sent to a browser, and reach other programs through their environment, standard input or a 0600 file, never as command-line arguments. Values you put in the install command stay in that terminal's shell history until you delete the line; see [Connectors](#connectors). The Tailscale auth key is deleted once the device has joined. Anyone signed in to the device can use what a connector can reach, so give the 1Password service account access to the ZeroDesk vault only.
 - **Privileges:** ZeroDesk runs as the device's normal account, never as root. Actions that need administrator rights ask for your password each time, unless the device allows `sudo` without one (a Linux device, or the CardputerZero GitHub edition; the Store edition always asks); the password is used once and not stored.
 - **Apps with their own windows** run in an isolated frame: they cannot read your session or call ZeroDesk's functions except through the permissions they declare.
+
+<!-- #endregion security -->
+
+<!-- #region update -->
 
 ## Update
 
@@ -672,6 +718,10 @@ The package keeps the account and the Secure Address mode, and restarts a runnin
 
 **CardputerZero, GitHub edition:** download the newer `zerodesk-cp0_<version>-<rev>+full_arm64.deb` from the **Releases** page (for 0.5.0-beta, `zerodesk-cp0_0.5.0-beta-1+full_arm64.deb`), copy it to the device and run `sudo apt install ./zerodesk-cp0_<version>-<rev>+full_arm64.deb` in its terminal. The Store edition can replace it: App Store → Updates offers the Store's version when it is newer than the installed one, and installing it there switches the device to the Store edition.
 
+<!-- #endregion update -->
+
+<!-- #region uninstall -->
+
 ## Uninstall
 
 With an HTTPS address from zerodesk.cc, your own domain or your own issuing server, run this in the device's terminal **before** uninstalling:
@@ -696,6 +746,10 @@ sudo apt remove zerodesk-cp0
 
 To also remove the access token, certificate, connected devices and app data, run as the account ZeroDesk runs as: `rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`.
 
+<!-- #endregion uninstall -->
+
+<!-- #region developers -->
+
 ## For developers
 
 **Give your CardputerZero app a ZeroDesk window.** People who open ZeroDesk on a computer or phone then get your app as a real window, with mouse, keyboard, light and dark appearance and phone layout, instead of a 320×170 picture of the device screen. A web page, a `manifest.webmanifest` and the ZeroDesk SDK are all it takes; hardware apps add a small backend that runs as the device's user. Ship the window inside your normal CardputerZero `.deb` (its files under `/usr/share/<your-package>/`, one `X-ZeroDesk-Web=` line in your launcher entry) and ZeroDesk picks it up; on devices without ZeroDesk nothing changes.
@@ -703,6 +757,8 @@ To also remove the access token, certificate, connected devices and app data, ru
 - [docs/APP-SPEC.md](docs/APP-SPEC.md): give a CardputerZero app its own ZeroDesk window (manifest, sandbox, JavaScript SDK), with the example in [examples/level](examples/level).
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): architecture, building, packaging and deploying ZeroDesk.
 - [docs/HARDWARE-APPS.md](docs/HARDWARE-APPS.md): the native windows for Compass, Camera, Keyboard Guide, IR, LoRa, GPS, NFC and SubG Chat, and how they share hardware and files with the original apps.
+
+<!-- #endregion developers -->
 
 ## Contributing
 

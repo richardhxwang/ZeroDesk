@@ -2,11 +2,15 @@
 
 [English](README.md) | **简体中文**
 
+<!-- #region intro -->
+
 **在电脑或手机的浏览器里，给任何一台 Linux 电脑或服务器用上桌面。**
 
 ZeroDesk 运行在 Linux 电脑、云服务器（VPS）和树莓派上，也运行在 M5Stack CardputerZero 上。电脑或手机打开浏览器就能使用：在同一个网络里直接打开，通过云服务器的公网地址打开，或在别处通过端口转发、Tailscale 或 Cloudflare Tunnel 打开；zerodesk.cc 为每台设备提供浏览器信任的 HTTPS 地址。在电脑上，它是一整套带窗口和程序坞的桌面；在手机上，它是一屏屏的 App 图标。你可以用访达管理设备上的文件，打开终端，打开设备上已安装的桌面 App 和它的 Linux 桌面，在 App Store 里安装 Flathub 的 App，听音乐、弹钢琴、录语音备忘录，修改设置。连接多台设备后，可以在同一个桌面上并排使用它们的窗口。在 CardputerZero 上，ZeroDesk 还会把它自己的商店、屏幕和硬件放进窗口，见 [CardputerZero](#cardputerzero)。打开它的电脑和手机上都不用安装任何东西；使用 Tailscale 时除外，它需要在两端都安装。
 
 ![Linux 服务器上的 ZeroDesk：访达里的个人文件夹、终端，然后是“应用”](docs/media/linux-hero.webp)
+
+<!-- #endregion intro -->
 
 ## 目录
 
@@ -30,6 +34,8 @@ ZeroDesk 运行在 Linux 电脑、云服务器（VPS）和树莓派上，也运�
 - [参与贡献](#参与贡献)
 - [致谢](#致谢)
 - [许可证](#许可证)
+
+<!-- #region features -->
 
 ## 功能
 
@@ -118,6 +124,10 @@ ZeroDesk 运行在 Linux 电脑、云服务器（VPS）和树莓派上，也运�
 在手机上，ZeroDesk 是一个 iPhone 风格的主屏幕：一页页的 App 图标，一个显示设备名称、系统、地址和剩余空间的小组件（设备有电池和温度传感器时还显示电量和温度），底部的程序坞，打开 App 时全屏显示。在 HTTPS 地址上添加到主屏幕后，它就像一个全屏 App。在手机上登录时，打开设备给出的一次性登录链接，或在 zerodesk.cc 输入登录码（见[在局域网里登录](#在局域网里登录)）；CardputerZero 的屏幕上还会显示二维码，用手机相机扫一下即可。
 
 ![连接 CardputerZero 时手机上的 ZeroDesk：主屏幕、App Store 和指南针](docs/media/phone.webp)
+
+<!-- #endregion features -->
+
+<!-- #region install -->
 
 ## 准备
 
@@ -340,6 +350,10 @@ ZeroDesk 以执行 `sudo` 的那个账户运行，在 8686 端口启动服务，
 
 CardputerZero 上的命令名是 `zerodesk-cp0`。
 
+<!-- #endregion install -->
+
+<!-- #region signin -->
+
 ## 在局域网里登录
 
 不使用 zerodesk.cc 的登录码时，可以在同一个网络里直接登录。
@@ -353,6 +367,10 @@ cat ~/.config/zerodesk/token
 ```
 
 Linux 设备没有自己的屏幕来确认验证码，所以不提供四位数验证码配对。CardputerZero 提供这种配对，还会显示可用手机扫描的二维码，见[在 CardputerZero 上登录](#在-cardputerzero-上登录)。
+
+<!-- #endregion signin -->
+
+<!-- #region connect -->
 
 ## 连接另一台设备
 
@@ -378,6 +396,10 @@ Linux 设备没有自己的屏幕来确认验证码，所以不提供四位数�
 - **zerodesk.cc 的「互相连接」**，见上文。
 
 不在局域网、Tailscale 或本机上的 `http://` 地址会被拒绝，因为访问口令会以明文经过互联网。
+
+<!-- #endregion connect -->
+
+<!-- #region connectors -->
 
 ## 连接器
 
@@ -433,6 +455,10 @@ ZeroDesk 把设备的访问口令存在 1Password 里，不用再去设备上查
 2. 在设备上：**设置 → 连接器 → Cloudflare Tunnel** 点 **安装**，在 **隧道令牌** 里粘贴令牌，点 **连接**。也可以在安装 ZeroDesk 时加 `--cloudflare-tunnel-token <你的令牌>`，或在 zerodesk.cc 的 **选项** 里填写。
 3. 回到 Cloudflare 的这个隧道，在 **Published application routes**（旧版控制台叫 **Public Hostname**）里添加一个主机名（例如 `desk.example.com`），服务填卡片上 **服务** 一栏显示的地址（`http://localhost:8686`）。
 4. 在卡片的 **公共主机名** 里填同一个主机名并保存，ZeroDesk 就会接受这个地址。之后打开 `https://desk.example.com` 即可。Cloudflare 以 HTTPS 提供这个地址，再经隧道转到设备上的 `http://localhost:8686`，与安全地址选择哪种方式无关。
+
+<!-- #endregion connectors -->
+
+<!-- #region cardputerzero -->
 
 ## CardputerZero
 
@@ -541,6 +567,10 @@ CardputerZero 的硬件 App 以原生窗口运行，带有真正的控件：摄�
 - **网络：** ZeroDesk 还在 80 端口提供服务，所以 `http://zerodesk.local` 和 `http://cardputerzero.local` 不用写端口号。
 - **命令** 的名字是 `zerodesk-cp0`，例如 `sudo zerodesk-cp0 -signin-code`。
 
+<!-- #endregion cardputerzero -->
+
+<!-- #region tested -->
+
 ## 已测试的系统
 
 下表是在 x86-64（amd64）测试容器里的结果，测试内容包括安装、服务启动、开机自启、升级、卸载和登录接口应答。
@@ -558,6 +588,10 @@ CardputerZero 的硬件 App 以原生窗口运行，带有真正的控件：摄�
 | CardputerZero（arm64） | 商店 `.deb` | 0.4.3 真机通过，0.5.0 待真机验证 |
 
 尚未验证：Debian 12 和 Ubuntu 24.04 的安装包（这两个系统只做过运行测试）；Rocky Linux、openSUSE Leap；树莓派等 arm64 电脑上的 Linux 安装包和首次启动流程；开启 SELinux 强制模式的系统；在真实路由器上的端口转发、真实的 Cloudflare Tunnel 连接和完整的 Tailscale 登录；有图形桌面时在电脑桌面上打开 App 和显示 Linux 桌面窗口。在未列出的系统上遇到问题，欢迎提 issue，并附上 `sudo journalctl -u zerodesk -n 100` 的输出。
+
+<!-- #endregion tested -->
+
+<!-- #region shortcuts -->
 
 ## 键盘快捷键
 
@@ -583,6 +617,10 @@ CardputerZero 的硬件 App 以原生窗口运行，带有真正的控件：摄�
 | Cardputer 和 App 窗口（CardputerZero） | 任意键 | 发送到设备（⌘ 组合键仍由电脑处理） |
 | Cardputer 和 App 窗口（CardputerZero） | 滚动 | 方向键，上下左右都可以 |
 | 菜单、弹出面板 | Esc | 关闭 |
+
+<!-- #endregion shortcuts -->
+
+<!-- #region troubleshooting -->
 
 ## 常见问题
 
@@ -617,6 +655,10 @@ CardputerZero 的硬件 App 以原生窗口运行，带有真正的控件：摄�
 - **在 Cardputer 窗口里打字没反应。** 先点一下屏幕，屏幕周围出现一圈边框，就表示它在接收你的按键了。
 - **有的 App 在设备上运行，没有出现在窗口里。** 启动器里的有些 App 需要只有设备本身才能提供的硬件权限；在“应用”里选中它，再选 **在 Zero 上打开**。
 
+<!-- #endregion troubleshooting -->
+
+<!-- #region security -->
+
 ## 安全与隐私
 
 隐私的完整说明（服务能看到什么、保存多久、哪些内容是公开的、如何自己核对）见 [docs/PRIVACY.zh-CN.md](docs/PRIVACY.zh-CN.md)。
@@ -634,6 +676,10 @@ CardputerZero 的硬件 App 以原生窗口运行，带有真正的控件：摄�
 - **连接器：** 1Password 服务账号令牌、Tailscale 身份验证密钥、Cloudflare 令牌保存在 `~/.config/zerodesk/` 下权限为 0600 的文件里，不会发到浏览器，交给其他程序时通过环境变量、标准输入或权限为 0600 的文件传递，不作为命令行参数。写在安装命令里的值会留在那个终端的历史记录中，直到你删除这一行，见[连接器](#连接器)。Tailscale 身份验证密钥在加入成功后即删除。登录了这台设备的人都能使用连接器能访问的内容，所以给 1Password 服务账号只开放 ZeroDesk 用的那个保险库。
 - **权限：** ZeroDesk 以设备的普通账户运行，从不使用 root。需要管理员权限的操作每次都会要求输入密码，设备允许免密码 `sudo` 时除外（Linux 设备，或 CardputerZero 的 GitHub 版；商店版每次都会询问）；密码只用一次，不会保存。
 - **带有自己窗口的 App** 运行在隔离的框架里：除了它们声明过的权限，它们读不到你的会话，也调用不了 ZeroDesk 的功能。
+
+<!-- #endregion security -->
+
+<!-- #region update -->
 
 ## 更新
 
@@ -672,6 +718,10 @@ curl -fsSL https://zerodesk.cc/install | sudo sh
 
 **CardputerZero GitHub 版：** 在 **Releases** 页面下载新的 `zerodesk-cp0_<version>-<rev>+full_arm64.deb`（0.5.0-beta 是 `zerodesk-cp0_0.5.0-beta-1+full_arm64.deb`），复制到设备上，在它的终端里执行 `sudo apt install ./zerodesk-cp0_<version>-<rev>+full_arm64.deb`。商店版可以取代它：商店里的版本比已安装的版本新时，App Store → 更新 会提供它，在那里安装后设备就改用商店版。
 
+<!-- #endregion update -->
+
+<!-- #region uninstall -->
+
 ## 卸载
 
 使用 zerodesk.cc、自有域名或自建签发服务器的 HTTPS 地址时，请在卸载**之前**在设备的终端里执行：
@@ -696,6 +746,10 @@ sudo apt remove zerodesk-cp0
 
 如果还想删除访问口令、证书、已连接的设备和 App 数据，以运行 ZeroDesk 的账户执行：`rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`。
 
+<!-- #endregion uninstall -->
+
+<!-- #region developers -->
+
 ## 开发者
 
 **给你的 CardputerZero App 做一个 ZeroDesk 窗口。** 这样，在电脑或手机上打开 ZeroDesk 的人看到的就是一个真正的窗口，支持鼠标、键盘、浅色和深色外观以及手机布局，比一张 320×170 的设备屏幕画面好用得多。只需要一个网页、一个 `manifest.webmanifest` 和 ZeroDesk SDK；硬件类 App 再加一个以设备用户身份运行的小后端即可。把窗口放进你平常的 CardputerZero `.deb` 里（文件放在 `/usr/share/<your-package>/` 下，在启动器入口里加一行 `X-ZeroDesk-Web=`），ZeroDesk 就会自动识别；没装 ZeroDesk 的设备上一切照旧。
@@ -703,6 +757,8 @@ sudo apt remove zerodesk-cp0
 - [docs/APP-SPEC.md](docs/APP-SPEC.md)：怎样给 CardputerZero App 做一个 ZeroDesk 窗口（manifest、沙盒、JavaScript SDK），示例见 [examples/level](examples/level)。
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)：ZeroDesk 的架构、构建、打包和部署。
 - [docs/HARDWARE-APPS.md](docs/HARDWARE-APPS.md)：指南针、摄像头、键盘指南、红外、LoRa、GPS、NFC 和 SubG Chat 的原生窗口，以及它们怎样和原版 App 共用硬件和文件。
+
+<!-- #endregion developers -->
 
 ## 参与贡献
 
