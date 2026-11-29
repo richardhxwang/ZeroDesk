@@ -4,7 +4,7 @@
 
 **A desktop for your CardputerZero and your Linux computers, in your computer's or phone's browser.**
 
-ZeroDesk runs on the M5Stack CardputerZero, or on any Linux computer (preview), and you use it from any computer or phone on the same network. On a computer it is a full desktop with windows and a Dock; on a phone it is a home screen of apps. Install and update CardputerZero apps from the built-in App Store, control the hardware (camera, compass, IR, LoRa, GPS, NFC, Sub-GHz) in native windows, manage files in Finder, run a Terminal, change settings, play music and the piano, record voice memos, and use the CardputerZero's own screen and apps with your mouse and keyboard. Connect several devices and use their windows side by side on one desktop. Nothing to install on the computer or phone you open it from.
+ZeroDesk runs on the M5Stack CardputerZero, or on any Linux computer (preview), and you use it from the browser of any computer or phone: directly on the same network, or from anywhere through zerodesk.cc, Tailscale or Cloudflare Tunnel. On a computer it is a full desktop with windows and a Dock; on a phone it is a home screen of apps. Install and update CardputerZero apps from the built-in App Store, control the hardware (camera, compass, IR, LoRa, GPS, NFC, Sub-GHz) in native windows, manage files in Finder, run a Terminal, change settings, play music and the piano, record voice memos, and use the CardputerZero's own screen and apps with your mouse and keyboard. Connect several devices and use their windows side by side on one desktop. Nothing to install on the computer or phone you open it from.
 
 ![ZeroDesk: opening Finder and Piano from the Dock and Apps](docs/media/hero.webp)
 
@@ -14,9 +14,11 @@ ZeroDesk runs on the M5Stack CardputerZero, or on any Linux computer (preview), 
   - [Several devices on one desktop](#several-devices-on-one-desktop) · [Linux computers](#linux-computers-preview) · [App Store](#app-store) · [Install apps like on a Mac](#install-apps-like-on-a-mac) · [Hardware in windows](#hardware-in-windows) · [On your phone](#on-your-phone)
 - [What you need](#what-you-need)
 - [Install](#install)
-- [First connection](#first-connection)
+  - [Why start at zerodesk.cc](#why-start-at-zerodeskcc) · [Add a device through zerodesk.cc](#add-a-device-through-zerodeskcc) · [Install without zerodesk.cc](#install-without-zerodeskcc) · [Changing the mode later](#changing-the-mode-later)
+- [Sign in on the local network](#sign-in-on-the-local-network)
 - [Connect another device](#connect-another-device)
 - [Connectors](#connectors)
+- [Tested systems](#tested-systems)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Troubleshooting and FAQ](#troubleshooting-and-faq)
 - [Security and privacy](#security-and-privacy)
@@ -146,42 +148,194 @@ Apps you install on the CardputerZero (from its App Store or as `.deb` files) ap
 
 ## What you need
 
+This page uses two words for two kinds of machine:
+
+- **Device:** a machine with ZeroDesk installed, such as a CardputerZero, a cloud server (VPS), a Raspberry Pi, or a Linux computer at home.
+- **Computer:** the machine you open ZeroDesk from. It only needs a browser; nothing gets installed on it. A phone works too.
+
+Devices:
+
 - **CardputerZero:** its standard system (the image with the APPLaunch launcher, Debian 13).
-- **Linux computer (preview):** a 64-bit x86 or ARM machine with systemd (Debian, Ubuntu, Fedora, openSUSE, Arch and others; see [Install](#install)). A desktop session is optional.
-- The device and the computer or phone you use it from on the same network (Wi-Fi or Ethernet).
-- A current browser: Chrome, Edge, Safari or Firefox.
+- **Linux device (preview):** a 64-bit x86 or ARM machine with systemd or OpenRC (Debian, Ubuntu, Fedora, openSUSE, Arch, Alpine and others; see [Tested systems](#tested-systems)). A graphical desktop is optional.
+- **Network:** the device and the computer on the same network; or, for a device elsewhere, Tailscale, port forwarding or Cloudflare Tunnel from [Connectors](#connectors).
+
+On the computer, any current Chrome, Edge, Safari or Firefox.
 
 ## Install
 
-### CardputerZero
+There are two ways:
 
-ZeroDesk comes in two editions built from the same source:
+- **Through zerodesk.cc (recommended):** the device gets an HTTPS address that browsers trust, and your browser signs in by itself when the install finishes. One computer is all you need.
+- **Without zerodesk.cc:** the device contacts no ZeroDesk service; you use its local address or your own domain. See [Install without zerodesk.cc](#install-without-zerodeskcc).
 
-| | Store edition | GitHub edition |
-|---|---|---|
-| Where | CardputerZero Store | this repository's **Releases** page |
-| File | `zerodesk-cp0_<version>-<rev>_arm64.deb` | `zerodesk-cp0_<version>-<rev>+full_arm64.deb` |
-| All apps and features above | ✓ | ✓ |
-| Installing packages, setting the clock by hand, ADB | asks for your password each time | asks for your password, or runs directly if your device allows `sudo` without one |
-| Opening device apps that the launcher runs as administrator (from ZeroDesk's Apps) | open them from the device's launcher | ✓ when `sudo` works without a password |
+### Why start at zerodesk.cc
 
-**From the CardputerZero Store:** open **Store** on the device, search for **ZeroDesk for CP0** or its share code **ZDCP**, and install.
+zerodesk.cc solves three things a device cannot solve on its own:
 
-**Upgrading from 0.2.8 or earlier:** the package used to be called `zerodesk` and is now `zerodesk-cp0` (another Store app has the name `zerodesk`). Install the new package as usual; it takes over from the old one and removes it a few seconds later, and your settings, signed-in browsers and app data stay. Reload the page if it loses the connection.
+1. **HTTPS.** Browsers only trust certificates for public domain names, issued by a public certificate authority. A device on a local network, or a freshly installed server, has no such name and is left with HTTP. Over HTTP, anyone on the same network can capture your access token, and browsers turn off the microphone (used by Voice Memos), the clipboard and "Add to Home Screen". zerodesk.cc gives every device a name, for example `192-168-1-23.k3x9m2q7p4ab.zerodesk.cc`, and gets a certificate for it. The certificate's private key is made on the device and stays there.
+2. **The first sign-in.** A new device often has no screen or keyboard, and you need neither its address nor its access token: zerodesk.cc makes an install command with a claim key in your browser, the device reports back once it is installed, and your browser signs in.
+3. **One place to start.** Devices you add appear in **Your devices** on zerodesk.cc; open one with a click next time.
 
-**From GitHub:**
+zerodesk.cc has no accounts and collects no personal information. It handles random device IDs and encrypted data only. What it sees, how long it keeps it and how to check this yourself: [docs/PRIVACY.md](docs/PRIVACY.md). If zerodesk.cc is down, certificates already issued keep working and devices stay reachable over HTTP.
 
-1. Download the latest `zerodesk-cp0_<version>-<rev>+full_arm64.deb` from this repository's **Releases** page.
-2. Copy it to the CardputerZero, for example with `scp`, or on a USB drive.
-3. On the CardputerZero (in a terminal, or over SSH), run:
+### Add a device through zerodesk.cc
+
+Do these steps on your computer. The claim keys, sign-in codes, device IDs and IP addresses below are examples; yours will differ.
+
+#### Linux device or cloud server
+
+1. In your computer's browser, open <https://zerodesk.cc/add> and choose **Linux / VPS**.
+2. The page shows an install command. Click **Copy**. It looks like this:
 
    ```bash
-   sudo apt install ./zerodesk-cp0_<version>-<rev>+full_arm64.deb
+   curl -fsSL https://zerodesk.cc/install | sudo sh -s -- --claim K7M2-Q9PX-4TB8-W3NA
    ```
 
-ZeroDesk starts right away and every time the device starts. It needs about 6 MB of memory while nobody is connected. Its entry in the device's launcher shows whether it is running and the address to open.
+   What follows `--claim` is the claim key for this device (for example the one above). Your browser made it just now; it works once, for 24 hours. Do not share it. After copying, the page shows **Waiting for your device**. **Keep this page open.**
 
-### Linux computer (preview)
+   Under **Options** on that page you can also add a Tailscale auth key or a Cloudflare Tunnel token (see [Connectors](#connectors)). They go into the command and stay in your browser and on the device.
+
+3. In your computer's terminal, log in to the device, for example:
+
+   ```bash
+   ssh root@203.0.113.10
+   ```
+
+   Your provider's web console works too. Paste the command you copied and press Return. If the device has no `curl` (Kali, Alpine and other minimal images), install it first: `sudo apt install -y curl` (Debian, Ubuntu, Kali), `sudo dnf install -y curl` (Fedora, RHEL), `sudo apk add curl` (Alpine), `sudo pacman -S curl` (Arch), `sudo zypper install curl` (openSUSE).
+
+4. Wait a minute or two (mostly for the certificate, usually about 30 seconds). When the install finishes, the terminal shows something like:
+
+   ```text
+   zerodesk: downloading https://github.com/richardhxwang/ZeroDesk/releases/latest/download/zerodesk-linux-amd64.tar.gz
+   zerodesk: runs as 'alice' (change it in /etc/systemd/system/zerodesk.service.d/user.conf)
+   zerodesk: stored for 'alice': claim
+   zerodesk: running as 'alice'
+   zerodesk: open http://zerodesk.local:8686 (if another ZeroDesk on this network has that name: http://my-server:8686); the access token is in /home/alice/.config/zerodesk/token
+   The zerodesk.cc tab that made the install command signs in by itself.
+   Open zerodesk.cc and enter 5XEG-2FE0
+   Or open this one-time sign-in link (10 minutes, works once): https://k3x9m2q7p4ab.zerodesk.cc:8686/q/…
+   installed /usr/local/bin/zerodesk 0.5.0; remove with: sudo /usr/local/lib/zerodesk/uninstall.sh
+   ZERODESK_STATUS=ok
+   ZERODESK_SIGNIN_URL=https://k3x9m2q7p4ab.zerodesk.cc:8686/q/…
+   ZERODESK_CODE=5XEG-2FE0
+   ZERODESK_REACHABLE=yes
+   ZERODESK_ERROR=
+   ```
+
+   Lines starting with `zerodesk:` record the install, always in English; the other messages follow the device's system language. The last five lines are for scripts and AI agents. `ZERODESK_REACHABLE` says whether the device can be reached from the internet: `yes` or `no` on a cloud server, `unknown` for a device at home or on a local network.
+
+5. Back in the browser, the waiting page opens the device's ZeroDesk desktop, signed in.
+
+**The terminal says port 8686 can't be reached from the internet** (`ZERODESK_REACHABLE=no`): your provider's firewall (security group) blocks the port. In the provider's console, add an inbound rule for TCP 8686 to this server's security group, then run `sudo zerodesk -signin-link` on the device and open the new link it prints. The installer opens the port in the device's own firewall (ufw, firewalld) by itself.
+
+**Which account ZeroDesk runs as:** the account that ran `sudo`; it sees only that account's files and apps. When you are logged in as root, the installer picks a regular account with a login session, or else the one with the lowest number. To choose one, add `--user <name>` to the end of the command, for example `--user alice`.
+
+#### Raspberry Pi
+
+> The packaging and first-boot script for this path are done, but it has not been run on a real Raspberry Pi yet.
+
+1. On <https://zerodesk.cc/add>, choose **Raspberry Pi** and click **Download zerodesk.txt** and **Download vendor-data**. Keep the page open.
+2. Install and open [Raspberry Pi Imager](https://www.raspberrypi.com/software/) on your computer. Choose your Raspberry Pi model, **Raspberry Pi OS Lite (64-bit)** and your card. In **OS customisation**, enter your Wi-Fi name and password and set a user name and password, then write the card.
+3. Put the card back into your computer, open the partition called `bootfs`, copy both `zerodesk.txt` and `vendor-data` into it, and eject the card.
+4. Put the card into the Raspberry Pi and switch it on. On its first start it connects to the network, installs ZeroDesk, reads and deletes `zerodesk.txt`, and reports back. This usually takes 3 to 5 minutes.
+5. The waiting page on your computer opens the Raspberry Pi's desktop, at an address like `https://192-168-1-23.k3x9m2q7p4ab.zerodesk.cc:8686`.
+
+Still waiting after 10 minutes: check the Wi-Fi name and password, and that the Raspberry Pi and your computer are on the same network. Connect a display, or log in with `ssh <user>@<pi-address>`, and look at `/var/log/zerodesk-firstboot.log`.
+
+#### CardputerZero
+
+1. On the CardputerZero, open **Store**, search for **ZeroDesk for CP0** or its share code **ZDCP**, install it, and open **ZeroDesk** from the launcher.
+2. The screen shows a sign-in code, for example:
+
+   ```text
+   zerodesk.cc · 7K3M-Q2PX
+   ```
+
+3. On your computer, open <https://zerodesk.cc>, click **Sign-in code** and enter the 8 characters from the screen; the dash is optional. The browser opens the CardputerZero's desktop.
+
+A sign-in code works once, for 10 minutes; the screen shows a new one when it expires. With a phone at hand, you can also scan the QR code on the screen.
+
+#### Let an AI agent install it
+
+If you use an AI agent such as Claude Code or Codex on your computer, it can install ZeroDesk for you over SSH:
+
+1. On <https://zerodesk.cc/add>, choose **Linux / VPS** and enter the device's login under **Device SSH address**, for example `root@203.0.113.10`.
+2. Click **Copy prompt for an AI agent** and paste it to your agent as it is. It reads like:
+
+   ```text
+   Install ZeroDesk on the server root@203.0.113.10 for me. First run `curl -fsSL https://zerodesk.cc/install/agent.md` and follow what it prints exactly. Log in to that server over SSH to install; do not install on the computer you are running on. The claim key is K7M2-Q9PX-4TB8-W3NA. When done, tell me ZERODESK_SIGNIN_URL and whether the port is reachable from the internet.
+   ```
+
+3. The agent reads the [install instructions](https://zerodesk.cc/install/agent.md) with `curl` (the repository copy is [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md)), installs on the device over SSH, and tells you the sign-in link and whether the port can be reached. The instructions forbid it to print or store the claim key and tokens, to turn off a firewall, or to restart the device. If the device's SSH needs a password, the agent hands the install command to you to run.
+
+#### Opening your devices later
+
+On any computer, open <https://zerodesk.cc>. **Your devices** lists the devices you added; click **Open** to go in.
+
+The list is kept in this browser only. To use it in other browsers, open **Account**:
+
+- **Create an account key:** the page shows the key once. Save it in your password manager or print it. In another browser, choose **Use my account key** and enter it to get the list back.
+- **Add a passkey:** after creating an account key you can add a passkey, and use your fingerprint, face or device password instead of typing the key.
+
+The list is encrypted in your browser before it is saved on zerodesk.cc; the service cannot read it.
+
+### Install without zerodesk.cc
+
+Download the installer from GitHub instead:
+
+```bash
+curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/latest/download/install.sh | sudo sh -s -- <options>
+```
+
+When it finishes, the terminal prints a one-time sign-in link (10 minutes, works once). Open it in your computer's browser to sign in without looking up the access token.
+
+#### HTTP only
+
+Option: `--https=off`. The device contacts no ZeroDesk service from then on. The terminal ends with:
+
+```text
+Open this one-time sign-in link (10 minutes, works once): http://192.168.1.50:8686/q/…
+installed /usr/local/bin/zerodesk 0.5.0; remove with: sudo /usr/local/lib/zerodesk/uninstall.sh
+ZERODESK_STATUS=ok
+ZERODESK_SIGNIN_URL=http://192.168.1.50:8686/q/…
+ZERODESK_CODE=
+ZERODESK_REACHABLE=unknown
+ZERODESK_ERROR=
+```
+
+Later, on the same network, open `http://zerodesk.local:8686` or the device's IP address; see [Sign in on the local network](#sign-in-on-the-local-network).
+
+This suits devices on your local network. On a cloud server the link crosses the internet unencrypted, and the terminal suggests an SSH tunnel: on your computer run `ssh -L 8686:127.0.0.1:8686 root@203.0.113.10`, keep it running, and open `http://localhost:8686/q/…` (the same link with `localhost` as the address).
+
+#### Your own domain
+
+For a domain you host on Cloudflare. The device gets its own certificate from Let's Encrypt and writes its own DNS records under your domain; zerodesk.cc is not involved.
+
+1. In the Cloudflare dashboard, open **My Profile → API Tokens → Create Token**, use the **Edit zone DNS** template, choose only your domain (for example `example.com`) under **Zone Resources**, create the token and copy it.
+2. Add these options to the install command (with your domain and token):
+
+   ```bash
+   … | sudo sh -s -- --https=domain --domain example.com --cloudflare-dns-token <your token>
+   ```
+
+3. The sign-in link at the end looks like `https://k3x9m2q7p4ab.example.com:8686/q/…`.
+
+The token is kept only on the device, in a file readable by its account alone (mode 0600), and is never printed or logged.
+
+#### Your own issuing server
+
+For giving many devices certificates under your own domain from one place:
+
+1. Run the issuing service on your server as described in [services/cert/README.md](services/cert/README.md), including the Cloudflare token's permissions and a systemd unit.
+2. Install each device with (your server's address):
+
+   ```bash
+   … | sudo sh -s -- --https=server --cert-server https://cert.example.com
+   ```
+
+Everything else works as in the default mode, with names and certificates from your own service.
+
+#### Install a package by hand
 
 Download the package for your distribution and processor (`amd64`/`x86_64` for most PCs, `arm64`/`aarch64` for a Raspberry Pi 4 or 5 and other ARM boards) from the **Releases** page, then:
 
@@ -194,9 +348,51 @@ Download the package for your distribution and processor (`amd64`/`x86_64` for m
 | Alpine | `sudo apk add --allow-untrusted ./zerodesk-linux_<version>-r<rev>_<arch>.apk` |
 | anything else with systemd or OpenRC | unpack `zerodesk-linux-<version>-<rev>-linux-<arch>.tar.gz` and run `sudo ./install.sh` |
 
-ZeroDesk runs as one regular user account and shows only what that account can see. The installer picks the account that ran `sudo` (or set `ZERODESK_USER=<name>` for the install command) and starts the service on port 8686; it starts again with the computer. Tested on Debian 13, Ubuntu 22.04, Fedora, AlmaLinux 9, openSUSE Tumbleweed, Arch Linux and Alpine (x86-64).
+ZeroDesk runs as the account that ran `sudo`, starts on port 8686, and starts again with the device. A package install uses zerodesk.cc's HTTPS address by default; run `sudo zerodesk -signin-code` afterwards for a sign-in code or a one-time link, or change the mode with the commands in the next section.
 
-## First connection
+#### CardputerZero GitHub edition
+
+ZeroDesk for CP0 comes in two editions built from the same source:
+
+| | Store edition | GitHub edition |
+|---|---|---|
+| Where | CardputerZero Store | this repository's **Releases** page |
+| File | `zerodesk-cp0_<version>-<rev>_arm64.deb` | `zerodesk-cp0_<version>-<rev>+full_arm64.deb` |
+| All apps and features above | ✓ | ✓ |
+| Installing packages, setting the clock by hand, ADB | asks for your password each time | asks for your password, or runs directly if your device allows `sudo` without one |
+| Opening device apps that the launcher runs as administrator (from ZeroDesk's Apps) | open them from the device's launcher | ✓ when `sudo` works without a password |
+
+To install the GitHub edition, download the latest `zerodesk-cp0_<version>-<rev>+full_arm64.deb` from the **Releases** page, copy it to the CardputerZero with `scp` or a USB drive, and run in its terminal:
+
+```bash
+sudo apt install ./zerodesk-cp0_<version>-<rev>+full_arm64.deb
+```
+
+**Upgrading from 0.2.8 or earlier:** the package used to be called `zerodesk` and is now `zerodesk-cp0` (another Store app has the name `zerodesk`). Install the new package as usual; it takes over from the old one and removes it a few seconds later, and your settings, signed-in browsers and app data stay. Reload the page if it loses the connection.
+
+ZeroDesk starts right away and every time the device starts. It needs about 6 MB of memory while nobody is connected. Its entry in the device's launcher shows whether it is running and the address to open.
+
+### Changing the mode later
+
+- **Signed in:** in **Settings › General › Secure Address**, choose ZeroDesk, Own Domain, Own Issuing Server or Off under **Certificate**.
+- **Can't sign in:** run one of these in the device's terminal; it takes effect within 30 seconds:
+
+  ```bash
+  sudo zerodesk -https off
+  sudo zerodesk -https zerodesk
+  sudo zerodesk -https domain -domain example.com -cloudflare-dns-token -   # reads the token from standard input
+  sudo zerodesk -https server -cert-server https://cert.example.com
+  ```
+
+  Switching from Off back to ZeroDesk gives the device a new name, so earlier addresses and links stop working; the certificate is usually ready within a minute.
+
+- **A new sign-in link or code:** `sudo zerodesk -signin-link` prints a one-time sign-in link; `sudo zerodesk -signin-code` prints a sign-in code for zerodesk.cc and a one-time link.
+
+On a CardputerZero the command is `zerodesk-cp0`.
+
+## Sign in on the local network
+
+Without a sign-in code from zerodesk.cc, you can sign in directly on the same network.
 
 ### CardputerZero
 
@@ -219,37 +415,46 @@ Can't use the device's keyboard right now? Choose **Use an access token** and en
 
 Signed in before 0.5? Connect again once: [docs/notes/security-0.5.md](docs/notes/security-0.5.md) explains what changed.
 
-### Linux computer
+### Linux device
 
-Open `http://zerodesk.local:8686` (if another ZeroDesk on the network already has that name, or the page does not open: `http://<computer-name-or-address>:8686`) and enter the access token, which is in `~/.config/zerodesk/token` of the user ZeroDesk runs as:
+The simplest way: run `sudo zerodesk -signin-link` in the device's terminal and open the link it prints in your computer's browser.
+
+Or open `http://zerodesk.local:8686` (if another ZeroDesk on the network already has that name, or the page does not open: `http://<device-name-or-address>:8686`) and enter the access token. It is in `~/.config/zerodesk/token` of the account ZeroDesk runs as; on the device, as that account, run:
 
 ```bash
 cat ~/.config/zerodesk/token
 ```
 
-A Linux computer has no screen of its own to confirm a code on, so it does not offer pairing.
+A Linux device has no screen of its own to confirm a code on, so it does not offer four-digit pairing.
 
 ## Connect another device
+
+Once connected, the other device's windows appear in the **Devices** menu in the menu bar of the desktop you use. The device you are using reaches the other one itself, so the other device only needs to be reachable from that device, not from your browser.
+
+**On the same network:** open **Settings → Devices**. **Found on This Network** lists the other ZeroDesks on the network. Click **Connect**; if asked, enter the sign-in code that device shows now (on a CardputerZero's screen, or from `sudo zerodesk -signin-code` on that Linux device).
+
+**Through zerodesk.cc:** with two or more devices in **Your devices**, click **Connect them**. zerodesk.cc only sets up directions that work: devices on the same network connect both ways; a device at home can connect to a cloud server, but the server cannot reach your home unless both use Tailscale.
+
+**By hand:**
 
 1. On the device you want to add, open **Settings → Devices** and copy its **Access Token** (or read `~/.config/zerodesk/token` there).
 2. On the desktop you use, open **Settings → Devices** (or **Devices → Connect a Device…** in the menu bar), enter the other device's address (`cardputerzero.local`, an IP address, or `name:port`; port 8686 is assumed) and the token, and click **Connect**.
 3. Its windows are now in the **Devices** menu. Click a device in Settings → Devices to open its Finder; use the ⋯ button to rename or remove it.
 
-The desktop you use reaches the other device itself, so the other device only needs to be reachable from that machine, not from your browser.
-
 ### On another network
 
-A device elsewhere (a VPS, a computer at another place) can be connected in three ways:
+A device elsewhere (a cloud server, a computer at another place) can be connected in four ways:
 
-- **Tailscale:** enter its Tailscale address (`100.x.y.z`) or MagicDNS name.
-- **HTTPS:** behind a reverse proxy or Cloudflare Tunnel, enter its `https://` address. The certificate must be valid; add the name in that device's **Settings → General → Names**.
-- **SSH:** choose **Connect via → SSH** and enter `user@host` (or `user@host:2222`). The desktop you use opens an SSH tunnel to that device with its own user's SSH keys and `known_hosts`, and keeps it open while the device is connected. It never asks for a password or accepts an unknown host key: connect once with `ssh user@host` in Terminal first. **ZeroDesk port** is the port ZeroDesk listens on there (8686). Leave **Access token** empty to have it read over SSH: sign in as the user ZeroDesk runs as there, and nothing has to be copied by hand. Nothing needs to be open on that device except SSH.
+- **Tailscale:** install Tailscale on both devices and sign in to the same account (see [Connectors](#tailscale)), then enter the other device's Tailscale address (`100.x.y.z`) or MagicDNS name.
+- **HTTPS address:** when the other device has an HTTPS address from zerodesk.cc or your own domain, or sits behind Cloudflare Tunnel or a reverse proxy, enter its `https://` address.
+- **SSH:** choose **Connect via → SSH** and enter `user@host` (or `user@host:2222`). The device you use opens an SSH tunnel to the other one with its own account's SSH keys and `known_hosts`, and keeps it open while connected. It never asks for a password or accepts an unknown host key, so connect once with `ssh user@host` in this device's terminal first. **ZeroDesk port** is the port ZeroDesk listens on there (8686). Leave **Access token** empty to have it read over SSH: log in as the account ZeroDesk runs as there, and nothing has to be copied by hand. Nothing needs to be open on the other device except SSH.
+- **Connect them** on zerodesk.cc, as above.
 
-A plain `http://` address outside your local network, Tailscale or this machine is refused, because the access token would cross the Internet unencrypted.
+A plain `http://` address outside your local network, Tailscale or this device is refused, because the access token would cross the internet unencrypted.
 
 ## Connectors
 
-**Settings → Connectors** links ZeroDesk to services it uses for you.
+**Settings → Connectors** links ZeroDesk to services it uses for you. Installing software asks for the device account's password (the one you use with `sudo`); packages come from each vendor's own repository, and the signing key is checked against the vendor's published fingerprint first. Keys and tokens are kept on the device in files readable by its account alone (mode 0600), and never appear on a command line, in a log or in the browser.
 
 ### 1Password
 
@@ -261,6 +466,53 @@ ZeroDesk keeps device access tokens in 1Password, so you never have to look one 
 4. On the desktop you use, **Settings → Devices → 1Password → Show Devices** lists the devices in the vault. **Connect** reads the token from 1Password on the device itself; it never reaches your browser.
 
 The sign-in page also works with the 1Password browser extension, which can fill in the token from that item.
+
+### Tailscale
+
+Makes a device reachable from any network without opening a port. Your computer needs Tailscale too, signed in to the same account.
+
+**During the install:** in the Tailscale admin console, open **Settings → Keys** and click **Generate auth key**. One-off (Reusable off) and Pre-approved are recommended. Copy the key, which starts with `tskey-`. On zerodesk.cc, put it in **Options → Tailscale auth key** when adding the device; without zerodesk.cc, add `--tailscale-authkey <your key>` to the install command.
+
+**Afterwards:** in **Settings → Connectors → Tailscale**, click **Install** and enter the device account's password. Then either:
+
+- click **Sign In**, then the **Sign-in link** that appears, and sign in to Tailscale in your computer's browser. The card shows **Waiting for sign-in in the browser** and updates by itself; or
+- paste a key under **Auth key** and click **Sign In**.
+
+When connected, the card shows the tailnet, the device's `100.x.y.z` address and its MagicDNS name; use that address to open ZeroDesk from anywhere. With zerodesk.cc's HTTPS addresses, it also gets an HTTPS name, for example `https://100-64-1-2.k3x9m2q7p4ab.zerodesk.cc:8686`.
+
+### Port forwarding
+
+Makes a device at home reachable from the internet directly. In **Settings → Connectors → Port forwarding**, turn on **Internet access**. ZeroDesk asks your router, over UPnP or NAT-PMP, to forward port 8686 to this device, renews the lease, and removes the forwarding when you turn it off or ZeroDesk exits. The card shows the router's internet address and **Reachability**.
+
+- If the router offers neither UPnP nor NAT-PMP, the card shows the manual steps: in the router's admin page, under Port Forwarding or Virtual Server, forward TCP 8686 to this device's local IP address.
+- If it reports carrier-grade NAT, your connection shares its address with other customers and port forwarding cannot make the device reachable; use Tailscale instead.
+
+### Cloudflare Tunnel
+
+Publishes ZeroDesk under your own domain on Cloudflare, with no port opened.
+
+1. In the Cloudflare dashboard, open **Zero Trust → Networks → Tunnels**, click **Create a tunnel**, choose **Cloudflared**, name it, and copy the token from the install command on that page (the part starting with `eyJ`).
+2. On the device: in **Settings → Connectors → Cloudflare Tunnel**, click **Install**, paste the token under **Tunnel token** and click **Connect**. You can also add `--cloudflare-tunnel-token <your token>` to the ZeroDesk install command, or put it in **Options** on zerodesk.cc.
+3. Back in Cloudflare, under the tunnel's **Published application routes** (**Public Hostname** in older dashboards), add a hostname (for example `desk.example.com`) with the service shown on the card under **Service** (`http://localhost:8686`).
+4. Enter the same hostname under **Public hostname** on the card and save it, so ZeroDesk accepts that address. Then open `https://desk.example.com`.
+
+## Tested systems
+
+Results in x86-64 (amd64) test containers. Each run covers install, service start, start at boot, upgrade, removal, and the sign-in endpoints answering.
+
+| System | Package | Result |
+|---|---|---|
+| Debian 13 | `.deb` | pass |
+| Ubuntu 22.04 | `.deb`, and the `.tar.gz` installer | pass |
+| Fedora 45 | `.rpm` (dnf5) | pass |
+| AlmaLinux 9 | `.rpm` (dnf4) | pass |
+| openSUSE Tumbleweed | `.rpm` (zypper) | pass |
+| Arch Linux | `.pkg.tar.zst` (pacman) | pass |
+| Alpine 3.24 (OpenRC) | `.apk`, and the `.tar.gz` installer | pass |
+| Kali Rolling 2026.3 | `.deb` | pass |
+| CardputerZero (arm64) | Store `.deb` | 0.4.3 passed on the device; 0.5.0 still to be checked on the device |
+
+Not verified yet: the Debian 12 and Ubuntu 24.04 packages (only runtime tests on those); Rocky Linux and openSUSE Leap; the Linux packages and first boot on a Raspberry Pi or other arm64 computer; SELinux in enforcing mode; port forwarding on a real router, a real Cloudflare Tunnel connection and a full Tailscale sign-in; opening desktop apps and the Linux desktop window with a real graphical session. If something goes wrong on a system not listed, please open an issue with the output of `sudo journalctl -u zerodesk -n 100`.
 
 ## Keyboard shortcuts
 
@@ -289,7 +541,17 @@ The sign-in page also works with the 1Password browser extension, which can fill
 
 ## Troubleshooting and FAQ
 
-**`zerodesk.local` or `cardputerzero.local` does not open.** Make sure the computer and the CardputerZero are on the same network, then use the IP address instead. `zerodesk.local` belongs to one ZeroDesk on the network at a time: with two of them, it can lead to the other one, which then asks you to sign in. The device's own name (`cardputerzero.local`) and its IP address always lead to this device. Some networks and VPNs block device names; the IP address always works. Turn off a VPN on the computer if the IP address does not work either.
+**The zerodesk.cc page keeps saying "Waiting for your device".** Check `ZERODESK_STATUS` and `ZERODESK_ERROR` at the end of the device's terminal output. If the install worked, run `sudo zerodesk -signin-link` on the device and sign in with the link it prints. `sudo journalctl -u zerodesk -n 50` shows errors.
+
+**The page says the sign-in code is wrong.** A sign-in code works once, for 10 minutes. A CardputerZero shows a new one on its screen; on a Linux device, run `sudo zerodesk -signin-code` for a new one.
+
+**`http://zerodesk.local` opens, but the HTTPS address does not.** Some routers block public names that point to local addresses (DNS rebinding protection). ZeroDesk then stays on HTTP. Turn that protection off for `zerodesk.cc` in the router's settings, or keep using `http://zerodesk.local`.
+
+**The terminal says port 8686 can't be reached from the internet.** Your provider's firewall (security group) blocks the port; see [Linux device or cloud server](#linux-device-or-cloud-server). For a device at home, use [port forwarding](#port-forwarding) or [Tailscale](#tailscale).
+
+**In another browser, "Your devices" is empty.** On zerodesk.cc, open **Account** and choose **Use a passkey** or **Use my account key**. If you never set either up, run `sudo zerodesk -signin-code` on the device and sign in with that code again; the device itself is unaffected.
+
+**`zerodesk.local` or `cardputerzero.local` does not open.** Make sure the computer and the device are on the same network, then use the IP address instead. `zerodesk.local` belongs to one ZeroDesk on the network at a time: with two of them, it can lead to the other one, which then asks you to sign in. The device's own name (`cardputerzero.local`) and its IP address always lead to this device. Some networks and VPNs block device names; the IP address always works. Turn off a VPN on the computer if the IP address does not work either.
 
 **I pressed OK but nothing happened.** The request lasts 60 seconds. Click **Connect again**, then press OK while the code is on the device's screen.
 
@@ -303,28 +565,31 @@ The sign-in page also works with the 1Password browser extension, which can fill
 
 **An app runs on the device instead of in a window.** Some apps need hardware access only the device can give; choose them in Apps and pick **Open on Zero**.
 
-**ZeroDesk asks for a password.** Installing packages, setting the clock by hand and turning ADB on or off need administrator rights. Enter the device user's password (the one you use with `sudo`); it is used for that one action and not stored.
+**ZeroDesk asks for a password.** Installing packages, setting the clock by hand, turning ADB on or off and installing connectors need administrator rights. Enter the device account's password (the one you use with `sudo`); it is used for that one action and not stored.
 
 **Does ZeroDesk change how the device works on its own?** No. The launcher and its apps keep working as before.
 
-**A connected device shows "Unreachable".** The desktop you use could not reach it: check that it is on, that ZeroDesk runs there, and that its address still works from the machine you connected it to. If someone chose **Sign Out All** on that device, its access token changed: remove it in Settings → Devices and connect it again with the new token.
+**A connected device shows "Unreachable".** The desktop you use could not reach it: check that it is on, that ZeroDesk runs there, and that its address still works from the device you connected it to. If someone chose **Sign Out All** on that device, its access token changed: remove it in Settings → Devices and connect it again with the new token.
 
-**On a Linux computer, an app from Apps does not open.** Desktop apps open in the computer's graphical session; a server without one cannot show them. The message in ZeroDesk says which is the case.
+**On a Linux device, an app from Apps does not open.** Desktop apps open in the device's graphical session; a server without one cannot show them. The message in ZeroDesk says which is the case.
 
 ## Security and privacy
 
-- **What is on the network:** ZeroDesk answers HTTP on ports 80 and 8686 of the CardputerZero, and on port 8686 of a Linux computer. While no other ZeroDesk on the network has it, it announces the name `zerodesk.local` over mDNS (through avahi when it runs, else on port 5353 itself); start it with `-lan-name=` to turn that off. Every page and command except the login screen needs a signed-in browser.
-- **How signing in works:** a browser gets in only after someone presses OK on the device itself, scans the one-time code shown on the device's screen, or enters the device's access token. The browser then keeps a session cookie that scripts cannot read and that is never sent to other sites. Log out to remove it.
-- **Encryption:** the connection is plain HTTP, like most devices on a home network. Use ZeroDesk on networks you trust.
-- **Connected devices:** the desktop you sign in to keeps the access tokens of the devices you connect (in `~/.config/zerodesk/peers.json`, readable only by its user) and talks to them for you; the tokens never reach the browser. Anyone signed in to that desktop can use the connected devices, so connect only devices you would let that desktop's users into. **Sign Out All** on a device replaces its token and cuts every desktop that connected with the old one.
-- **1Password:** the service account token is kept in `~/.config/zerodesk/connectors/1password.json`, readable only by the device's user, and is never sent to a browser. Tokens go to the 1Password CLI through its environment and input, never its command line. Anyone signed in to the device can use what the service account can reach, so give it access to the ZeroDesk vault only.
-- **Privileges:** ZeroDesk runs as the device's normal user, never as root. Actions that need administrator rights ask for your password each time (GitHub edition: unless the device allows `sudo` without one); the password is used once and not stored.
+The full privacy notes (what the service sees, how long it keeps it, what is public, and how to check it yourself) are in [docs/PRIVACY.md](docs/PRIVACY.md).
+
+- **What is on the network:** ZeroDesk answers on ports 80 and 8686 of the CardputerZero, and on port 8686 of a Linux device. Port 8686 takes both HTTPS and HTTP. While no other ZeroDesk on the network has it, it announces the name `zerodesk.local` over mDNS, and announces itself as `_zerodesk._tcp` so other ZeroDesks on the network can find it (through avahi when it runs, else on port 5353 itself); start it with `-lan-name=` to stop announcing the name. Every page and command except the sign-in page needs a signed-in browser.
+- **How signing in works:** a browser gets in only after someone presses OK on the device, scans the one-time code on the device's screen, enters the device's access token, enters a sign-in code the device made, or opens a one-time link the device printed. The browser then keeps a session cookie that scripts cannot read and that is never sent to other sites. Log out to remove it.
+- **Encryption:** with zerodesk.cc, your own domain or your own issuing server, the browser and the device talk over HTTPS, and the certificate's private key stays on the device. With **Off**, the connection is plain HTTP: use it on networks you trust. When connecting devices, a plain `http://` address across the internet is refused.
+- **Connected devices:** the desktop you sign in to keeps the access tokens of the devices you connect (in `~/.config/zerodesk/peers.json`, readable only by its account) and talks to them for you; the tokens never reach the browser. Anyone signed in to that desktop can use the connected devices, so connect only devices you would let that desktop's users into. **Sign Out All** on a device replaces its token and cuts every desktop that connected with the old one.
+- **Connectors:** the 1Password service account token, Tailscale auth key and Cloudflare tokens are kept under `~/.config/zerodesk/` in files readable only by the device's account, are never sent to a browser, and reach other programs through their environment or input, never a command line. The Tailscale auth key is deleted once the device has joined. Anyone signed in to the device can use what a connector can reach, so give the 1Password service account access to the ZeroDesk vault only.
+- **Privileges:** ZeroDesk runs as the device's normal account, never as root. Actions that need administrator rights ask for your password each time (GitHub edition: unless the device allows `sudo` without one); the password is used once and not stored.
 - **Apps with their own windows** run in an isolated frame: they cannot read your session or call ZeroDesk's functions except through the permissions they declare.
-- **Your data stays on the device.** ZeroDesk sends nothing about you anywhere. Outside requests: the App Store reads the official CardputerZero Store catalogue, icons, screenshots and packages from GitHub or the Store's China mirror (chosen with a country lookup at ipinfo.io, as the device's own Store does), and checks every package against the Store's checksum; on a Linux computer the App Store reads Flathub's catalogue and images from flathub.org and installs from Flathub with `flatpak`; the first use of Piano downloads the piano samples from a public sample library.
 
 ## Update
 
-On a CardputerZero, open **App Store → Updates** in ZeroDesk, or the Store on the device: both update ZeroDesk like any other app. For the GitHub edition, and on a Linux computer, download the newer package and install it the same way. Your settings, connected browsers, connected devices and app data are kept.
+On a CardputerZero, open **App Store → Updates** in ZeroDesk, or the Store on the device: both update ZeroDesk like any other app. For the GitHub edition, download the newer package and install it the same way.
+
+On a Linux device installed with the install command, run the install command again (without `--claim`). Installed from a package: download the newer package and [install it the same way](#install-a-package-by-hand). Your settings, signed-in browsers, connected devices and app data are kept.
 
 ## Uninstall
 
@@ -334,9 +599,12 @@ CardputerZero:
 sudo apt remove zerodesk-cp0
 ```
 
-Linux computer: remove the package `zerodesk-linux` with your package manager (`sudo apt remove zerodesk-linux`, `sudo dnf remove zerodesk-linux`, …), or run `sudo /usr/local/lib/zerodesk/uninstall.sh` after a `.tar.gz` install.
+Linux device:
 
-To also remove the access token, connected devices and app data: `rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`.
+- Installed with the install command or a `.tar.gz`: `sudo /usr/local/lib/zerodesk/uninstall.sh`
+- Installed from a package: remove `zerodesk-linux` with your package manager, for example `sudo apt remove zerodesk-linux` or `sudo dnf remove zerodesk-linux`.
+
+To also remove the access token, certificate, connected devices and app data, run as the account ZeroDesk runs as: `rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`. With zerodesk.cc's HTTPS addresses, run `sudo zerodesk -https off` before uninstalling to remove the device's name and DNS records at once; otherwise they are removed after 180 days without contact.
 
 ## For developers
 

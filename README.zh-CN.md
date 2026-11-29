@@ -4,7 +4,7 @@
 
 **在电脑或手机的浏览器里，给 CardputerZero 和你的 Linux 电脑用上桌面。**
 
-ZeroDesk 运行在 M5Stack CardputerZero 上，也可以运行在任何一台 Linux 电脑上（预览版）；同一网络里的电脑或手机，打开浏览器就能用。在电脑上，它是一整套带窗口和程序坞的桌面；在手机上，它是一屏屏的 App 图标。你可以在内置的 App Store 里安装和更新 CardputerZero 的 App，在原生窗口里操作硬件（摄像头、指南针、红外、LoRa、GPS、NFC、Sub-GHz），用访达管理文件，打开终端，修改设置，听音乐、弹钢琴、录语音备忘录，还能用鼠标和键盘直接操作 CardputerZero 自己的屏幕和 App。连接多台设备后，可以在同一个桌面上并排使用它们的窗口。打开它的电脑和手机上都不用安装任何东西。
+ZeroDesk 运行在 M5Stack CardputerZero 上，也可以运行在任何一台 Linux 电脑上（预览版）；电脑或手机打开浏览器就能用：在同一个网络里直接打开，在别处通过 zerodesk.cc、Tailscale 或 Cloudflare Tunnel 打开。在电脑上，它是一整套带窗口和程序坞的桌面；在手机上，它是一屏屏的 App 图标。你可以在内置的 App Store 里安装和更新 CardputerZero 的 App，在原生窗口里操作硬件（摄像头、指南针、红外、LoRa、GPS、NFC、Sub-GHz），用访达管理文件，打开终端，修改设置，听音乐、弹钢琴、录语音备忘录，还能用鼠标和键盘直接操作 CardputerZero 自己的屏幕和 App。连接多台设备后，可以在同一个桌面上并排使用它们的窗口。打开它的电脑和手机上都不用安装任何东西。
 
 ![ZeroDesk：从程序坞和“应用”打开访达和钢琴](docs/media/hero.webp)
 
@@ -14,9 +14,11 @@ ZeroDesk 运行在 M5Stack CardputerZero 上，也可以运行在任何一台 Li
   - [一个桌面，多台设备](#一个桌面多台设备) · [Linux 电脑](#linux-电脑预览版) · [App Store](#app-store) · [像在 Mac 上一样安装 App](#像在-mac-上一样安装-app) · [窗口里的硬件](#窗口里的硬件) · [在手机上使用](#在手机上使用)
 - [准备](#准备)
 - [安装](#安装)
-- [第一次连接](#第一次连接)
+  - [为什么从 zerodesk.cc 开始](#为什么从-zerodeskcc-开始) · [通过 zerodesk.cc 添加设备](#通过-zerodeskcc-添加设备) · [不经过 zerodesk.cc 安装](#不经过-zerodeskcc-安装) · [装好以后更换方式](#装好以后更换方式)
+- [在局域网里登录](#在局域网里登录)
 - [连接另一台设备](#连接另一台设备)
 - [连接器](#连接器)
+- [已测试的系统](#已测试的系统)
 - [键盘快捷键](#键盘快捷键)
 - [常见问题](#常见问题)
 - [安全与隐私](#安全与隐私)
@@ -37,7 +39,7 @@ ZeroDesk 运行在 M5Stack CardputerZero 上，也可以运行在任何一台 Li
 
 ### Linux 电脑（预览版）
 
-在 Linux 电脑上，ZeroDesk 提供：访达里的本机文件、终端、电脑上已安装的桌面 App（在电脑的图形会话里打开，前提是有图形会话）、Linux 桌面窗口（需要 labwc、sway、Wayfire 这类 wlroots Wayland 会话，并装好 `wayvnc` 和 `wlr-randr`）、音乐、钢琴、语音备忘录（电脑有麦克风时），网络、外观、终端、已连接设备、日期与时间这些设置，以及装有 [Flathub](https://flathub.org) 应用的 App Store。CardputerZero 的屏幕和硬件窗口会在你连接一台 CardputerZero 后出现。
+在 Linux 电脑上，ZeroDesk 提供：访达里的本机文件、终端、这台 Linux 电脑上已安装的桌面 App（在它自己的图形会话里打开，前提是有图形会话）、Linux 桌面窗口（需要 labwc、sway、Wayfire 这类 wlroots Wayland 会话，并装好 `wayvnc` 和 `wlr-randr`）、音乐、钢琴、语音备忘录（有麦克风时），网络、外观、终端、已连接设备、日期与时间这些设置，以及装有 [Flathub](https://flathub.org) 应用的 App Store。CardputerZero 的屏幕和硬件窗口会在你连接一台 CardputerZero 后出现。
 
 ### App Store
 
@@ -146,42 +148,194 @@ Wi-Fi、网络、已连接的设备、电池、通用（已登录的浏览器、
 
 ## 准备
 
+本文用两个词区分两类机器：
+
+- **设备**：装有 ZeroDesk 的机器，例如 CardputerZero、云服务器（VPS）、树莓派，或家里的一台 Linux 电脑。
+- **电脑**：你用来打开 ZeroDesk 的那台机器，只需要浏览器，不用安装任何东西。手机也可以。
+
+设备的要求：
+
 - **CardputerZero：** 标准系统（带 APPLaunch 启动器的 Debian 13 镜像）。
-- **Linux 电脑（预览版）：** 64 位 x86 或 ARM、使用 systemd 的发行版（Debian、Ubuntu、Fedora、openSUSE、Arch 等，见[安装](#安装)）。不一定要有桌面会话。
-- 设备和你用来打开它的电脑或手机在同一个网络里（Wi-Fi 或有线网络）。
-- 一个较新的浏览器：Chrome、Edge、Safari 或 Firefox。
+- **Linux 设备（预览版）：** 64 位 x86 或 ARM，使用 systemd 或 OpenRC 的发行版（Debian、Ubuntu、Fedora、openSUSE、Arch、Alpine 等，见[已测试的系统](#已测试的系统)）。不一定要有图形桌面。
+- **网络：** 设备和电脑在同一个网络里；或者设备在别处时，使用[连接器](#连接器)里的 Tailscale、端口转发或 Cloudflare Tunnel。
+
+电脑上用较新版本的 Chrome、Edge、Safari 或 Firefox 均可。
 
 ## 安装
 
-### CardputerZero
+有两种方式：
 
-ZeroDesk 有两个版本，用同一份源代码构建：
+- **通过 zerodesk.cc（推荐）：** 设备会得到一个浏览器信任的 HTTPS 地址，装好后浏览器自动登录。全程只需要一台电脑。
+- **不经过 zerodesk.cc：** 设备不联系任何 ZeroDesk 服务，用局域网地址或你自己的域名访问。见[不经过 zerodesk.cc 安装](#不经过-zerodeskcc-安装)。
 
-| | 商店版 | GitHub 版 |
-|---|---|---|
-| 获取方式 | CardputerZero 商店 | 本仓库的 **Releases** 页面 |
-| 文件 | `zerodesk-cp0_<version>-<rev>_arm64.deb` | `zerodesk-cp0_<version>-<rev>+full_arm64.deb` |
-| 上面介绍的所有 App 和功能 | ✓ | ✓ |
-| 安装软件包、手动设置时间、ADB | 每次都要输入密码 | 要输入密码；如果设备允许免密码 `sudo`，则直接执行 |
-| 打开启动器以管理员身份运行的设备 App（在 ZeroDesk 的“应用”里） | 请从设备的启动器打开 | `sudo` 免密码时可以打开 |
+### 为什么从 zerodesk.cc 开始
 
-**从 CardputerZero 商店安装：** 在设备上打开 **Store**，搜索 **ZeroDesk for CP0** 或分享码 **ZDCP**，然后安装。
+zerodesk.cc 解决三个设备自己解决不了的问题：
 
-**从 0.2.8 及更早版本升级：** 安装包原来叫 `zerodesk`，现在改名为 `zerodesk-cp0`（商店里另有一个 App 用了 `zerodesk` 这个名字）。照常安装新包即可，它会接替旧版，并在几秒后自动卸掉旧包；你的设置、已登录的浏览器和 App 数据都会保留。如果页面断开连接，刷新一下就好。
+1. **HTTPS。** 浏览器只信任挂在公共域名下、由公共证书机构签发的证书。局域网里的设备和刚装好的云服务器没有这样的域名，只能用 HTTP。使用 HTTP 时，同一网络里的人能截获你的访问口令，浏览器也会停用麦克风（语音备忘录要用）、剪贴板和「添加到主屏幕」。zerodesk.cc 给每台设备分配一个名字，例如 `192-168-1-23.k3x9m2q7p4ab.zerodesk.cc`，并替它申请证书。证书的私钥在设备上生成，只保存在设备上。
+2. **第一次登录。** 刚装好的设备通常没有屏幕和键盘，你也不必知道它的地址或访问口令：zerodesk.cc 在你的浏览器里生成一条带认领钥匙的安装命令，设备装好后会主动报到，浏览器随即自动登录。
+3. **一个入口。** 添加过的设备会出现在 zerodesk.cc 的「你的设备」里，下次点一下即可进入。
 
-**从 GitHub 安装：**
+zerodesk.cc 没有账号，不收集个人信息，只经手随机设备 ID 和加密后的数据。它能看到什么、保存多久，以及如何自己核对，见 [docs/PRIVACY.zh-CN.md](docs/PRIVACY.zh-CN.md)。zerodesk.cc 暂时不可用时，已签发的证书照常有效，设备也照常可以通过 HTTP 访问。
 
-1. 在本仓库的 **Releases** 页面下载最新的 `zerodesk-cp0_<version>-<rev>+full_arm64.deb`。
-2. 把它复制到 CardputerZero 上，比如用 `scp`，或者用 U 盘。
-3. 在 CardputerZero 上（终端里或通过 SSH）运行：
+### 通过 zerodesk.cc 添加设备
+
+下面的步骤在电脑上进行。示例里的认领钥匙、登录码、设备 ID 和 IP 地址都只是示例，你看到的会是你自己的值。
+
+#### Linux 设备或云服务器
+
+1. 在电脑的浏览器里打开 <https://zerodesk.cc/add>，选 **Linux / VPS**。
+2. 页面显示一条安装命令，点 **复制**。命令形如：
 
    ```bash
-   sudo apt install ./zerodesk-cp0_<version>-<rev>+full_arm64.deb
+   curl -fsSL https://zerodesk.cc/install | sudo sh -s -- --claim K7M2-Q9PX-4TB8-W3NA
    ```
 
-ZeroDesk 装好后立即启动，以后设备每次开机也会自动启动。没有人连接时，它大约占用 6 MB 内存。设备启动器里的 ZeroDesk 入口会显示它是否在运行，以及要打开的地址。
+   `--claim` 后面是这次添加用的认领钥匙（例如上面这串），由你的浏览器当场生成，24 小时内有效，只能用一次，不要分享给别人。复制后页面显示 **正在等待你的设备**。**保持这个页面打开。**
 
-### Linux 电脑（预览版）
+   页面上的 **选项** 里可以顺便填上 Tailscale 身份验证密钥或 Cloudflare Tunnel 令牌（见[连接器](#连接器)），它们会加进命令里，只留在你的浏览器和设备上。
+
+3. 在电脑的终端里登录设备，例如：
+
+   ```bash
+   ssh root@203.0.113.10
+   ```
+
+   也可以使用云服务商网页控制台里的终端。粘贴刚才复制的命令，回车。设备上没有 `curl` 时（Kali、Alpine 等精简系统），先安装它：`sudo apt install -y curl`（Debian、Ubuntu、Kali）、`sudo dnf install -y curl`（Fedora、RHEL）、`sudo apk add curl`（Alpine）、`sudo pacman -S curl`（Arch）、`sudo zypper install curl`（openSUSE）。
+
+4. 等 1 到 2 分钟（主要是等证书签发，通常 30 秒左右）。安装完成时终端的输出形如：
+
+   ```text
+   zerodesk: downloading https://github.com/richardhxwang/ZeroDesk/releases/latest/download/zerodesk-linux-amd64.tar.gz
+   zerodesk: runs as 'alice' (change it in /etc/systemd/system/zerodesk.service.d/user.conf)
+   zerodesk: stored for 'alice': claim
+   zerodesk: running as 'alice'
+   zerodesk: open http://zerodesk.local:8686 (if another ZeroDesk on this network has that name: http://my-server:8686); the access token is in /home/alice/.config/zerodesk/token
+   生成安装命令的 zerodesk.cc 页面将自动完成登录。
+   在电脑浏览器中打开 zerodesk.cc，输入登录码 5XEG-2FE0
+   或在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：https://k3x9m2q7p4ab.zerodesk.cc:8686/q/…
+   installed /usr/local/bin/zerodesk 0.5.0; remove with: sudo /usr/local/lib/zerodesk/uninstall.sh
+   ZERODESK_STATUS=ok
+   ZERODESK_SIGNIN_URL=https://k3x9m2q7p4ab.zerodesk.cc:8686/q/…
+   ZERODESK_CODE=5XEG-2FE0
+   ZERODESK_REACHABLE=yes
+   ZERODESK_ERROR=
+   ```
+
+   以 `zerodesk:` 开头的是安装过程的记录，始终是英文；其余提示按设备的系统语言显示。最后五行供脚本和 AI 助手读取。`ZERODESK_REACHABLE` 表示能否从互联网访问：云服务器上是 `yes` 或 `no`，家里和局域网里的设备是 `unknown`。
+
+5. 回到浏览器：等待中的页面会自动打开这台设备的 ZeroDesk 桌面，并已登录。
+
+**终端显示「无法从互联网访问端口 8686」**（`ZERODESK_REACHABLE=no`）：云服务商的防火墙（安全组）没有放行这个端口。到服务商控制台找到这台服务器的安全组，添加入站规则「TCP 8686」，然后在设备上执行 `sudo zerodesk -signin-link`，在浏览器里打开它打印的新链接。设备自己的防火墙（ufw、firewalld）由安装程序放行，不用另外处理。
+
+**选择运行账户：** ZeroDesk 以执行 `sudo` 的那个账户运行，只能看到这个账户的文件和 App。以 root 登录时，安装程序会选用一个有登录会话的普通账户，或者编号最小的普通账户。要指定账户，在命令末尾加上 `--user <账户名>`，例如 `--user alice`。
+
+#### 树莓派
+
+> 树莓派这条路径的打包和首次启动脚本已经完成，但还没有在真机上验证过。
+
+1. 在 <https://zerodesk.cc/add> 选 **Raspberry Pi**，点 **下载 zerodesk.txt** 和 **下载 vendor-data**，得到两个文件。保持这个页面打开。
+2. 在电脑上安装并打开 [Raspberry Pi Imager](https://www.raspberrypi.com/software/)：设备选你的树莓派型号；系统选 **Raspberry Pi OS Lite (64-bit)**；存储选你的存储卡。在 **操作系统自定义** 里填好 Wi-Fi 名称和密码，设置用户名和密码，然后写入。
+3. 写完后把存储卡重新插回电脑，打开名为 `bootfs` 的分区，把 `zerodesk.txt` 和 `vendor-data` 两个文件复制进去，然后推出存储卡。
+4. 把存储卡插进树莓派，接通电源。第一次开机时，树莓派会联网、安装 ZeroDesk、读取并删除 `zerodesk.txt`，然后主动报到。通常需要 3 到 5 分钟。
+5. 电脑上等待中的页面会自动打开树莓派的桌面，地址形如 `https://192-168-1-23.k3x9m2q7p4ab.zerodesk.cc:8686`。
+
+10 分钟后页面仍在等待：确认 Wi-Fi 名称和密码填写无误，树莓派和电脑在同一个网络里。可以接上显示器，或用 `ssh <用户名>@<树莓派地址>` 登录，查看 `/var/log/zerodesk-firstboot.log`。
+
+#### CardputerZero
+
+1. 在 CardputerZero 上打开 **Store**，搜索 **ZeroDesk for CP0** 或分享码 **ZDCP**，安装后从启动器打开 **ZeroDesk**。
+2. 屏幕上显示登录码，例如：
+
+   ```text
+   zerodesk.cc · 7K3M-Q2PX
+   ```
+
+3. 在电脑上打开 <https://zerodesk.cc>，点 **输入登录码**，输入屏幕上的 8 位登录码，短横线可以省略。浏览器随即进入 CardputerZero 的桌面。
+
+登录码 10 分钟内有效，只能用一次，过期后屏幕会换一个新的。手边有手机的话，也可以直接扫屏幕上的二维码。
+
+#### 让 AI 助手代为安装
+
+如果你在电脑上使用 Claude Code、Codex 这类 AI 助手，可以让它通过 SSH 替你安装：
+
+1. 在 <https://zerodesk.cc/add> 选 **Linux / VPS**，在 **设备的 SSH 地址** 里填写设备的登录地址，例如 `root@203.0.113.10`。
+2. 点 **复制给 AI 助手的提示**，把复制的内容原样发给 AI 助手。内容形如：
+
+   ```text
+   帮我在服务器 root@203.0.113.10 上安装 ZeroDesk。先运行 `curl -fsSL https://zerodesk.cc/install/agent.md`，严格按输出的内容操作。通过 SSH 登录那台服务器来安装，不要安装在你正在运行的这台电脑上。认领钥匙是 K7M2-Q9PX-4TB8-W3NA。完成后告诉我 ZERODESK_SIGNIN_URL，以及端口能否从互联网访问。
+   ```
+
+3. AI 助手会用 `curl` 读取 [安装说明](https://zerodesk.cc/install/agent.md)（仓库里的副本是 [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md)），通过 SSH 在设备上执行安装，再把登录链接和端口检查结果告诉你。说明里规定了它不得打印或保存认领钥匙和令牌、不得关闭防火墙、不得重启设备。设备的 SSH 需要密码时，它会把安装命令交给你自己执行。
+
+#### 以后怎么打开
+
+在任何电脑上打开 <https://zerodesk.cc>，**你的设备** 里列出了添加过的设备，点 **打开** 即进入。
+
+这份列表默认只保存在当前浏览器里。要在其他浏览器里使用，打开 **账户**：
+
+- **创建账户密钥：** 页面显示一串账户密钥，只显示这一次，请存进密码管理器或打印出来。在另一个浏览器里选 **使用我的账户密钥**，输入它即可取回列表。
+- **添加通行密钥：** 创建账户密钥后，可以再添加一个通行密钥（passkey），以后用指纹、面容或设备密码代替输入账户密钥。
+
+列表在你的浏览器里加密后才保存到 zerodesk.cc，服务读不到其中内容。
+
+### 不经过 zerodesk.cc 安装
+
+安装命令改为直接从 GitHub 下载：
+
+```bash
+curl -fsSL https://github.com/richardhxwang/ZeroDesk/releases/latest/download/install.sh | sudo sh -s -- <参数>
+```
+
+装好后，终端会打印一个一次性登录链接（10 分钟内有效，只能使用一次），在电脑的浏览器里打开即可登录，不用查找访问口令。
+
+#### 只用 HTTP
+
+参数：`--https=off`。设备从此不联系任何 ZeroDesk 服务。终端最后打印的内容形如：
+
+```text
+在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：http://192.168.1.50:8686/q/…
+installed /usr/local/bin/zerodesk 0.5.0; remove with: sudo /usr/local/lib/zerodesk/uninstall.sh
+ZERODESK_STATUS=ok
+ZERODESK_SIGNIN_URL=http://192.168.1.50:8686/q/…
+ZERODESK_CODE=
+ZERODESK_REACHABLE=unknown
+ZERODESK_ERROR=
+```
+
+之后在同一个网络里打开 `http://zerodesk.local:8686` 或设备的 IP 地址，见[在局域网里登录](#在局域网里登录)。
+
+适合局域网里的设备。云服务器用这种方式时，链接经过互联网时不加密，终端会提示改用 SSH 隧道：先在电脑上执行 `ssh -L 8686:127.0.0.1:8686 root@203.0.113.10`，保持它运行，再在浏览器里打开 `http://localhost:8686/q/…`（把链接里的地址部分换成 `localhost`）。
+
+#### 使用自有域名
+
+适合在 Cloudflare 上托管了自己域名的人。设备自己向 Let's Encrypt 申请证书，自己在你的域名下建立 DNS 记录，全程不经过 zerodesk.cc。
+
+1. 在 Cloudflare 控制台打开 **我的个人资料 → API 令牌 → 创建令牌**，使用模板 **编辑区域 DNS**，**区域资源** 只选你的域名（例如 `example.com`），创建后复制令牌。
+2. 安装时加参数（域名和令牌换成你自己的）：
+
+   ```bash
+   … | sudo sh -s -- --https=domain --domain example.com --cloudflare-dns-token <你的令牌>
+   ```
+
+3. 终端最后打印的登录链接形如 `https://k3x9m2q7p4ab.example.com:8686/q/…`。
+
+令牌只保存在设备上（权限为 0600 的文件里），不会打印到终端或日志。
+
+#### 使用自建签发服务器
+
+适合想用自己的域名给很多台设备统一发证书的人：
+
+1. 按 [services/cert/README.md](services/cert/README.md) 在你的服务器上部署签发服务，其中说明了 Cloudflare 令牌的权限和 systemd 配置。
+2. 安装每台设备时加参数（地址换成你自己的）：
+
+   ```bash
+   … | sudo sh -s -- --https=server --cert-server https://cert.example.com
+   ```
+
+之后的流程和默认方式相同，名字和证书都来自你自己的服务。
+
+#### 用安装包手动安装
 
 在 **Releases** 页面下载对应发行版和处理器的安装包（大多数电脑选 `amd64`/`x86_64`，树莓派 4、5 和其他 ARM 板子选 `arm64`/`aarch64`），然后：
 
@@ -194,15 +348,57 @@ ZeroDesk 装好后立即启动，以后设备每次开机也会自动启动。�
 | Alpine | `sudo apk add --allow-untrusted ./zerodesk-linux_<版本>-r<修订号>_<架构>.apk` |
 | 其他使用 systemd 或 OpenRC 的系统 | 解压 `zerodesk-linux-<版本>-<修订号>-linux-<架构>.tar.gz`，运行 `sudo ./install.sh` |
 
-ZeroDesk 以一个普通用户账户运行，只显示这个账户能看到的内容。安装程序会选用执行 `sudo` 的那个账户（也可以在安装命令前加 `ZERODESK_USER=<用户名>` 指定），并在 8686 端口启动服务，开机后也会自动启动。已在 Debian 13、Ubuntu 22.04、Fedora、AlmaLinux 9、openSUSE Tumbleweed、Arch Linux 和 Alpine（x86-64）上测试过。
+ZeroDesk 以执行 `sudo` 的那个账户运行，在 8686 端口启动服务，开机后也会自动启动。用安装包安装时默认使用 zerodesk.cc 的 HTTPS 地址；装好后执行 `sudo zerodesk -signin-code` 获取登录码或一次性登录链接，或用下一节的命令更换方式。
 
-## 第一次连接
+#### CardputerZero 的 GitHub 版
+
+ZeroDesk for CP0 有两个版本，用同一份源代码构建：
+
+| | 商店版 | GitHub 版 |
+|---|---|---|
+| 获取方式 | CardputerZero 商店 | 本仓库的 **Releases** 页面 |
+| 文件 | `zerodesk-cp0_<version>-<rev>_arm64.deb` | `zerodesk-cp0_<version>-<rev>+full_arm64.deb` |
+| 上面介绍的所有 App 和功能 | ✓ | ✓ |
+| 安装软件包、手动设置时间、ADB | 每次都要输入密码 | 要输入密码；如果设备允许免密码 `sudo`，则直接执行 |
+| 打开启动器以管理员身份运行的设备 App（在 ZeroDesk 的“应用”里） | 请从设备的启动器打开 | `sudo` 免密码时可以打开 |
+
+安装 GitHub 版：在 **Releases** 页面下载最新的 `zerodesk-cp0_<version>-<rev>+full_arm64.deb`，用 `scp` 或 U 盘复制到 CardputerZero 上，然后在它的终端里执行：
+
+```bash
+sudo apt install ./zerodesk-cp0_<version>-<rev>+full_arm64.deb
+```
+
+**从 0.2.8 及更早版本升级：** 安装包原来叫 `zerodesk`，现在改名为 `zerodesk-cp0`（商店里另有一个 App 用了 `zerodesk` 这个名字）。照常安装新包即可，它会接替旧版，并在几秒后自动卸掉旧包；你的设置、已登录的浏览器和 App 数据都会保留。如果页面断开连接，刷新一下就好。
+
+ZeroDesk 装好后立即启动，以后设备每次开机也会自动启动。没有人连接时，它大约占用 6 MB 内存。设备启动器里的 ZeroDesk 入口会显示它是否在运行，以及要打开的地址。
+
+### 装好以后更换方式
+
+- **已经登录：** 在 **设置 › 通用 › 安全地址** 的 **证书** 里选择 ZeroDesk、自有域名、自建签发服务器或关闭。
+- **无法登录时：** 在设备的终端里执行以下命令之一，30 秒内生效：
+
+  ```bash
+  sudo zerodesk -https off
+  sudo zerodesk -https zerodesk
+  sudo zerodesk -https domain -domain example.com -cloudflare-dns-token -   # 令牌从标准输入读取
+  sudo zerodesk -https server -cert-server https://cert.example.com
+  ```
+
+  从「关闭」切换回 ZeroDesk 时，设备会得到一个新的名字，之前的地址和链接随之失效；证书通常在切换后 1 分钟内就绪。
+
+- **需要新的登录链接或登录码：** `sudo zerodesk -signin-link` 打印一次性登录链接；`sudo zerodesk -signin-code` 打印 zerodesk.cc 的登录码，以及一次性登录链接。
+
+CardputerZero 上的命令名是 `zerodesk-cp0`。
+
+## 在局域网里登录
+
+不使用 zerodesk.cc 的登录码时，可以在同一个网络里直接登录。
 
 ### CardputerZero
 
 在手机上最快的方法：在设备的启动器里打开 **ZeroDesk**，用手机相机扫屏幕上的二维码。这个二维码只能用一次，每两分钟会换一个。
 
-1. **打开地址。** 在电脑的浏览器里访问 **http://zerodesk.local**。同一个网络里有不止一台 ZeroDesk 时，只有其中一台用这个名字，其他的仍用自己的名字，比如 **http://cardputerzero.local**。启动器里的 ZeroDesk 会显示这台设备用的是哪个地址。如果打不开，就改用设备的 IP 地址（启动器里的 **IP Panel** App 会显示）：`http://<ip-address>`。
+1. **打开地址。** 在电脑的浏览器里访问 **http://zerodesk.local**。同一个网络里有不止一台 ZeroDesk 时，只有其中一台用这个名字，其他的仍用自己的名字，比如 **http://cardputerzero.local**。启动器里的 ZeroDesk 会显示这台设备用的是哪个地址。如果打不开，就改用设备的 IP 地址（启动器里的 **IP Panel** App 会显示）：`http://<IP 地址>`。
 2. **看验证码。** 浏览器会显示一个四位数验证码。
 
    ![浏览器提示在设备上确认](docs/media/pair-browser.jpg)
@@ -213,43 +409,52 @@ ZeroDesk 以一个普通用户账户运行，只显示这个账户能看到的�
 
 4. **完成。** 桌面打开了。这个浏览器会一直保持登录，直到你退出登录（在菜单栏，或 设置 → 通用 → 退出登录）。
 
-暂时没法用设备的键盘？选 **改用访问口令**，输入设备上 `~/.config/zerodesk/token` 里保存的口令（比如通过 SSH 运行 `cat ~/.config/zerodesk/token`）。
+暂时没法用设备的键盘？选 **改用访问口令**，输入设备上 `~/.config/zerodesk/token` 里保存的访问口令（比如通过 SSH 执行 `cat ~/.config/zerodesk/token`）。
 
 ![用访问口令连接](docs/media/pair-token.jpg)
 
 0.5 之前登录过？需要重新连接一次，变化见 [docs/notes/security-0.5.md](docs/notes/security-0.5.md)。
 
-### Linux 电脑
+### Linux 设备
 
-打开 `http://zerodesk.local:8686`（如果网络里另一台 ZeroDesk 已经在用这个名字，或者页面打不开，就改用 `http://<电脑名或地址>:8686`），输入访问口令。口令在 ZeroDesk 运行所用的那个用户的 `~/.config/zerodesk/token` 里：
+最简单的方法是在设备的终端里执行 `sudo zerodesk -signin-link`，在电脑的浏览器里打开它打印的链接。
+
+也可以打开 `http://zerodesk.local:8686`（网络里另一台 ZeroDesk 已经在用这个名字，或者页面打不开时，改用 `http://<设备名或 IP 地址>:8686`），输入访问口令。访问口令在运行 ZeroDesk 的那个账户的 `~/.config/zerodesk/token` 里，在设备上以该账户执行：
 
 ```bash
 cat ~/.config/zerodesk/token
 ```
 
-Linux 电脑没有自己的屏幕来确认验证码，所以不提供配对。
+Linux 设备没有自己的屏幕来确认验证码，所以不提供四位数验证码配对。
 
 ## 连接另一台设备
 
-1. 在要添加的那台设备上打开 **设置 → 设备**，复制它的 **访问口令**（或者在那台设备上读 `~/.config/zerodesk/token`）。
-2. 在你正在用的桌面上打开 **设置 → 设备**（或菜单栏的 **设备 → 连接设备…**），输入那台设备的地址（`cardputerzero.local`、IP 地址或 `名称:端口`，默认端口 8686）和口令，点 **连接**。
-3. 它的窗口就出现在 **设备** 菜单里了。在 设置 → 设备 里点一台设备会打开它的访达；用 ⋯ 按钮可以重命名或移除。
+连接后，另一台设备的窗口会出现在当前桌面菜单栏的 **设备** 菜单里。是你正在用的这台设备去连接另一台，所以另一台只要能被这台设备访问到即可，不需要能被你的浏览器直接访问。
 
-是你正在用的这个桌面去连接那台设备，所以那台设备只要能被这台机器访问到就行，不需要能被你的浏览器直接访问。
+**在同一个网络里：** 打开 **设置 → 设备**，**本网络中的设备** 列出了网络里其他的 ZeroDesk。点 **连接**；需要时输入那台设备当前显示的登录码（CardputerZero 屏幕上的码，或在那台 Linux 设备上执行 `sudo zerodesk -signin-code` 得到的码）。
+
+**通过 zerodesk.cc：** 在 **你的设备** 里有两台以上设备时，点 **互相连接**。zerodesk.cc 只会建立能连通的方向：同一个网络里的设备双向连接；家里的设备可以连接云服务器，云服务器连不到家里的设备，除非两边都装了 Tailscale。
+
+**手动输入：**
+
+1. 在要添加的那台设备上打开 **设置 → 设备**，复制它的 **访问口令**（或者在那台设备上读取 `~/.config/zerodesk/token`）。
+2. 在你正在用的桌面上打开 **设置 → 设备**（或菜单栏的 **设备 → 连接设备…**），输入那台设备的地址（`cardputerzero.local`、IP 地址或 `名称:端口`，默认端口 8686）和访问口令，点 **连接**。
+3. 它的窗口就出现在 **设备** 菜单里了。在 设置 → 设备 里点一台设备会打开它的访达；用 ⋯ 按钮可以重命名或移除。
 
 ### 在另一个网络里
 
-不在同一个局域网的设备（VPS、别处的电脑）有三种连接方式：
+不在同一个局域网的设备（云服务器、别处的电脑）有四种连接方式：
 
-- **Tailscale：** 输入它的 Tailscale 地址（`100.x.y.z`）或 MagicDNS 名称。
-- **HTTPS：** 放在反向代理或 Cloudflare Tunnel 后面时，输入它的 `https://` 地址。证书必须有效；在那台设备的 **设置 → 通用 → 名称** 里加上这个名称。
-- **SSH：** 把 **连接方式** 选成 **SSH**，输入 `user@host`（或 `user@host:2222`）。你正在用的桌面会用它自己用户的 SSH 密钥和 `known_hosts` 建一条到那台设备的 SSH 隧道，设备连着期间一直保持。它不会询问密码，也不会接受未知的主机密钥：先在终端里用 `ssh user@host` 连一次。**ZeroDesk 端口** 是那台设备上 ZeroDesk 监听的端口（8686）。**访问口令** 留空时会通过 SSH 读取：用那台设备上运行 ZeroDesk 的用户登录，就不用手动复制任何东西。那台设备除了 SSH 之外不需要开放任何端口。
+- **Tailscale：** 两台设备都装好 Tailscale 并登录同一个账户（见[连接器](#tailscale)），然后输入对方的 Tailscale 地址（`100.x.y.z`）或 MagicDNS 名称。
+- **HTTPS 地址：** 对方使用 zerodesk.cc 或自有域名的 HTTPS 地址，或者放在 Cloudflare Tunnel、反向代理后面时，输入它的 `https://` 地址。
+- **SSH：** 把 **连接方式** 选成 **SSH**，输入 `user@host`（或 `user@host:2222`）。你正在用的这台设备会用它自己账户的 SSH 密钥和 `known_hosts` 建立一条到对方的 SSH 隧道，连接期间一直保持。它不会询问密码，也不接受未知的主机密钥，所以先在这台设备的终端里用 `ssh user@host` 连接一次。**ZeroDesk 端口** 是对方 ZeroDesk 监听的端口（8686）。**访问口令** 留空时会通过 SSH 读取：用对方运行 ZeroDesk 的账户登录，就不用手动复制任何内容。对方除了 SSH 之外不需要开放任何端口。
+- **zerodesk.cc 的「互相连接」**，见上文。
 
-不在局域网、Tailscale 或本机上的 `http://` 地址会被拒绝，因为访问口令会以明文穿过互联网。
+不在局域网、Tailscale 或本机上的 `http://` 地址会被拒绝，因为访问口令会以明文经过互联网。
 
 ## 连接器
 
-**设置 → 连接器** 把 ZeroDesk 和它替你使用的服务连起来。
+**设置 → 连接器** 把 ZeroDesk 和它替你使用的服务连起来。安装软件时会要求输入设备账户的密码（就是你用 `sudo` 时输入的那个）；软件包从厂商的官方软件源下载，签名密钥先与厂商公布的指纹核对。密钥和令牌保存在设备上权限为 0600 的文件里，不会出现在命令行、日志或浏览器里。
 
 ### 1Password
 
@@ -258,9 +463,56 @@ ZeroDesk 把设备的访问口令存在 1Password 里，不用再去设备上查
 1. 在每台设备上打开 **设置 → 连接器**。如果没有 1Password CLI，点 **安装**（从 1Password 官方软件源安装：Debian、Ubuntu、Raspberry Pi OS、Fedora、RHEL、openSUSE；其他系统点 **下载** 打开 1Password 的下载页面）。
 2. 粘贴一个 [1Password 服务账号](https://developer.1password.com/docs/service-accounts/) 令牌，点 **连接**，选一个该服务账号可以写入的保险库。
 3. 设备会把自己的访问口令存进这个保险库，是一个名为 `ZeroDesk — <主机名>` 的登录项目，带 `zerodesk` 标签和设备的地址。选 **全部退出** 后会把新口令存进去。
-4. 在你正在用的桌面上，**设置 → 设备 → 1Password → 显示设备** 会列出保险库里的设备。点 **连接** 时由设备自己从 1Password 读取口令，口令不会到达浏览器。
+4. 在你正在用的桌面上，**设置 → 设备 → 1Password → 显示设备** 会列出保险库里的设备。点 **连接** 时由设备自己从 1Password 读取访问口令，口令不会到达浏览器。
 
-登录页面也可以配合 1Password 浏览器扩展使用，由它从这个项目填入口令。
+登录页面也可以配合 1Password 浏览器扩展使用，由它从这个项目填入访问口令。
+
+### Tailscale
+
+让设备在任何网络里都能访问，不用开放端口。你的电脑也要安装 Tailscale，并登录同一个账户。
+
+**安装时加入：** 在 Tailscale 管理控制台的 **Settings → Keys** 里点 **Generate auth key**，建议勾选一次性（不勾 Reusable）和预批准（Pre-approved），复制以 `tskey-` 开头的密钥。在 zerodesk.cc 添加设备时，把它填进 **选项 → Tailscale 身份验证密钥**；不经过 zerodesk.cc 时，在安装命令末尾加 `--tailscale-authkey <你的密钥>`。
+
+**装好以后加入：** 在 **设置 → 连接器 → Tailscale** 里点 **安装**，输入设备账户的密码，然后任选一种：
+
+- 点 **登录**，再点出现的 **登录链接**，在电脑的浏览器里登录 Tailscale。页面显示 **等待在浏览器中完成登录**，登录后自动更新；
+- 在 **身份验证密钥** 里粘贴密钥，点 **登录**。
+
+连上后，卡片里显示 Tailnet 名称、设备的 `100.x.y.z` 地址和 MagicDNS 名称，用这个地址就能从任何地方打开 ZeroDesk。使用 zerodesk.cc 的 HTTPS 地址时，这个地址也会得到一个 HTTPS 名字，例如 `https://100-64-1-2.k3x9m2q7p4ab.zerodesk.cc:8686`。
+
+### 端口转发
+
+让家里的设备可以直接从互联网访问。在 **设置 → 连接器 → 端口转发** 打开 **互联网访问**，ZeroDesk 会通过 UPnP 或 NAT-PMP 请求路由器把 8686 端口转发到这台设备，并定时续约；关闭开关或 ZeroDesk 退出时撤销转发。卡片显示路由器的公网地址和 **可访问性**。
+
+- 路由器不支持 UPnP 或 NAT-PMP 时，卡片会给出手动设置的步骤：登录路由器管理页面，在「端口转发」或「虚拟服务器」里把 TCP 8686 转发到这台设备的局域网 IP。
+- 显示「运营商级 NAT」时，你的网络和其他用户共用公网地址，端口转发无法让设备从互联网访问，请改用 Tailscale。
+
+### Cloudflare Tunnel
+
+用你自己在 Cloudflare 上的域名发布 ZeroDesk，不用开放任何端口。
+
+1. 在 Cloudflare 控制台打开 **Zero Trust → Networks → Tunnels**，点 **Create a tunnel**，类型选 **Cloudflared**，起个名字，复制页面上安装命令里 `eyJ` 开头的那段令牌。
+2. 在设备上：**设置 → 连接器 → Cloudflare Tunnel** 点 **安装**，在 **隧道令牌** 里粘贴令牌，点 **连接**。也可以在安装 ZeroDesk 时加 `--cloudflare-tunnel-token <你的令牌>`，或在 zerodesk.cc 的 **选项** 里填写。
+3. 回到 Cloudflare 的这个隧道，在 **Published application routes**（旧版控制台叫 **Public Hostname**）里添加一个主机名（例如 `desk.example.com`），服务填卡片上 **服务** 一栏显示的地址（`http://localhost:8686`）。
+4. 在卡片的 **公共主机名** 里填同一个主机名并保存，ZeroDesk 就会接受这个地址。之后打开 `https://desk.example.com` 即可。
+
+## 已测试的系统
+
+下表是在 x86-64（amd64）测试容器里的结果，测试内容包括安装、服务启动、开机自启、升级、卸载和登录接口应答。
+
+| 系统 | 安装包 | 结果 |
+|---|---|---|
+| Debian 13 | `.deb` | 通过 |
+| Ubuntu 22.04 | `.deb`，以及 `.tar.gz` 安装脚本 | 通过 |
+| Fedora 45 | `.rpm`（dnf5） | 通过 |
+| AlmaLinux 9 | `.rpm`（dnf4） | 通过 |
+| openSUSE Tumbleweed | `.rpm`（zypper） | 通过 |
+| Arch Linux | `.pkg.tar.zst`（pacman） | 通过 |
+| Alpine 3.24（OpenRC） | `.apk`，以及 `.tar.gz` 安装脚本 | 通过 |
+| Kali Rolling 2026.3 | `.deb` | 通过 |
+| CardputerZero（arm64） | 商店 `.deb` | 0.4.3 真机通过，0.5.0 待真机验证 |
+
+尚未验证：Debian 12 和 Ubuntu 24.04 的安装包（这两个系统只做过运行测试）；Rocky Linux、openSUSE Leap；树莓派等 arm64 电脑上的 Linux 安装包和首次启动流程；开启 SELinux 强制模式的系统；在真实路由器上的端口转发、真实的 Cloudflare Tunnel 连接和完整的 Tailscale 登录；有图形桌面时在电脑桌面上打开 App 和显示 Linux 桌面窗口。在未列出的系统上遇到问题，欢迎提 issue，并附上 `sudo journalctl -u zerodesk -n 100` 的输出。
 
 ## 键盘快捷键
 
@@ -289,7 +541,17 @@ ZeroDesk 把设备的访问口令存在 1Password 里，不用再去设备上查
 
 ## 常见问题
 
-**打不开 `zerodesk.local` 或 `cardputerzero.local`。** 先确认电脑和 CardputerZero 在同一个网络里，然后改用 IP 地址。`zerodesk.local` 同一时间只属于网络里的一台 ZeroDesk：有两台时，它可能指向另一台，那台会要求你登录。设备自己的名字（`cardputerzero.local`）和 IP 地址总是指向这台设备。有些网络和 VPN 会屏蔽设备名，IP 地址总是能用的。如果 IP 地址也打不开，请关掉电脑上的 VPN 再试。
+**zerodesk.cc 的页面一直显示「正在等待你的设备」。** 先看设备终端最后的 `ZERODESK_STATUS` 和 `ZERODESK_ERROR`。安装成功时，在设备上执行 `sudo zerodesk -signin-link`，用打印的链接直接登录；也可以执行 `sudo journalctl -u zerodesk -n 50` 查看错误。
+
+**页面提示登录码无效。** 登录码 10 分钟内有效，只能用一次。CardputerZero 的屏幕会自动换新码；Linux 设备上执行 `sudo zerodesk -signin-code` 获取新码。
+
+**能打开 `http://zerodesk.local`，HTTPS 地址却打不开。** 有些路由器会拦截「指向内网 IP 的公网域名」（DNS 重绑定保护）。这时 ZeroDesk 会继续使用 HTTP。可以在路由器设置里为 `zerodesk.cc` 关闭这项保护，或者继续使用 `http://zerodesk.local`。
+
+**终端显示「无法从互联网访问端口 8686」。** 云服务商的防火墙（安全组）没有放行这个端口，见[Linux 设备或云服务器](#linux-设备或云服务器)。家里的设备想从外网访问，使用[端口转发](#端口转发)或 [Tailscale](#tailscale)。
+
+**换了浏览器，「你的设备」列表是空的。** 在 zerodesk.cc 打开 **账户**，选 **使用通行密钥** 或 **使用我的账户密钥**。两样都没有设置过的话，在设备上执行 `sudo zerodesk -signin-code`，用登录码重新登录一次（设备本身不受影响）。
+
+**打不开 `zerodesk.local` 或 `cardputerzero.local`。** 先确认电脑和设备在同一个网络里，然后改用 IP 地址。`zerodesk.local` 同一时间只属于网络里的一台 ZeroDesk：有两台时，它可能指向另一台，那台会要求你登录。设备自己的名字（`cardputerzero.local`）和 IP 地址总是指向这台设备。有些网络和 VPN 会屏蔽设备名，IP 地址总是能用的。如果 IP 地址也打不开，请关掉电脑上的 VPN 再试。
 
 **按了 OK 却没反应。** 确认请求只在 60 秒内有效。点 **重新连接**，趁设备屏幕上还显示验证码时再按 OK。
 
@@ -303,28 +565,31 @@ ZeroDesk 把设备的访问口令存在 1Password 里，不用再去设备上查
 
 **有的 App 在设备上运行，没有出现在窗口里。** 有些 App 需要只有设备本身才能提供的硬件权限；在“应用”里选中它，再选 **在 Zero 上打开**。
 
-**ZeroDesk 要我输入密码。** 安装软件包、手动设置时间、打开或关闭 ADB 都需要管理员权限。输入设备用户的密码（就是你用 `sudo` 时输入的那个）；密码只用于这一次操作，不会保存。
+**ZeroDesk 要我输入密码。** 安装软件包、手动设置时间、打开或关闭 ADB、安装连接器都需要管理员权限。输入设备账户的密码（就是你用 `sudo` 时输入的那个）；密码只用于这一次操作，不会保存。
 
 **ZeroDesk 会改变设备本身的用法吗？** 不会。启动器和它的 App 照常使用。
 
-**已连接的设备显示“无法连接”。** 你正在用的桌面连不上它：检查它是否开着、ZeroDesk 是否在运行，以及从连接它的那台机器上这个地址是否还能访问。如果有人在那台设备上选了 **全部退出**，它的访问口令已经换了：在 设置 → 设备 里把它移除，再用新口令重新连接。
+**已连接的设备显示“无法连接”。** 你正在用的桌面连不上它：检查它是否开着、ZeroDesk 是否在运行，以及从连接它的那台设备上这个地址是否还能访问。如果有人在那台设备上选了 **全部退出**，它的访问口令已经换了：在 设置 → 设备 里把它移除，再用新的访问口令重新连接。
 
-**在 Linux 电脑上，“应用”里的 App 打不开。** 桌面 App 要在电脑的图形会话里打开；没有图形会话的服务器显示不了它们。ZeroDesk 里的提示会说明是哪种情况。
+**在 Linux 设备上，“应用”里的 App 打不开。** 桌面 App 要在设备的图形会话里打开；没有图形会话的服务器显示不了它们。ZeroDesk 里的提示会说明是哪种情况。
 
 ## 安全与隐私
 
-- **网络上开放了什么：** ZeroDesk 在 CardputerZero 的 80 和 8686 端口、Linux 电脑的 8686 端口提供 HTTP 服务。网络里没有其他 ZeroDesk 使用 `zerodesk.local` 时，它会通过 mDNS 公布这个名字（avahi 在运行时交给 avahi，否则自己用 5353 端口）；用 `-lan-name=` 启动可以关闭。除了登录页面，所有页面和命令都需要已登录的浏览器。
-- **怎么登录：** 只有在有人在设备上按了 OK、扫了设备屏幕上的一次性二维码，或者输入了设备的访问口令之后，浏览器才能进入。之后浏览器会保存一个会话 Cookie，网页脚本读不到它，也不会发给其他网站。退出登录就会删除它。
-- **加密：** 连接使用普通 HTTP，和大多数家庭网络里的设备一样。请在你信任的网络里使用 ZeroDesk。
-- **已连接的设备：** 你登录的那个桌面会保存所连接设备的访问口令（在 `~/.config/zerodesk/peers.json` 里，只有它的用户能读），并替你去访问这些设备；口令不会发到浏览器。登录了这个桌面的人都能使用已连接的设备，所以只连接你愿意让这个桌面的用户进入的设备。在某台设备上选 **全部退出** 会更换它的口令，用旧口令连接它的所有桌面都会断开。
-- **1Password：** 服务账号令牌保存在 `~/.config/zerodesk/connectors/1password.json`，只有设备的用户能读，不会发到浏览器。口令通过环境变量和标准输入交给 1Password CLI，从不出现在命令行里。登录了这台设备的人都能使用服务账号能访问的内容，所以只给它 ZeroDesk 用的那个保险库的权限。
-- **权限：** ZeroDesk 以设备的普通用户身份运行，从不使用 root。需要管理员权限的操作每次都会要求输入密码（GitHub 版在设备允许免密码 `sudo` 时除外）；密码只用一次，不会保存。
+隐私的完整说明（服务能看到什么、保存多久、哪些内容是公开的、如何自己核对）见 [docs/PRIVACY.zh-CN.md](docs/PRIVACY.zh-CN.md)。
+
+- **网络上开放了什么：** ZeroDesk 在 CardputerZero 的 80 和 8686 端口、Linux 设备的 8686 端口提供服务。8686 端口同时接受 HTTPS 和 HTTP。网络里没有其他 ZeroDesk 使用 `zerodesk.local` 时，它会通过 mDNS 公布这个名字，并以 `_zerodesk._tcp` 公布自己，供同一网络里的其他 ZeroDesk 发现（avahi 在运行时交给 avahi，否则自己用 5353 端口）；用 `-lan-name=` 启动可以关闭名字公布。除了登录页面，所有页面和命令都需要已登录的浏览器。
+- **怎么登录：** 只有在有人在设备上按了 OK、扫了设备屏幕上的一次性二维码、输入了设备的访问口令、输入了设备生成的登录码，或者打开了设备打印的一次性登录链接之后，浏览器才能进入。之后浏览器会保存一个会话 Cookie，网页脚本读不到它，也不会发给其他网站。退出登录就会删除它。
+- **加密：** 使用 zerodesk.cc、自有域名或自建签发服务器时，浏览器和设备之间用 HTTPS 加密，证书私钥只在设备上。选择「关闭」时使用 HTTP，请只在你信任的网络里使用。连接其他设备时，经过互联网的 `http://` 地址会被拒绝。
+- **已连接的设备：** 你登录的那个桌面会保存所连接设备的访问口令（在 `~/.config/zerodesk/peers.json` 里，只有它的账户能读），并替你去访问这些设备；访问口令不会发到浏览器。登录了这个桌面的人都能使用已连接的设备，所以只连接你愿意让这个桌面的用户进入的设备。在某台设备上选 **全部退出** 会更换它的访问口令，用旧口令连接它的所有桌面都会断开。
+- **连接器：** 1Password 服务账号令牌、Tailscale 身份验证密钥、Cloudflare 令牌保存在 `~/.config/zerodesk/` 下权限为 0600 的文件里，不会发到浏览器，交给其他程序时通过环境变量或标准输入，不出现在命令行里。Tailscale 身份验证密钥在加入成功后即删除。登录了这台设备的人都能使用连接器能访问的内容，所以给 1Password 服务账号只开放 ZeroDesk 用的那个保险库。
+- **权限：** ZeroDesk 以设备的普通账户运行，从不使用 root。需要管理员权限的操作每次都会要求输入密码（GitHub 版在设备允许免密码 `sudo` 时除外）；密码只用一次，不会保存。
 - **带有自己窗口的 App** 运行在隔离的框架里：除了它们声明过的权限，它们读不到你的会话，也调用不了 ZeroDesk 的功能。
-- **你的数据留在设备上。** ZeroDesk 不会把任何关于你的信息发到别处。对外的请求只有这些：App Store 从 GitHub 或商店的中国镜像读取官方 CardputerZero 商店的目录、图标、截图和安装包（和设备自带的商店一样，通过 ipinfo.io 查询所在国家来选择），并用商店的校验值核对每一个安装包；在 Linux 电脑上，App Store 从 flathub.org 读取 Flathub 的目录和图片，并用 `flatpak` 从 Flathub 安装；第一次使用钢琴时，会从一个公开的采样库下载钢琴采样。
 
 ## 更新
 
-在 CardputerZero 上，打开 ZeroDesk 的 **App Store → 更新**，或者在设备上打开商店：两种方式都能像更新其他 App 一样更新 ZeroDesk。GitHub 版和 Linux 电脑请下载新的安装包，按同样的方法安装。你的设置、已登录的浏览器、已连接的设备和 App 数据都会保留。
+在 CardputerZero 上，打开 ZeroDesk 的 **App Store → 更新**，或者在设备上打开商店：两种方式都能像更新其他 App 一样更新 ZeroDesk。GitHub 版请下载新的安装包，按同样的方法安装。
+
+Linux 设备：用安装命令安装的，再执行一次安装命令即可（不用加 `--claim`）；用安装包安装的，下载新的安装包，按[同样的方法](#用安装包手动安装)安装。你的设置、已登录的浏览器、已连接的设备和 App 数据都会保留。
 
 ## 卸载
 
@@ -334,9 +599,12 @@ CardputerZero：
 sudo apt remove zerodesk-cp0
 ```
 
-Linux 电脑：用包管理器卸载 `zerodesk-linux`（`sudo apt remove zerodesk-linux`、`sudo dnf remove zerodesk-linux`……）；用 `.tar.gz` 安装的，运行 `sudo /usr/local/lib/zerodesk/uninstall.sh`。
+Linux 设备：
 
-如果还想删除访问口令、已连接的设备和 App 数据：`rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`。
+- 用安装命令或 `.tar.gz` 安装的：`sudo /usr/local/lib/zerodesk/uninstall.sh`
+- 用安装包安装的：用包管理器卸载 `zerodesk-linux`，例如 `sudo apt remove zerodesk-linux`、`sudo dnf remove zerodesk-linux`。
+
+如果还想删除访问口令、证书、已连接的设备和 App 数据，以运行 ZeroDesk 的账户执行：`rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`。使用 zerodesk.cc 的 HTTPS 地址时，卸载前先执行 `sudo zerodesk -https off`，设备在 zerodesk.cc 的名字和 DNS 记录会立即删除；不执行的话，它们会在 180 天没有联系后自动删除。
 
 ## 开发者
 
