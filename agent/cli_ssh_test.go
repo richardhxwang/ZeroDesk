@@ -127,7 +127,8 @@ func grepLines(s, sub string) string {
 // to choose Log Out on the other device while its tunnel still runs
 // (closing the tunnel leaves that device's session cookie for 127.0.0.1,
 // which the link would carry here), then close it and run the same
-// command again; or a private window when that device is gone. Never
+// command again, closing every page opened through it; or a fresh
+// profile when that device is gone. Never
 // another local port: devices on 127.0.0.1 share cookies across ports.
 func TestPrintedSSHHint(t *testing.T) {
 	cases := []struct {
@@ -155,8 +156,8 @@ func TestPrintedSSHHint(t *testing.T) {
 		key := link[strings.LastIndex(link, "/q/")+3:]
 		text := out.String()
 		want := "or on your computer run ssh -o ExitOnForwardFailure=yes -o ClearAllForwardings=no -L " + c.arg + " <server>, keep it running, and open " + c.url + key +
-			". If ssh exits because the local port is in use, do not open that link: while the other tunnel still runs, open its page and choose Log Out in the ZeroDesk menu, then close that tunnel and run this command again." +
-			" If that device can no longer be reached, close the tunnel, run this command again and open this link in a private window or another browser profile.\n"
+			". If ssh exits because the local port is in use, do not open that link. If the other device can still be reached: while its tunnel still runs, open its page, choose Log Out in the ZeroDesk menu and wait for its sign-in page; then close every page opened through that tunnel, close that tunnel and run this command again." +
+			" If that device can no longer be reached: close every page opened through that tunnel, close the tunnel, run this command again and open this link in a browser profile that has never opened 127.0.0.1, or in a new private window after closing every private window already open.\n"
 		if !strings.Contains(text, want) {
 			t.Errorf("%s: missing %q in\n%s", c.main, want, text)
 		}
@@ -189,6 +190,14 @@ func TestPrintedSSHHint(t *testing.T) {
 		closeAt := strings.LastIndex(tl.plainPublic, map[string]string{"en": "close that tunnel", "zh": "关闭该隧道", "ja": "そのトンネルを閉じて"}[lang])
 		if logOut < 0 || closeAt < logOut || !strings.Contains(tl.plainPublic, "ZeroDesk") || !strings.Contains(tl.plainPublic, private[lang]) {
 			t.Errorf("%s hint (menu item %q): %s", lang, named, tl.plainPublic)
+		}
+		// both ways out close the pages opened through the old tunnel (an
+		// open desktop keeps polling and would carry its cookie to this
+		// device), and the unreachable case asks for a cookie-free profile
+		pages := map[string]string{"en": "close every page opened through that tunnel", "zh": "关闭通过该隧道打开的所有页面", "ja": "そのトンネル経由で開いたページをすべて閉じ"}[lang]
+		fresh := map[string]string{"en": "never opened 127.0.0.1", "zh": "从未打开过 127.0.0.1", "ja": "127.0.0.1 を一度も開いていない"}[lang]
+		if n := strings.Count(tl.plainPublic, pages); n != 2 || !strings.Contains(tl.plainPublic, fresh) {
+			t.Errorf("%s hint: %d mentions of %q, %q present=%v: %s", lang, n, pages, fresh, strings.Contains(tl.plainPublic, fresh), tl.plainPublic)
 		}
 	}
 }
