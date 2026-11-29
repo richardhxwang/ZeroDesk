@@ -317,11 +317,17 @@ func loadDiskCert(dir string) diskCert {
 }
 
 // certServes is the one check of a certificate against this device's
-// names: in force now and covering every name of id under domain (the
-// wildcard and the apex). The status, the listener and the renewal all use
-// it, so a certificate the listener would not serve is never ready.
+// names: in force now (from NotBefore to NotAfter) and naming the wildcard
+// *.<id>.<domain> and the apex <id>.<domain> as they are (checkNames). The
+// status, the listener, the renewal and a newly issued chain all use it, so
+// a certificate the listener would not serve is never ready.
 func certServes(leaf *x509.Certificate, id, domain string, now time.Time) bool {
-	return leaf != nil && id != "" && domain != "" && now.Before(leaf.NotAfter) && checkNames(leaf, certNames(id, domain)) == nil
+	return leaf != nil && id != "" && domain != "" && inForce(leaf, now) && checkNames(leaf, certNames(id, domain)) == nil
+}
+
+// inForce: now is within the certificate's validity period.
+func inForce(leaf *x509.Certificate, now time.Time) bool {
+	return !now.Before(leaf.NotBefore) && now.Before(leaf.NotAfter)
 }
 
 // preferredHost: the apex when the device is public, else the name of the
@@ -460,8 +466,10 @@ func makeCSR(key *ecdsa.PrivateKey, names []string) (string, error) {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})), nil
 }
 
-// checkChain makes sure the issued chain is for this key and these names.
-func checkChain(chainPEM, keyPEM []byte, names []string) (tls.Certificate, error) {
+// checkChain makes sure the issued chain is for this key, names id's
+// names under domain and is in force now: one that is not would be stored
+// and then asked for again at every step.
+func checkChain(chainPEM, keyPEM []byte, id, domain string, now time.Time) (tls.Certificate, error) {
 	pair, err := tls.X509KeyPair(chainPEM, keyPEM)
 	if err != nil {
 		return tls.Certificate{}, fmt.Errorf("the certificate does not match the key: %w", err)
@@ -470,8 +478,11 @@ func checkChain(chainPEM, keyPEM []byte, names []string) (tls.Certificate, error
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	if err := checkNames(leaf, names); err != nil {
+	if err := checkNames(leaf, certNames(id, domain)); err != nil {
 		return tls.Certificate{}, err
+	}
+	if !inForce(leaf, now) {
+		return tls.Certificate{}, fmt.Errorf("the issued certificate is valid from %s to %s, not now (%s); check this device's clock", leaf.NotBefore.UTC().Format(time.RFC3339), leaf.NotAfter.UTC().Format(time.RFC3339), now.UTC().Format(time.RFC3339))
 	}
 	if p := chainProblem(pair.Certificate); p != "" {
 		// stored, it would be refused and asked for again at every step
@@ -481,9 +492,17 @@ func checkChain(chainPEM, keyPEM []byte, names []string) (tls.Certificate, error
 	return pair, nil
 }
 
+// checkNames: every name in names is a DNS name (SAN) of the certificate,
+// as it is. A wildcard is only covered by the same wildcard: a certificate
+// for one name under it (x.<id>.<domain>) does not serve the others, and the
+// apex is only covered by itself.
 func checkNames(leaf *x509.Certificate, names []string) error {
+	have := map[string]bool{}
+	for _, n := range leaf.DNSNames {
+		have[strings.TrimSuffix(strings.ToLower(n), ".")] = true
+	}
 	for _, n := range names {
-		if err := leaf.VerifyHostname(strings.Replace(n, "*.", "x.", 1)); err != nil {
+		if !have[strings.ToLower(n)] {
 			return fmt.Errorf("the certificate does not cover %s", n)
 		}
 	}
@@ -921,7 +940,7 @@ func (m *httpsManager) ensureCert(now time.Time, id, domain string, issue func(c
 	if err != nil {
 		return fmt.Errorf("certificate: %w", err)
 	}
-	if _, err := checkChain(chain, keyPEM, want); err != nil {
+	if _, err := checkChain(chain, keyPEM, id, domain, m.now()); err != nil {
 		return err
 	}
 	if err := writeFileAtomic(filepath.Join(m.dir, "cert.pem"), chain); err != nil {
