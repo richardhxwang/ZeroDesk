@@ -51,7 +51,7 @@ AI agent can run it):
 | `--https zerodesk\|off\|domain\|server` | secure address mode, default `zerodesk` (names under zerodesk.cc) |
 | `--domain <zone>` `--cloudflare-dns-token <token>` | with `--https=domain`: your zone on Cloudflare and a token limited to it (DNS:Edit) |
 | `--cert-server <https url>` | with `--https=server`: your own issuing service (`services/cert`) |
-| `--claim <code>` | the claim code from zerodesk.cc's "Add a device": that tab signs in by itself |
+| `--claim <code>` | the claim code from zerodesk.cc's "Add a device": that tab signs in by itself. Only with `--https zerodesk` or `server`: in the other modes the device stores it but never posts it |
 | `--tailscale-authkey <key>` | join your tailnet during the install |
 | `--cloudflare-tunnel-token <token>` | run your Cloudflare Tunnel; `cloudflared` is installed if missing, from Cloudflare's package repository with its signing key checked (Alpine: the release binary checked against its SHA-256) |
 | `--no-firewall` | leave ufw and firewalld alone (otherwise TCP 8686 is opened when one is active) |
@@ -63,7 +63,15 @@ keep it in your shell history. A flag given an empty value (`--https=`) is a
 bad flag (exit 2), never the same as leaving it out. The Tailscale key and the
 tunnel token are checked with the device's own parsers before anything is
 stored; the claim and the secure address mode are stored by the agent itself
-(`zerodesk -claim`, `zerodesk -https`), as the ZeroDesk user.
+(`zerodesk -claim`, `zerodesk -https`), as the ZeroDesk user. Exit statuses
+of these entries, which the installer reads: `zerodesk -check-token
+cloudflare-tunnel|tailscale` (the value on standard input) 0 accepted, 1
+refused, 2 unknown kind; `zerodesk -claim` (the code on standard input) 0
+stored, 1 not stored, 2 not a claim code; `zerodesk -https` 0 in force and
+nothing left to remove, 3 in force with the removal of old names left or
+unconfirmed, 4 not in force (another saved change replaced it, or applying
+it failed), 1 could not be stored, 2 bad flags. The installer takes 0 and 3
+from `-https` as stored and anything else as exit 8.
 
 The install ends with how to sign in, from the agent itself: `Open zerodesk.cc
 and enter XXXX-XXXX` when the secure address is ready, and always a one-time
@@ -136,8 +144,10 @@ file.
 ## Which account it runs as
 
 In this order: `ZERODESK_USER` from the environment of the install
-(`sudo ZERODESK_USER=alice apt install ...`, `sudo ./install.sh alice`), the
-account that ran `sudo`, an account with a login session, else the regular
+(`sudo ZERODESK_USER=alice apt install ...`, `sudo ./install.sh alice`,
+`--user alice`), the account already set for this package's init system (an
+earlier install, so an upgrade keeps it; see below), the account that ran
+`sudo`, an account with a login session, else the regular
 account (uid 1000 or above) with the lowest uid. If there is none, the
 service is installed but left off, and the install prints how to set one.
 If `ZERODESK_USER`, or the setting below, names an account that cannot be
