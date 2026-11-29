@@ -127,7 +127,7 @@ Go tests, the page and the device all check against.
 | `CERT_ISSUE_TIMEOUT` | `90s` | Limit for one certificate request. |
 | `CERT_INSTALL_URL` | ZeroDesk's latest release `install.sh` | Target of `GET /install`; `none` disables it. |
 | `CERT_RP_ID` | `CERT_DOMAIN` | WebAuthn relying-party id for passkeys. |
-| `CERT_RP_ORIGINS` | `https://CERT_DOMAIN` | Page origins allowed in passkey ceremonies, comma-separated. The first one is also the site that `/install/agent.md` names on a self-hosted deployment. |
+| `CERT_RP_ORIGINS` | `https://CERT_DOMAIN` | Page origins allowed in passkey ceremonies, comma-separated. The first one is the site: the page, `/install/agent.md` and `/llms.txt` are served there and name it. Requests to the others, except the API under `/v1/` and `/healthz`, are redirected (308) to the same path on the first. |
 
 Starting the service registers an ACME account in the data directory,
 which accepts the CA's subscriber agreement.

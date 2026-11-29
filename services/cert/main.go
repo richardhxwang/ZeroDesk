@@ -118,6 +118,13 @@ func loadConfig(path string) (Config, error) {
 	return c, nil
 }
 
+// siteOf is the page's origin (the first of CERT_RP_ORIGINS: passkeys
+// work on the page) and the other origins it may be opened at, which
+// redirect to it (Server.Aliases).
+func siteOf(c Config) (site string, aliases []string) {
+	return firstOr(c.RPOrigins, ""), c.RPOrigins
+}
+
 func firstOr(list []string, def string) string {
 	if len(list) == 0 {
 		return def
@@ -155,10 +162,10 @@ func run(configPath string, log *slog.Logger) error {
 		IPHeader:     cfg.IPHeader,
 		IssueTimeout: cfg.IssueTimeout,
 		InstallURL:   cfg.InstallURL,
-		Site:         firstOr(cfg.RPOrigins, ""), // passkeys work on the page, so its origin comes first
 		IssuerID:     cfg.ACMEDirectory,
 		Log:          log,
 	}
+	srv.Site, srv.Aliases = siteOf(cfg)
 	srv.init()
 	if srv.WebAuthn, err = newWebAuthn(cfg.RPID, cfg.RPOrigins); err != nil {
 		return fmt.Errorf("passkeys: %w", err)

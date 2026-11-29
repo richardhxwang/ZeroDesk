@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -50,7 +52,12 @@ type Server struct {
 	Now          func() time.Time
 	InstallURL   string // target of GET /install; "" answers 404
 	Site         string // the page's origin, e.g. https://zerodesk.cc; default https://<Namer.Domain>
-	IssuerID     string // the CA directory; a stored chain is re-delivered only from the same one
+	// Aliases: other origins the page may be opened at (CERT_RP_ORIGINS
+	// after the first). Everything but the API is redirected from them to
+	// Site, so the page, /install/agent.md and /llms.txt each name one
+	// site, which is where devices set up from them send the browser back.
+	Aliases  []string
+	IssuerID string // the CA directory; a stored chain is re-delivered only from the same one
 	// Probe reports whether a TLS server answers at addr (3 s). It
 	// sends nothing beyond a TLS ClientHello and logs nothing.
 	Probe func(ctx context.Context, addr netip.AddrPort, serverName string) bool
@@ -61,6 +68,7 @@ type Server struct {
 	codeGetLimit  *limiter
 	codes         *codeStore
 	page          staticPage
+	aliasHosts    map[string]bool
 	agentDoc      []byte // /install/agent.md as this deployment serves it
 	llmsDoc       []byte // /llms.txt
 
@@ -115,9 +123,35 @@ func (s *Server) init() {
 		s.Site = "https://" + s.Namer.Domain
 	}
 	s.agentDoc, s.llmsDoc = agentDocFor(s.Namer.Domain, s.Site)
+	s.aliasHosts = map[string]bool{}
+	site := originHost(s.Site)
+	for _, o := range s.Aliases {
+		if h := originHost(o); h != "" && h != site {
+			s.aliasHosts[h] = true
+		}
+	}
 	s.acmeSem = make(chan struct{}, maxConcurrentACME)
 	s.inFlight = map[string]bool{}
 	s.dummyHash = sha256.Sum256([]byte("zerodesk-cert: no such device"))
+}
+
+// originHost is the lower-case host[:port] of an origin such as
+// https://certs.example.org, "" when it has none.
+func originHost(origin string) string {
+	u, err := url.Parse(strings.TrimSpace(origin))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return normHost(u.Host)
+}
+
+// normHost is host[:port] in lower case, without a final dot on the name.
+func normHost(hostport string) string {
+	hostport = strings.ToLower(hostport)
+	if h, p, err := net.SplitHostPort(hostport); err == nil {
+		return net.JoinHostPort(strings.TrimSuffix(h, "."), p)
+	}
+	return strings.TrimSuffix(hostport, ".")
 }
 
 // lock returns the mutex that serializes DNS changes for id.
@@ -165,6 +199,12 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) string {
 	if host := strings.ToLower(stripPort(r.Host)); host == "www."+s.Namer.Domain {
 		http.Redirect(w, r, "https://"+s.Namer.Domain+"/", http.StatusMovedPermanently)
 		return "www"
+	}
+	if s.aliasHosts[normHost(r.Host)] && !strings.HasPrefix(path, "/v1/") && path != "/healthz" {
+		// The API answers at every origin (a device may have been set up
+		// with this one); the page and its guides only at Site.
+		http.Redirect(w, r, strings.TrimRight(s.Site, "/")+r.URL.RequestURI(), http.StatusPermanentRedirect)
+		return "alias"
 	}
 	if pageRoutes[path] || strings.HasPrefix(path, "/assets/") || strings.HasPrefix(path, "/fonts/") {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
