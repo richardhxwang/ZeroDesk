@@ -37,22 +37,41 @@ systemctl)
 		start) [ -z "$STUB_START_FAIL" ] || { echo "Job failed: $STUB_START_FAIL" >&2; exit 1; }
 			[ -n "$STUB_DIES" ] || echo active > "$state" ;;
 		disable) echo inactive > "$state" ;;
+		show) # MainPID: the service's process; STUB_FLAP: a new one each time
+			if [ "$(cat "$state" 2>/dev/null)" != active ]; then echo MainPID=0
+			elif [ -n "$STUB_FLAP" ]; then n=$(cat "$R/flap" 2>/dev/null || echo 100); echo $((n + 1)) > "$R/flap"; echo "MainPID=$n"
+			else echo MainPID=4242; fi ;;
 	esac; exit 0 ;;
 systemd-run) [ -z "$STUB_RUN_FAIL" ] || exit 1; exit 0 ;;
 rc-service)
 	case "$*" in
 		*status*) [ "$(cat "$state" 2>/dev/null)" = active ]; exit $? ;;
-		*start*) [ -n "$STUB_DIES" ] || echo active > "$state"; exit 0 ;;
+		*start*) [ -n "$STUB_DIES" ] || { echo active > "$state"; mkdir -p "$R/run/openrc/options/zerodesk"; echo 4242 > "$R/run/openrc/options/zerodesk/child_pid"; }; exit 0 ;;
 		*stop*) echo inactive > "$state"; exit 0 ;;
 	esac ;;
 hostname) echo testhost ;;
-pidof) [ "$(cat "$state" 2>/dev/null)" = active ] || exit 1
-	if [ -n "$STUB_FLAP" ]; then n=$(cat "$R/flap" 2>/dev/null || echo 100); echo $((n + 1)) > "$R/flap"; echo "$n"; else echo 4242; fi ;;
+pidof) echo 4242 ;; # not to be asked: any account can run a program called zerodesk
+sleep) # OpenRC's supervise-daemon respawning: a new child each second
+	if [ -n "$STUB_FLAP" ] && [ -f "$R/run/openrc/options/zerodesk/child_pid" ]; then
+		n=$(cat "$R/run/openrc/options/zerodesk/child_pid"); echo $((n + 1)) > "$R/run/openrc/options/zerodesk/child_pid"
+	fi ;;
 setsid) exit 0 ;;
 ufw) [ "$1" = status ] && { if [ -n "$STUB_UFW" ]; then echo "Status: active"; else echo "Status: inactive"; fi; }; exit 0 ;;
 firewall-cmd) [ "$1" = --state ] && { [ -n "$STUB_FIREWALLD" ] && echo running || echo "not running"; }; exit 0 ;;
 runuser|su)
-	if [ -n "$STUB_SIGNIN_NOTREADY" ]; then
+	case "$*" in *-signin-code*) ;; *)
+		# anything else runs, as this user: runuser -u <user> -- <command>;
+		# su -s <shell> <user> -c <script> <args>
+		[ -z "$STUB_AS_USER_FAIL" ] || exit 1
+		if [ "$name" = runuser ]; then shift 3; exec "$@"; fi
+		sh=$2; shift 3; exec "$sh" "$@" ;;
+	esac
+	[ -z "$STUB_SIGNIN_MODE" ] || ls -l "$R"/run/zerodesk-signin.* 2>/dev/null | cut -c1-10 > "$R/signin-mode"
+	if [ -n "$STUB_SIGNIN_NOLINK" ]; then
+		echo "zerodesk: sign-in link: no space left on device" >&2
+		printf 'ZERODESK_SIGNIN_URL=\nZERODESK_CODE=\nZERODESK_REACHABLE=unknown\nZERODESK_HTTPS=not_ready\n'
+		exit 1
+	elif [ -n "$STUB_SIGNIN_NOTREADY" ]; then
 		echo "HTTPS is not ready yet."
 		echo "Open this one-time sign-in link (10 minutes, works once): http://192.168.1.5:8686/q/abcdefghijklmnopqrstuvwx"
 		printf 'ZERODESK_SIGNIN_URL=http://192.168.1.5:8686/q/abcdefghijklmnopqrstuvwx\nZERODESK_CODE=\nZERODESK_REACHABLE=unknown\nZERODESK_HTTPS=not_ready\n'
@@ -164,6 +183,28 @@ newroot
 run "zd_restart_script \$R/s.sh && cat \$R/s.sh"
 check "restart script has no forced restart after its timeout" \
 	eval 'has "$R/out" "not restarting" && has "$R/out" "while busy" && hasnt "$R/out" "seq 60"'
+# the report after the restart: the service manager's PID, nothing executed
+# (pidof would find another account's "zerodesk" first here)
+for main in 777 4242; do
+	newroot
+	mkdir -p "$R/sb"
+	printf '#!/bin/sh\ntouch "$R/pwned"\n' > "$R/evil"; chmod +x "$R/evil"
+	printf '#!/bin/sh\necho "systemctl $*" >> "$R/calls"\n[ "$1" = show ] && echo MainPID=%s\nexit 0\n' "$main" > "$R/sb/systemctl"
+	printf '#!/bin/sh\necho 4242\n' > "$R/sb/pidof"
+	printf '#!/bin/sh\ncase "$1" in /proc/4242/exe) echo "$R/evil" ;; /proc/777/exe) echo /usr/bin/zerodesk ;; *) exit 1 ;; esac\n' > "$R/sb/readlink"
+	printf '#!/bin/sh\nexit 1\n' > "$R/sb/pgrep"
+	printf '#!/bin/sh\nexit 0\n' > "$R/sb/sleep"
+	chmod +x "$R"/sb/*
+	( . "$hooks"; zd_restart_script "$R/s.sh" )
+	PATH=$R/sb:$PATH sh "$R/s.sh" systemd /usr/bin/zerodesk > "$R/out" 2>&1
+	if [ "$main" = 777 ]; then
+		check "restart report: the service's own process (MainPID), runs the installed binary; nothing executed" \
+			eval '[ ! -e "$R/pwned" ] && has "$R/out" "running /usr/bin/zerodesk" && has "$R/calls" "show -p MainPID"'
+	else
+		check "restart report: the service runs another binary: said so, that binary not executed" \
+			eval '[ ! -e "$R/pwned" ] && has "$R/out" "runs $R/evil, not /usr/bin/zerodesk"'
+	fi
+done
 
 # --- 16: offline (chroot, image build) installs
 newroot
@@ -339,6 +380,200 @@ newroot
 ( cd "$R" && ZD_ASSUME_ROOT=1 ZD_RELEASE_URL="file://$R/missing" sh -s -- --yes < "$inst" ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
 check "piped install: download fails: exit 4, download_failed" eval 'grep -q "^rc=4$" "$R/rc" && lines_are error "" "" unknown download_failed'
 
+# --- r5-2: the options are written as the ZeroDesk user, never by root
+# through a link the user planted
+newroot
+cfg=$R/home/alice/.config/zerodesk
+mkdir -p "$cfg/https"
+echo "victim" > "$R/victim"; chmod 0644 "$R/victim"
+ln -s "$R/victim" "$cfg/https/claim.json.tmp"
+printf 'claim=%s\nhttps=off\n' "$SECRET_CLAIM" > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_setup install"
+check "options: written by the user (runuser), through a private temp file: a planted claim.json.tmp link leads nowhere" \
+	eval 'rc_is 0 && has "$R/calls" "runuser -u alice -- env HOME=/home/alice /bin/sh -c" && [ "$(cat "$R/victim")" = victim ] && [ "$(ls -l "$R/victim" | cut -c1-10)" = "-rw-r--r--" ] && has "$cfg/https/claim.json" "$SECRET_CLAIM"'
+newroot
+mkdir -p "$R/home/alice/.config/zerodesk"; : > "$R/home/alice/.config/zerodesk/https"
+printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_setup install"
+check "options: https/ is not a folder: refused, not started (rc 4)" \
+	eval 'rc_is 4 && has "$R/out" "not a folder" && hasnt "$R/calls" "systemctl start"'
+newroot
+mkdir -p "$R/home/alice/dotfiles/config"; ln -s "$R/home/alice/dotfiles/config" "$R/home/alice/.config"
+printf 'https=off\n' > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_setup install"
+check "options: a ~/.config that links to the user's own folder is fine" \
+	eval 'rc_is 0 && has "$R/home/alice/dotfiles/config/zerodesk/https/settings.json" "{\"mode\":\"off\"}"'
+newroot
+cfg=$R/home/alice/.config/zerodesk
+mkdir -p "$cfg/connectors"; echo x > "$R/victim"
+ln -s "$R/victim" "$cfg/connectors/tailscale.json"
+printf 'tailscale_authkey=%s\n' "$SECRET_TS" > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_setup install"
+check "options: the file itself is a link: refused, the target untouched" \
+	eval 'rc_is 4 && [ "$(cat "$R/victim")" = x ] && has "$R/out" "not a regular file" && hasnt "$R/out" "$SECRET_TS"'
+if ! PATH=$tmp/nobin:/usr/bin:/bin command -v runuser >/dev/null 2>&1; then
+	newroot
+	mkdir -p "$tmp/bin-su"; for c in "$stubs"/*; do [ "${c##*/}" = runuser ] || cp "$c" "$tmp/bin-su/"; done
+	printf 'https=off\n' > "$R/opts"
+	( PATH=$tmp/bin-su:/usr/bin:/bin ZD_ROOT=$R; export ZD_ROOT; . "$hooks"
+	  export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=$R/opts; zd_setup install; echo "rc=$?" ) > "$R/out" 2>&1
+	check "options without runuser: busybox-style su runs the writer as the user" \
+		eval 'rc_is 0 && has "$R/calls" "su -s /bin/sh alice -c" && has "$R/home/alice/.config/zerodesk/https/settings.json" "{\"mode\":\"off\"}"'
+fi
+
+# --- r5-5: an option that cannot be stored keeps the service from starting
+newroot
+mkdir -p "$R/home/alice/.config/zerodesk"; : > "$R/home/alice/.config/zerodesk/https"
+printf 'https=off\n' > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts ZD_SIGNIN_OUT=\$R/signin; zd_setup install; zd_outcome \$? \$R/signin"
+check "options: --https=off not stored: not enabled or started, exit 8 options_failed" \
+	eval 'rc_is 8 && lines_are error "" "" unknown options_failed && has "$R/out" "could not store for .alice.: https=off" && hasnt "$R/calls" "systemctl start" && hasnt "$R/calls" "systemctl enable"'
+newroot
+printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts STUB_AS_USER_FAIL=1; zd_setup install"
+check "options: the writer fails: rc 4, named without the value" \
+	eval 'rc_is 4 && has "$R/out" "could not store for .alice.: claim" && hasnt "$R/out" "$SECRET_CLAIM" && hasnt "$R/calls" "systemctl start"'
+
+# --- r5-6: "ok" only with a running service and a sign-in link
+newroot
+run "zd_outcome 0 /dev/null"
+check "outcome: zd_setup 0 but nothing started and no link: not ok" eval 'rc_is 5 && lines_are error "" "" unknown service_failed'
+newroot
+rm -rf "$R/run/systemd"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_SIGNIN_OUT=\$R/signin; zd_setup install; zd_outcome \$? \$R/signin"
+check "outcome: set up for the next boot only (systemd not running): exit 5, not ok" eval 'rc_is 5 && lines_are error "" "" unknown service_failed'
+newroot
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_SIGNIN_OUT=\$R/signin STUB_SIGNIN_NOLINK=1; zd_setup install; zd_outcome \$? \$R/signin"
+check "outcome: running, but the agent made no link: exit 7 signin_failed, said so" \
+	eval 'rc_is 7 && lines_are error "" "" unknown signin_failed && has "$R/out" "could not make a sign-in link"'
+newroot
+mkdir -p "$R/rel3"; : > "$R/rel3/zerodesk"; echo false > "$R/rel3/hooks.sh"; cp "$inst" "$R/rel3/install.sh"
+( cd "$R" && ZD_ASSUME_ROOT=1 sh "$R/rel3/install.sh" --yes </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "install.sh: a step that stops the script (set -e) still ends with the five lines" \
+	eval 'grep -q "^rc=4$" "$R/rc" && lines_are error "" "" unknown download_failed'
+
+# --- r5-8: no usable sign-in link in a file others can read
+newroot
+run "export ZD_INIT=systemd ZERODESK_USER=alice STUB_SIGNIN_MODE=1; umask 022; zd_setup install"
+check "package install: the agent's sign-in lines go to a 0600 file, removed afterwards" \
+	eval 'rc_is 0 && [ "$(cat "$R/signin-mode")" = "-rw-------" ] && ! ls "$R"/run/zerodesk-signin.* >/dev/null 2>&1'
+
+# --- r5-3, r5-4: the piped installer and what it removes
+newroot
+mkdir -p "$R/old"; : > "$R/old/zerodesk"; printf 'touch "%s/pwned"\n' "$R" > "$R/old/hooks.sh"
+mkdir -p "$R/rel/zerodesk-linux-9.9.9-1-linux-x"
+printf '#!/bin/sh\n' > "$R/rel/zerodesk-linux-9.9.9-1-linux-x/zerodesk"
+printf '#!/bin/sh\necho "$*" > "$R/inner-args"\nprintf "ZERODESK_STATUS=ok\\nZERODESK_SIGNIN_URL=https://x/q/k\\nZERODESK_CODE=\\nZERODESK_REACHABLE=unknown\\nZERODESK_ERROR=\\n"\n' > "$R/rel/zerodesk-linux-9.9.9-1-linux-x/install.sh"
+( cd "$R/rel" && tar -czf "$R/rel/zerodesk-linux-$arch.tar.gz" zerodesk-linux-9.9.9-1-linux-x )
+( cd "$R/old" && ZD_ASSUME_ROOT=1 ZD_RELEASE_URL="file://$R/rel" sh -s -- --yes < "$inst" ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "piped install from an old release folder: downloads, never loads ./hooks.sh" \
+	eval 'grep -q "^rc=0$" "$R/rc" && [ ! -e "$R/pwned" ] && has "$R/inner-args" "--options-file"'
+newroot
+mkdir -p "$R/keepdir"; : > "$R/keepdir/f"; : > "$R/keepfile"
+( cd "$R" && work=$R/keepdir ZD_SIGNIN_OUT=$R/keepfile sh "$inst" --bogus </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "install.sh: work and ZD_SIGNIN_OUT from the environment are not removed" \
+	eval 'grep -q "^rc=2$" "$R/rc" && [ -f "$R/keepdir/f" ] && [ -f "$R/keepfile" ]'
+newroot
+echo "https=off" > "$R/theirs"
+( cd "$R" && sh "$inst" --claim "$SECRET_CLAIM" --options-file "$R/theirs" </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "install.sh: --options-file with other values: bad_flags, the caller's file kept" \
+	eval 'grep -q "^rc=2$" "$R/rc" && lines_are error "" "" unknown bad_flags && [ "$(cat "$R/theirs")" = "https=off" ]'
+newroot
+echo "https=off" > "$R/theirs"
+( cd "$R" && sh "$inst" --options-file "$R/theirs" --claim "$SECRET_CLAIM" </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "install.sh: values after --options-file are not added to the caller's file" \
+	eval 'grep -q "^rc=2$" "$R/rc" && [ "$(cat "$R/theirs")" = "https=off" ]'
+
+# --- r5-10: a package replacing a tarball install keeps a changed unit
+unit_tar() { # unit_tar <extra line>: the tarball's unit (the package's turned into it), and install.sh's copy
+	mkdir -p "$R/etc/systemd/system" "$R/usr/lib/systemd/system" "$R/usr/local/bin" "$R/usr/local/lib/zerodesk"
+	printf '[Unit]\nDescription=ZeroDesk\nDocumentation=file:///usr/share/doc/zerodesk-linux/README.md\n[Service]\nExecStart=/usr/bin/zerodesk -platform generic\n' > "$R/usr/lib/systemd/system/zerodesk.service"
+	{ echo "# installed by the ZeroDesk tarball (install.sh); a zerodesk-linux package replaces it"
+	  sed -e 's#/usr/bin/zerodesk#/usr/local/bin/zerodesk#' -e 's#^Documentation=.*#Documentation=https://github.com/richardhxwang/ZeroDesk#' "$R/usr/lib/systemd/system/zerodesk.service"; } > "$R/etc/systemd/system/zerodesk.service"
+	[ "$1" = nocopy ] || cp "$R/etc/systemd/system/zerodesk.service" "$R/usr/local/lib/zerodesk/service-as-installed"
+	: > "$R/usr/local/bin/zerodesk"; : > "$R/usr/local/lib/zerodesk/uninstall.sh"
+}
+U=etc/systemd/system/zerodesk.service
+newroot; unit_tar
+run "export ZD_INIT=systemd; zd_migrate_tarball"
+check "migration: the tarball's unit as written: removed" eval '[ ! -e "$R/$U" ] && [ ! -e "$R/$U.zerodesk-tarball" ] && [ ! -d "$R/usr/local/lib/zerodesk" ]'
+newroot; unit_tar
+echo "ExecStartPre=/usr/local/sbin/mount-data" >> "$R/$U"
+run "export ZD_INIT=systemd; zd_migrate_tarball"
+check "migration: an administrator's changes to the tarball's unit: moved aside, kept, said so" \
+	eval '[ ! -e "$R/$U" ] && has "$R/$U.zerodesk-tarball" mount-data && has "$R/out" "kept as" && [ ! -e "$R/usr/local/bin/zerodesk" ]'
+newroot; unit_tar nocopy
+run "export ZD_INIT=systemd; zd_migrate_tarball"
+check "migration: an older tarball unit (no copy) that matches the package's: removed" eval '[ ! -e "$R/$U" ] && [ ! -e "$R/$U.zerodesk-tarball" ]'
+newroot; unit_tar nocopy
+echo "LimitNOFILE=65536" >> "$R/$U"
+run "export ZD_INIT=systemd; zd_migrate_tarball"
+check "migration: an older tarball unit with changes: moved aside" eval '[ ! -e "$R/$U" ] && has "$R/$U.zerodesk-tarball" LimitNOFILE'
+
+# --- r5-25: --cloudflare-tunnel-token installs cloudflared before the service starts
+if ! PATH=$stubs:/usr/bin:/bin command -v cloudflared >/dev/null 2>&1; then
+	for cf in ok fail; do
+		newroot
+		printf '#!/bin/sh\necho "zerodesk $*" >> "$R/calls"\n[ -z "$STUB_CF_FAIL" ] || { echo "zerodesk: cloudflared (apt): no network" >&2; exit 1; }\n' > "$R/zerodesk"; chmod +x "$R/zerodesk"
+		printf 'cloudflare_tunnel_token=%s\n' "$SECRET_CF" > "$R/opts"
+		f=""; [ "$cf" = fail ] && f=1
+		run "PATH=\$PATH:/usr/bin:/bin; export PATH=$stubs:/usr/bin:/bin ZD_BIN=\$R/zerodesk ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts ZD_SIGNIN_OUT=\$R/signin STUB_CF_FAIL=$f; zd_setup install; zd_outcome \$? \$R/signin"
+		first=$(grep -n -e '-install-cloudflared' -e 'systemctl start' "$R/calls" | head -n 1)
+		if [ "$cf" = ok ]; then
+			check "tunnel token: cloudflared installed by the agent, as root, before the service starts; ok" \
+				eval 'rc_is 0 && case "$first" in *-install-cloudflared*) true ;; *) false ;; esac && has "$R/calls" "systemctl start" && lines_are ok https:// ABCD-EFGH yes "" && hasnt "$R/calls" "$SECRET_CF"'
+		else
+			check "tunnel token: cloudflared cannot be installed: still started and signed in, exit 9 tunnel_failed, what to do" \
+				eval 'rc_is 9 && has "$R/calls" "systemctl start" && lines_are error https:// ABCD-EFGH yes tunnel_failed && has "$R/out" "pkg.cloudflare.com"'
+		fi
+	done
+	newroot
+	printf '#!/bin/sh\necho "zerodesk $*" >> "$R/calls"\n' > "$R/zerodesk"; chmod +x "$R/zerodesk"
+	printf 'https=off\n' > "$R/opts"
+	run "export PATH=$stubs:/usr/bin:/bin ZD_BIN=\$R/zerodesk ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_setup install"
+	check "no tunnel token: cloudflared not installed" eval 'rc_is 0 && hasnt "$R/calls" "install-cloudflared"'
+else
+	echo "skip - cloudflared install at install time (cloudflared is on this machine's PATH)"
+fi
+
+# --- r5-8, r5-9: Raspberry Pi first boot
+fb=$here/../../raspberrypi/zerodesk-firstboot.sh
+fbrel() { # fbrel <exit status>: a release whose install.sh prints sign-in lines
+	mkdir -p "$R/fbrel"
+	cat > "$R/fbrel/install.sh" <<FBEOF
+#!/bin/sh
+echo "\$*" > "$R/fb-args"; cat "\$3" > "$R/fb-opts"; ls -l "\$3" | cut -c1-10 > "$R/fb-mode"
+echo "zerodesk: runs as 'bob'"
+echo "在电脑浏览器中打开 zerodesk.cc，输入登录码 WXYZ-2345"
+echo "Or open this one-time sign-in link (10 minutes, works once): https://10-0-0-7.abcdefghijkl.zerodesk.cc:8686/q/SECRETlinkKEYabcdefghij"
+printf 'ZERODESK_STATUS=ok\nZERODESK_SIGNIN_URL=https://10-0-0-7.abcdefghijkl.zerodesk.cc:8686/q/SECRETlinkKEYabcdefghij\nZERODESK_CODE=WXYZ-2345\nZERODESK_REACHABLE=yes\nZERODESK_ERROR=\n'
+exit $1
+FBEOF
+}
+fbrun() { # fbrun <release url>
+	( PATH=$stubs:$PATH ZD_BOOT_TXT=$R/boot/zerodesk.txt ZD_FIRSTBOOT_LOG=$R/fb.log ZD_FIRSTBOOT_STATE=$R/fbstate \
+	  ZD_FIRSTBOOT_TRIES=1 ZD_RELEASE_URL=$1 sh "$fb"; echo "rc=$?" ) > "$R/out" 2>&1
+}
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\r\nuser=bob\r\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+fbrel 0; fbrun "file://$R/fbrel"
+check "first boot: installs with the values (user= as --user, the rest in a 0600 file)" \
+	eval 'rc_is 0 && has "$R/fb-args" "--user bob" && has "$R/fb-opts" "claim=$SECRET_CLAIM" && hasnt "$R/fb-opts" "user=" && [ "$(cat "$R/fb-mode")" = "-rw-------" ]'
+check "first boot: the log has no sign-in link or code; zerodesk.txt and the kept values gone after success" \
+	eval 'hasnt "$R/fb.log" SECRETlinkKEY && hasnt "$R/fb.log" WXYZ-2345 && hasnt "$R/fb.log" "$SECRET_CLAIM" && has "$R/fb.log" "runs as" && [ ! -e "$R/boot/zerodesk.txt" ] && [ ! -e "$R/fbstate" ]'
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+fbrun "file://$R/nothing-here"
+check "first boot without network: zerodesk.txt gone from the card, the values kept in root's folder (0700)" \
+	eval 'rc_is 1 && [ ! -e "$R/boot/zerodesk.txt" ] && has "$R/fbstate/options" "claim=$SECRET_CLAIM" && [ "$(ls -ld "$R/fbstate" | cut -c1-10)" = "drwx------" ] && has "$R/out" "run it again"'
+fbrel 0; fbrun "file://$R/fbrel"
+check "first boot run again: picks up the kept values, installs, then deletes them" \
+	eval 'rc_is 0 && has "$R/fb-opts" "claim=$SECRET_CLAIM" && has "$R/out" "kept in" && [ ! -e "$R/fbstate" ]'
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+fbrel 5; fbrun "file://$R/fbrel"
+check "first boot, install fails: the values stay for running it again" eval 'rc_is 5 && has "$R/fbstate/options" "claim=$SECRET_CLAIM"'
+
 # --- 13 (live): the generated restart script waits for a held dpkg lock
 if [ "$(id -u)" = 0 ] && [ -d /proc/self/fd ] && [ -d /var/lib/dpkg ]; then
 	R=$tmp/live; mkdir -p "$R/bin"; export R
@@ -348,7 +583,7 @@ if [ "$(id -u)" = 0 ] && [ -d /proc/self/fd ] && [ -d /var/lib/dpkg ]; then
 	sh -c 'exec 9</var/lib/dpkg/lock; sleep 5' &
 	holder=$!
 	t0=$(date +%s)
-	PATH=$R/bin:$PATH sh "$R/s.sh" systemd >/dev/null 2>&1
+	PATH=$R/bin:$PATH sh "$R/s.sh" systemd /usr/bin/zerodesk >/dev/null 2>&1
 	wait "$holder" 2>/dev/null
 	t=$(awk '/try-restart/ { print $1; exit }' "$R/calls")
 	if [ -n "$t" ] && [ $((t - t0)) -ge 4 ] && [ ! -e "$R/s.sh" ]; then ok "restart script waited $((t - t0))s for the dpkg lock, then restarted"

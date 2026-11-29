@@ -24,7 +24,9 @@ Anything else with systemd or OpenRC: unpack the `.tar.gz` and run
 
 Installing a package over a tarball install replaces it: the tarball's unit
 or OpenRC script, `/usr/local/bin/zerodesk` and `/usr/local/lib/zerodesk` go,
-its account setting and any other drop-ins stay. The tarball's
+its account setting and any other drop-ins stay. A unit or OpenRC script that
+is not as `install.sh` wrote it is not deleted but moved aside to
+`<file>.zerodesk-tarball`; carry such changes over as a drop-in. The tarball's
 `uninstall.sh`, run with the package installed, only removes what is left of
 the tarball install.
 
@@ -48,7 +50,7 @@ AI agent can run it):
 | `--cert-server <https url>` | with `--https=server`: your own issuing service (`services/cert`) |
 | `--claim <code>` | the claim code from zerodesk.cc's "Add a device": that tab signs in by itself |
 | `--tailscale-authkey <key>` | join your tailnet during the install |
-| `--cloudflare-tunnel-token <token>` | run your Cloudflare Tunnel |
+| `--cloudflare-tunnel-token <token>` | run your Cloudflare Tunnel; `cloudflared` is installed if missing, from Cloudflare's package repository with its signing key checked (Alpine: the release binary checked against its SHA-256) |
 | `--no-firewall` | leave ufw and firewalld alone (otherwise TCP 8686 is opened when one is active) |
 | `--yes` | accepted for scripts; nothing is ever asked |
 
@@ -67,14 +69,19 @@ changes the secure address mode, as Settings › General does.
 Exit status of `install.sh`: 0 running and sign-in printed; 1 not run as root;
 2 bad flags, or the account named cannot be used; 3 no regular account; 4
 download or install failed; 5 the service did not start; 6 running, but the
-certificate was not ready within 90 seconds (an HTTP link is printed). The
-last lines on standard output are always:
+certificate was not ready within 90 seconds (an HTTP link is printed); 7
+running, but no sign-in link could be made; 8 the values given could not be
+stored for the account, so the service was not started; 9 running and sign-in
+printed, but `cloudflared` for `--cloudflare-tunnel-token` could not be
+installed. The last lines on standard output are always:
 
     ZERODESK_STATUS=ok|error
     ZERODESK_SIGNIN_URL=<one-time sign-in link, or empty>
     ZERODESK_CODE=<XXXX-XXXX for zerodesk.cc, or empty>
     ZERODESK_REACHABLE=yes|no|unknown
-    ZERODESK_ERROR=<empty, or not_root, bad_flags, bad_user, no_user, download_failed, package_installed, service_failed, cert_timeout>
+    ZERODESK_ERROR=<empty, or not_root, bad_flags, bad_user, no_user, download_failed, package_installed, service_failed, cert_timeout, signin_failed, options_failed, tunnel_failed>
+
+`ZERODESK_STATUS=ok` comes only with exit status 0.
 
 Then open `http://<device>:8686` from your computer, or the HTTPS name the install
 printed. The sign-in page also takes the access token, which is in
@@ -86,10 +93,15 @@ Write Raspberry Pi OS Lite with Raspberry Pi Imager (its OS customisation sets
 the user and Wi-Fi), then copy `zerodesk.txt` from zerodesk.cc's "Add a
 device" onto the card's boot partition, together with `vendor-data` from
 `packaging/raspberrypi/`. On first boot cloud-init runs
-`zerodesk-firstboot.sh`, which reads `zerodesk.txt`, deletes it, waits for the
-network and runs the installer with its values (`claim=`, `tailscale_authkey=`,
-`cloudflare_tunnel_token=`, `https=`, `domain=`, `cloudflare_dns_token=`,
-`cert_server=`, `user=`). Its log is `/var/log/zerodesk-firstboot.log`.
+`zerodesk-firstboot.sh`, which moves the values of `zerodesk.txt` into
+`/var/lib/zerodesk-firstboot` (only root can read it), deletes `zerodesk.txt`,
+waits for the network and runs the installer with them (`claim=`,
+`tailscale_authkey=`, `cloudflare_tunnel_token=`, `https=`, `domain=`,
+`cloudflare_dns_token=`, `cert_server=`, `user=`). Its log is
+`/var/log/zerodesk-firstboot.log`, without the sign-in link or code. When the
+install fails (no network yet, for example) the values stay, and
+`sudo sh /var/lib/zerodesk-firstboot/zerodesk-firstboot.sh` tries again; they
+are deleted once it succeeded.
 
 ## Which account it runs as
 
