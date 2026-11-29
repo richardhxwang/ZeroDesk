@@ -75,7 +75,35 @@ type lanNamer struct {
 	mu       sync.Mutex
 	name     string     // the name while this device holds it, else ""
 	addr     netip.Addr // the address it leads to while held
+	shared   string     // the name -lan-name publishes, held or not
 	onChange func()
+}
+
+// isSharedName reports whether host (no port, any case, trailing dot
+// allowed) is a name that moves between devices: zerodesk.local, and the
+// name this device publishes with -lan-name, whether it holds it right now
+// or not. No session is started or accepted on such a name (sessions.go).
+func isSharedName(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "" {
+		return false
+	}
+	if host == lanNameHost {
+		return true
+	}
+	lanName.mu.Lock()
+	defer lanName.mu.Unlock()
+	return host == lanName.shared
+}
+
+// sharedLANName is the -lan-name value as it is published: lower case, no
+// trailing dot, a .local name other than this machine's own; else "".
+func sharedLANName(name, hostname string) string {
+	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+	if name == "" || !strings.HasSuffix(name, ".local") || hostname != "" && strings.EqualFold(hostname+".local", name) {
+		return ""
+	}
+	return name
 }
 
 // holds returns the shared name while this device holds it, else "".
@@ -258,12 +286,14 @@ type lanNameLoop struct {
 // while the process runs. Linux only: elsewhere the system's own responder
 // (mDNSResponder) owns port 5353.
 func startLANName(name string) {
-	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
-	if name == "" || !strings.HasSuffix(name, ".local") || runtime.GOOS != "linux" {
+	h, _ := os.Hostname()
+	// the system already publishes <hostname>.local as this machine's own name
+	name = sharedLANName(name, h)
+	lanName.mu.Lock()
+	lanName.shared = name // shared even where it is not published from here
+	lanName.mu.Unlock()
+	if name == "" || runtime.GOOS != "linux" {
 		return
-	}
-	if h, err := os.Hostname(); err == nil && strings.EqualFold(h+".local", name) {
-		return // the system already publishes it as this machine's own name
 	}
 	lanName.mu.Lock()
 	lanName.onChange = publishServing // the device screen reads serving.Shared
