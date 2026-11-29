@@ -63,14 +63,15 @@ func (s *server) connectorRoutes(mux *http.ServeMux) {
 // startConnectors runs what the connectors do in the background (main.go,
 // server mode only): an install-time Tailscale auth key is used, the router
 // mapping is made when switched on, cloudflared runs when a token is set.
-// On SIGINT/SIGTERM the mapping is removed and cloudflared stopped before
-// the agent exits.
+// On SIGINT/SIGTERM/SIGHUP the mapping is removed and cloudflared stopped
+// before the agent exits; Shut Down and Restart in ZeroDesk's menu do the
+// same (power.go).
 func (s *server) startConnectors() {
 	go connectorTS().consumeInstallKey(context.Background())
 	connectorPM().start()
 	connectorCF().start(s)
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	go func() {
 		<-sig
 		shutdownConnectors()
