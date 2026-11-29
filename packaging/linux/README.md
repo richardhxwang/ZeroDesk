@@ -59,7 +59,11 @@ AI agent can run it):
 
 Values are read once from the command line, moved into 0600 files of the
 ZeroDesk user and never printed or logged. Paste such a command once; do not
-keep it in your shell history.
+keep it in your shell history. A flag given an empty value (`--https=`) is a
+bad flag (exit 2), never the same as leaving it out. The Tailscale key and the
+tunnel token are checked with the device's own parsers before anything is
+stored; the claim and the secure address mode are stored by the agent itself
+(`zerodesk -claim`, `zerodesk -https`), as the ZeroDesk user.
 
 The install ends with how to sign in, from the agent itself: `Open zerodesk.cc
 and enter XXXX-XXXX` when the secure address is ready, and always a one-time
@@ -74,7 +78,9 @@ Exit status of `install.sh`: 0 running and sign-in printed; 1 not run as root;
 download or install failed; 5 the service did not start; 6 running, but the
 certificate was not ready within 90 seconds (an HTTP link is printed); 7
 running, but no sign-in link could be made; 8 the values given could not be
-stored for the account, so the service was not started; 9 running and sign-in
+stored for the account (one the device would refuse, a claim the agent could
+not store, or a secure address mode that is not in force, for example because
+another change replaced it), so the service was not started; 9 running and sign-in
 printed, but `cloudflared` for `--cloudflare-tunnel-token` could not be
 installed. The last lines on standard output are always:
 

@@ -538,12 +538,20 @@ zd_activate() {
 #   cloudflare_dns_token, cert_server
 # Values are secrets or close to it: they are never printed, logged or put
 # on a command line, only moved into 0600 files of the ZeroDesk user:
-#   ~/.config/zerodesk/https/claim.json            {"code","created"}
 #   ~/.config/zerodesk/connectors/tailscale.json   {"auth_key"}
 #   ~/.config/zerodesk/connectors/cloudflare-tunnel.json {"token"}
-# The secure address mode (https, domain, cloudflare_dns_token, cert_server)
-# goes through the agent itself, `zerodesk -https …` run as the user with
-# the DNS token on standard input (zd_apply_https), as Settings does.
+# The claim goes through the agent, `zerodesk -claim` run as the user with
+# the claim on standard input (0 stored; 1 not: the lock or the write
+# failed; 2 not a claim code): it writes https/claim.json under claim.lock,
+# the lock the running service takes to read and consume a claim (a file
+# written here could replace or lose one between the service's check and
+# its use). The secure address mode (https, domain, cloudflare_dns_token,
+# cert_server) goes through the agent as well, `zerodesk -https …` run as
+# the user with the DNS token on standard input (zd_apply_https), as
+# Settings does. Before anything is stored, the Tailscale key and the
+# Cloudflare Tunnel token are checked with the device's own parsers,
+# `zerodesk -check-token tailscale|cloudflare-tunnel` (zd_check_options): a
+# value the device would refuse stops the install with nothing stored.
 # A ZD_OPTS that is named but cannot be read stops the install
 # (zd_validate_options, zd_apply_options): it never runs on defaults.
 
@@ -648,8 +656,12 @@ zd_store() {
 # new token replaces the old one; writing the files here could not. It
 # asks the running service to apply the change, and waits for it up to
 # half a minute (without a running service it applies the change itself).
-# 0 when the mode is saved: also when an earlier name could not be removed
-# yet (the agent says which and keeps trying); 1 when it is not.
+# Its exit status: 0 this request is in force and nothing is left to
+# remove; 3 in force, removing an earlier name is left (the agent says which
+# and keeps trying) or not confirmed; 4 not confirmed to be in force
+# (another saved change replaced it, or applying it failed); 1 could not
+# store; 2 bad flags. 0 here for 0 and 3 (stored); 1 for anything else,
+# 4 included: a setting that is not in force is not stored.
 zd_apply_https() {
 	zh_user=$1 zh_mode=$2 zh_in=""
 	case "$zh_mode" in
@@ -665,13 +677,51 @@ zd_apply_https() {
 	zh_out=$(printf '%s\n' "$zh_in" | zd_as_user_sh "$zh_user" 'exec "$@"' "$ZD_BIN" "$@" 2>&1)
 	zh_rc=$?
 	zh_in=""
-	case "$zh_rc" in
-		0) return 0 ;;
-		3) printf '%s\n' "$zh_out" | sed 's/^\(zerodesk: \)\{0,1\}/zerodesk: /' >&2; return 0 ;;
-	esac
+	[ "$zh_rc" = 0 ] && return 0
 	[ -n "$zh_out" ] && printf '%s\n' "$zh_out" | sed 's/^\(zerodesk: \)\{0,1\}/zerodesk: /' >&2
-	zd_log "ERROR: $ZD_BIN -https $zh_mode did not save the setting (status $zh_rc)"
+	case "$zh_rc" in
+		3) zd_log "the secure address mode ($zh_mode) is saved and in force; removing an earlier name is left to ZeroDesk (status 3)"; return 0 ;;
+		4) zd_log "ERROR: the secure address mode ($zh_mode) is not in force: another change replaced it, or applying it failed (status 4)" ;;
+		*) zd_log "ERROR: $ZD_BIN -https $zh_mode did not save the setting (status $zh_rc)" ;;
+	esac
 	return 1
+}
+
+# zd_agent_stdin <user> <value> <args...>: `$ZD_BIN <args...>` as that
+# user, the value on its standard input (never on a command line); its
+# messages are kept in zd_out. Returns its exit status.
+zd_agent_stdin() {
+	za_user=$1 za_in=$2; shift 2
+	zd_out=$(printf '%s\n' "$za_in" | zd_as_user_sh "$za_user" 'exec "$@"' "$ZD_BIN" "$@" 2>&1)
+	za_rc=$?
+	za_in=""
+	return $za_rc
+}
+zd_show_out() { [ -n "${zd_out:-}" ] && printf '%s\n' "$zd_out" | sed 's/^\(zerodesk: \)\{0,1\}/zerodesk: /' >&2; return 0; }
+
+# zd_check_options <user>: the Tailscale key and the Cloudflare Tunnel token
+# of ZD_OPTS, checked by `zerodesk -check-token tailscale|cloudflare-tunnel`
+# (the device's own parsers; 0 it would take it, 1 not, 2 unknown kind),
+# run as the user,
+# the value on standard input. 1 (naming the flag, never the value) when
+# one is refused or cannot be checked.
+zd_check_options() {
+	[ -n "${ZD_OPTS:-}" ] || return 0
+	zc_bad=""
+	for zc in tailscale_authkey:tailscale cloudflare_tunnel_token:cloudflare-tunnel; do
+		zc_v=$(zd_opt "${zc%%:*}")
+		[ -n "$zc_v" ] || continue
+		zd_agent_stdin "$1" "$zc_v" -check-token "${zc#*:}"
+		zc_rc=$?
+		zc_v=""
+		case "$zc_rc" in
+			0) ;;
+			1) zd_log "ERROR: $(zd_opt_flag "${zc%%:*}") has a value this device would not take"; zc_bad=1 ;;
+			*) zd_show_out; zd_log "ERROR: $(zd_opt_flag "${zc%%:*}") could not be checked ($ZD_BIN -check-token, status $zc_rc)"; zc_bad=1 ;;
+		esac
+	done
+	[ -z "$zc_bad" ] || { zd_log "nothing was stored"; return 1; }
+	return 0
 }
 
 # zd_apply_options <user>: moves the values of ZD_OPTS into that user's
@@ -688,11 +738,15 @@ zd_apply_options() {
 	zd_opts_unreadable && return 1
 	[ -n "${ZD_OPTS:-}" ] || return 0
 	user=$1
+	zd_check_options "$user" || return 1
 	stored="" failed=""
 	v=$(zd_opt claim)
 	if [ -n "$v" ]; then
-		if printf '{"code":"%s","created":"%s"}\n' "$(printf '%s' "$v" | tr -d ' -' | tr a-z A-Z)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" |
-			zd_store "$user" https/claim.json; then stored="$stored claim"; zd_stored="$zd_stored claim"; else failed="$failed claim"; fi
+		if zd_agent_stdin "$user" "$v" -claim; then
+			stored="$stored claim"; zd_stored="$zd_stored claim"
+		else
+			zd_show_out; failed="$failed claim"
+		fi
 	fi
 	v=$(zd_opt tailscale_authkey)
 	if [ -n "$v" ]; then
@@ -875,6 +929,12 @@ zd_setup() {
 			return 3
 		fi
 		fresh=1
+	fi
+	# a value the device would refuse: nothing at all is written, the
+	# account setting included
+	if [ -n "${ZD_OPTS:-}" ] && ! zd_opts_unreadable && ! zd_check_options "$user"; then
+		zd_log "ZeroDesk is not started: it would run without the settings given to the installer. Fix the above, then install again."
+		return 4
 	fi
 	if [ -n "$fresh" ]; then
 		if ! zd_write_user "$user"; then
