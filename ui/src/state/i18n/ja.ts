@@ -117,7 +117,7 @@ export const ja: Record<MsgKey, string> = {
 	'conn.cf_not_connected': '未接続',
 	'conn.cf_hostname': '公開ホスト名',
 	'conn.cf_service': 'サービス',
-	'conn.cf_service_note': 'Cloudflare Zero Trust › Networks › Tunnels › このトンネル › Public Hostname で、公開ホスト名を {service} に向けてください。',
+	'conn.cf_service_note': 'Cloudflare Zero Trust › Networks › Tunnels › このトンネル › Published application routes で、公開ホスト名を {service} に向けてください。',
 	'conn.err_cf_bad_token': 'Cloudflare Tunnel のトークンではありません。',
 	'conn.err_cf_token': 'Cloudflare がトンネルトークンを受け付けませんでした。Cloudflare Zero Trust › Networks › Tunnels でトークンをコピーし直してください。',
 	'conn.err_cf_missing': 'cloudflared がインストールされていません。',

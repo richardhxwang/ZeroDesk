@@ -115,7 +115,7 @@ export const en = {
 	'conn.cf_not_connected': 'Not connected',
 	'conn.cf_hostname': 'Public hostname',
 	'conn.cf_service': 'Service',
-	'conn.cf_service_note': 'Point the public hostname at {service} in Cloudflare Zero Trust › Networks › Tunnels › this tunnel › Public Hostname.',
+	'conn.cf_service_note': 'Point the public hostname at {service} in Cloudflare Zero Trust › Networks › Tunnels › this tunnel › Published application routes.',
 	'conn.err_cf_bad_token': 'That is not a Cloudflare Tunnel token.',
 	'conn.err_cf_token': 'Cloudflare did not accept the tunnel token. Copy it again from Cloudflare Zero Trust › Networks › Tunnels.',
 	'conn.err_cf_missing': 'cloudflared is not installed.',

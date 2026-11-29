@@ -117,7 +117,7 @@ export const zh: Record<MsgKey, string> = {
 	'conn.cf_not_connected': '未连接',
 	'conn.cf_hostname': '公共主机名',
 	'conn.cf_service': '服务',
-	'conn.cf_service_note': '请在 Cloudflare Zero Trust › Networks › Tunnels › 本隧道 › Public Hostname 中将公共主机名指向 {service}。',
+	'conn.cf_service_note': '请在 Cloudflare Zero Trust › Networks › Tunnels › 本隧道 › Published application routes 中将公共主机名指向 {service}。',
 	'conn.err_cf_bad_token': '填写的内容不是 Cloudflare Tunnel 令牌。',
 	'conn.err_cf_token': 'Cloudflare 未接受此隧道令牌。请在 Cloudflare Zero Trust › Networks › Tunnels 中重新复制该隧道的令牌。',
 	'conn.err_cf_missing': '尚未安装 cloudflared。',
