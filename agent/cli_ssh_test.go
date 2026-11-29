@@ -5,51 +5,46 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
 
 // The SSH hint: the far end is a socket the listener takes (also IPv6
 // loopback only), the near end is one explicit loopback address, and the
-// URL opens exactly that address and port with the one-time path; a
-// second local port is offered for when the first is taken.
+// URL opens exactly that address and port with the one-time path.
 func TestSSHForwardFollowsTheListener(t *testing.T) {
 	cases := []struct {
-		sv                       serving
-		link                     string
-		arg, url, altArg, altURL string
+		sv        serving
+		link      string
+		arg, url  string
+		wantLocal string
 	}{
-		{serving{Main: "[::1]:9000"}, "http://[::1]:9000/q/abc",
-			"'127.0.0.1:9000:[::1]:9000'", "http://127.0.0.1:9000/q/abc", "'127.0.0.1:19000:[::1]:9000'", "http://127.0.0.1:19000/q/abc"},
-		{serving{Main: "127.0.0.1:8686"}, "http://127.0.0.1:8686/q/abc",
-			"'127.0.0.1:8686:127.0.0.1:8686'", "http://127.0.0.1:8686/q/abc", "'127.0.0.1:18686:127.0.0.1:8686'", "http://127.0.0.1:18686/q/abc"},
-		{serving{Main: ":8686"}, "http://203.0.113.9:8686/q/abc",
-			"'127.0.0.1:8686:127.0.0.1:8686'", "http://127.0.0.1:8686/q/abc", "'127.0.0.1:18686:127.0.0.1:8686'", "http://127.0.0.1:18686/q/abc"},
+		{serving{Main: "[::1]:9000"}, "http://[::1]:9000/q/abc", "'127.0.0.1:9000:[::1]:9000'", "http://127.0.0.1:9000/q/abc", "9000"},
+		{serving{Main: "127.0.0.1:8686"}, "http://127.0.0.1:8686/q/abc", "'127.0.0.1:8686:127.0.0.1:8686'", "http://127.0.0.1:8686/q/abc", "8686"},
+		{serving{Main: ":8686"}, "http://203.0.113.9:8686/q/abc", "'127.0.0.1:8686:127.0.0.1:8686'", "http://127.0.0.1:8686/q/abc", "8686"},
 		// bound to one address only
-		{serving{Main: "203.0.113.9:9000"}, "http://203.0.113.9:9000/q/abc",
-			"'127.0.0.1:9000:203.0.113.9:9000'", "http://127.0.0.1:9000/q/abc", "'127.0.0.1:19000:203.0.113.9:9000'", "http://127.0.0.1:19000/q/abc"},
-		{serving{Main: "[2001:db8::5]:80"}, "http://[2001:db8::5]/q/abc",
-			"'127.0.0.1:8686:[2001:db8::5]:80'", "http://127.0.0.1:8686/q/abc", "'127.0.0.1:18686:[2001:db8::5]:80'", "http://127.0.0.1:18686/q/abc"},
-		{serving{Main: "[::1]:60000"}, "http://[::1]:60000/q/abc",
-			"'127.0.0.1:60000:[::1]:60000'", "http://127.0.0.1:60000/q/abc", "'127.0.0.1:50000:[::1]:60000'", "http://127.0.0.1:50000/q/abc"},
+		{serving{Main: "203.0.113.9:9000"}, "http://203.0.113.9:9000/q/abc", "'127.0.0.1:9000:203.0.113.9:9000'", "http://127.0.0.1:9000/q/abc", "9000"},
+		{serving{Main: "[2001:db8::5]:80"}, "http://[2001:db8::5]/q/abc", "'127.0.0.1:8686:[2001:db8::5]:80'", "http://127.0.0.1:8686/q/abc", "8686"},
 	}
 	for _, c := range cases {
 		h := sshForward(c.sv, c.link)
-		if h.Arg != c.arg || h.URL != c.url || h.AltArg != c.altArg || h.AltURL != c.altURL {
-			t.Errorf("%+v: %+v; want %q %q %q %q", c.sv, h, c.arg, c.url, c.altArg, c.altURL)
+		if h.Arg != c.arg || h.URL != c.url {
+			t.Errorf("%+v: %+v; want %q %q", c.sv, h, c.arg, c.url)
+		}
+		if h.Command != "ssh -o ExitOnForwardFailure=yes -o ClearAllForwardings=no -L "+c.arg {
+			t.Errorf("%+v: command %q", c.sv, h.Command)
 		}
 		// the browser opens the address and port the tunnel binds
-		for _, pair := range [][2]string{{h.Arg, h.URL}, {h.AltArg, h.AltURL}} {
-			spec := shellWord(t, "sh", pair[0])
-			u, err := url.Parse(pair[1])
-			if err != nil {
-				t.Fatal(err)
-			}
-			bind, port, _ := strings.Cut(spec, ":")
-			lport, _, _ := strings.Cut(port, ":")
-			if bind != "127.0.0.1" || u.Hostname() != bind || u.Port() != lport {
-				t.Errorf("%s binds %s:%s, the URL is %s", spec, bind, lport, pair[1])
-			}
+		spec := shellWord(t, "sh", h.Arg)
+		u, err := url.Parse(h.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bind, rest, _ := strings.Cut(spec, ":")
+		lport, _, _ := strings.Cut(rest, ":")
+		if bind != "127.0.0.1" || u.Hostname() != bind || u.Port() != lport || lport != c.wantLocal {
+			t.Errorf("%s binds %s:%s, the URL is %s", spec, bind, lport, h.URL)
 		}
 	}
 }
@@ -81,28 +76,63 @@ func TestSSHForwardArgumentIsQuoted(t *testing.T) {
 		t.Log("zsh not installed: checked with sh only")
 	}
 	for _, sh := range shells {
-		for _, arg := range []string{h.Arg, h.AltArg} {
-			got := shellWord(t, sh, arg)
-			if !strings.HasPrefix(got, "127.0.0.1:") || !strings.HasSuffix(got, ":[::1]:9000") {
-				t.Errorf("%s: %s becomes %s", sh, arg, got)
-			}
+		if got := shellWord(t, sh, h.Arg); got != "127.0.0.1:9000:[::1]:9000" {
+			t.Errorf("%s: %s becomes %s", sh, h.Arg, got)
 		}
-	}
-	if strings.ContainsAny(strings.Trim(h.Arg, "'"), "'") || !strings.HasPrefix(h.Arg, "'") || !strings.HasSuffix(h.Arg, "'") {
-		t.Errorf("not one quoted word: %s", h.Arg)
 	}
 }
 
-// What the CLI prints for a plain link that crosses the internet: the
-// whole command with ExitOnForwardFailure, the URL on the bound address
-// with the live key, and what to do when the port is taken.
+// A client configuration with ClearAllForwardings yes drops every -L, so
+// ssh logs in without the tunnel and the link reaches whatever holds the
+// port. The printed command still has its forward under such a
+// configuration (ssh -G prints the configuration it would use).
+func TestSSHCommandKeepsItsForwardUnderClearAllForwardings(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("ssh not installed")
+	}
+	cfg := filepath.Join(t.TempDir(), "ssh_config")
+	if err := os.WriteFile(cfg, []byte("Host *\n  ClearAllForwardings yes\n  ExitOnForwardFailure no\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := sshForward(serving{Main: "[::1]:9000"}, "http://[::1]:9000/q/abc")
+	// the printed command as a shell runs it, with -G and the configuration
+	// file added before the server
+	cmd := strings.Replace(h.Command, "ssh ", "ssh -G -F "+shellQuote(cfg)+" ", 1) + " box.example"
+	out, err := exec.Command("sh", "-c", cmd).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s: %v %s", cmd, err, out)
+	}
+	conf := strings.ToLower(string(out))
+	if !strings.Contains(conf, "\nclearallforwardings no\n") || !strings.Contains(conf, "\nexitonforwardfailure yes\n") {
+		t.Errorf("options not in force:\n%s", grepLines(conf, "forward"))
+	}
+	if !regexp.MustCompile(`(?m)^localforward \[?127\.0\.0\.1\]?:9000 \[::1\]:9000$`).MatchString(conf) {
+		t.Errorf("no local forward:\n%s", grepLines(conf, "forward"))
+	}
+}
+
+func grepLines(s, sub string) string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if strings.Contains(l, sub) {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// What the CLI prints for a plain link that crosses the internet: one
+// command (with ExitOnForwardFailure and ClearAllForwardings=no), one URL
+// on the bound address with the live key, and, when the port is taken,
+// to close the other tunnel and run the same command again (never
+// another local port: devices on 127.0.0.1 share cookies across ports).
 func TestPrintedSSHHint(t *testing.T) {
 	cases := []struct {
-		main, arg, url, altArg, altURL string
+		main, arg, url string
 	}{
-		{"[::1]:9000", "'127.0.0.1:9000:[::1]:9000'", "http://127.0.0.1:9000/q/", "'127.0.0.1:19000:[::1]:9000'", "http://127.0.0.1:19000/q/"},
-		{"127.0.0.1:8686", "'127.0.0.1:8686:127.0.0.1:8686'", "http://127.0.0.1:8686/q/", "'127.0.0.1:18686:127.0.0.1:8686'", "http://127.0.0.1:18686/q/"},
-		{"203.0.113.9:9000", "'127.0.0.1:9000:203.0.113.9:9000'", "http://127.0.0.1:9000/q/", "'127.0.0.1:19000:203.0.113.9:9000'", "http://127.0.0.1:19000/q/"},
+		{"[::1]:9000", "'127.0.0.1:9000:[::1]:9000'", "http://127.0.0.1:9000/q/"},
+		{"127.0.0.1:8686", "'127.0.0.1:8686:127.0.0.1:8686'", "http://127.0.0.1:8686/q/"},
+		{"203.0.113.9:9000", "'127.0.0.1:9000:203.0.113.9:9000'", "http://127.0.0.1:9000/q/"},
 	}
 	for _, c := range cases {
 		home := t.TempDir()
@@ -121,22 +151,26 @@ func TestPrintedSSHHint(t *testing.T) {
 		}
 		key := link[strings.LastIndex(link, "/q/")+3:]
 		text := out.String()
-		for _, want := range []string{
-			"run ssh -o ExitOnForwardFailure=yes -L " + c.arg + " <server>, keep it running, and open " + c.url + key + ".",
-			"If ssh exits because the local port is in use, do not open that link; use another local port: ssh -o ExitOnForwardFailure=yes -L " + c.altArg + " <server>, then open " + c.altURL + key + ".",
-		} {
-			if !strings.Contains(text, want) {
-				t.Errorf("%s: missing %q in\n%s", c.main, want, text)
-			}
+		want := "or on your computer run ssh -o ExitOnForwardFailure=yes -o ClearAllForwardings=no -L " + c.arg + " <server>, keep it running, and open " + c.url + key +
+			". If ssh exits because the local port is in use, do not open that link: close the other tunnel and any page opened through it, then run this command again.\n"
+		if !strings.Contains(text, want) {
+			t.Errorf("%s: missing %q in\n%s", c.main, want, text)
 		}
-		if strings.Contains(text, "localhost") {
-			t.Errorf("%s: the hint opens localhost:\n%s", c.main, text)
+		if n := strings.Count(text, "ssh -o"); n != 1 {
+			t.Errorf("%s: %d ssh commands:\n%s", c.main, n, text)
 		}
-		for _, lang := range []string{"zh", "ja"} {
-			tl := cliTextFor(lang)
-			if strings.Count(tl.plainPublic, "%s") != 4 || !strings.Contains(tl.plainPublic, "ExitOnForwardFailure=yes") {
-				t.Errorf("%s hint: %s", lang, tl.plainPublic)
-			}
+		hint := text[strings.Index(text, "This link is not encrypted"):]
+		if n := strings.Count(hint, "http://"); n != 1 {
+			t.Errorf("%s: %d URLs in the hint:\n%s", c.main, n, hint)
+		}
+		if strings.Contains(text, "localhost") || strings.Contains(text, "another local port") {
+			t.Errorf("%s:\n%s", c.main, text)
+		}
+	}
+	for _, lang := range []string{"en", "zh", "ja"} {
+		tl := cliTextFor(lang)
+		if strings.Count(tl.plainPublic, "%s") != 2 || strings.Contains(tl.plainPublic, "-L") {
+			t.Errorf("%s hint: %s", lang, tl.plainPublic)
 		}
 	}
 }

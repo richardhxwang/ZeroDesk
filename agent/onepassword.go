@@ -78,7 +78,18 @@ type onePassword struct {
 	reaper opReaper // ends the daemons op leaves behind (onepassword_reap.go)
 
 	saveErr string // why the last save failed (shown in Settings)
+
+	// background saves (addressesChanged, tokenReplaced) still running:
+	// they write the config file after op answers (waitSaves)
+	saves sync.WaitGroup
 }
+
+// waitSaves returns once the background saves started so far are done.
+func (o *onePassword) waitSaves() { o.saves.Wait() }
+
+// opSaved runs between op's answer to a save and the config write that
+// records it (a variable for tests).
+var opSaved = func() {}
 
 var (
 	onePassMu sync.Mutex
@@ -538,6 +549,7 @@ func (s *server) saveOwnItem(ctx context.Context) error {
 	if json.Unmarshal(out, &saved) != nil || !opIDRe.MatchString(saved.ID) {
 		return o.setSaveErr(&opError{opErrFailed, "1Password: unexpected answer to saving the item"})
 	}
+	opSaved()
 	if err := o.update(c.Token, func(cc *opConfig) {
 		if cc.VaultID == c.VaultID {
 			cc.ItemID = saved.ID
@@ -628,11 +640,20 @@ func (s *server) addressesChanged() {
 	if same {
 		return
 	}
+	s.saveInBackground("the new addresses")
+}
+
+// saveInBackground saves this device's item without waiting for it; the
+// connector counts the save until it is done (waitSaves).
+func (s *server) saveInBackground(what string) {
+	o := connector1P()
+	o.saves.Add(1)
 	go func() {
+		defer o.saves.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		if err := s.saveOwnItem(ctx); err != nil {
-			log.Printf("1password: could not save the new addresses: %v", err)
+			log.Printf("1password: could not save %s: %v", what, err)
 		}
 	}()
 }
@@ -643,13 +664,7 @@ func (s *server) tokenReplaced() {
 	if _, ok := connector1P().load(); !ok {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if err := s.saveOwnItem(ctx); err != nil {
-			log.Printf("1password: could not save the new access token: %v", err)
-		}
-	}()
+	s.saveInBackground("the new access token")
 }
 
 // ---- HTTP ----
