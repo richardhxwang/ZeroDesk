@@ -59,7 +59,11 @@ AI agent can run it):
 
 Values are read once from the command line, moved into 0600 files of the
 ZeroDesk user and never printed or logged. Paste such a command once; do not
-keep it in your shell history.
+keep it in your shell history. A flag given an empty value (`--https=`) is a
+bad flag (exit 2), never the same as leaving it out. The Tailscale key and the
+tunnel token are checked with the device's own parsers before anything is
+stored; the claim and the secure address mode are stored by the agent itself
+(`zerodesk -claim`, `zerodesk -https`), as the ZeroDesk user.
 
 The install ends with how to sign in, from the agent itself: `Open zerodesk.cc
 and enter XXXX-XXXX` when the secure address is ready, and always a one-time
@@ -74,7 +78,9 @@ Exit status of `install.sh`: 0 running and sign-in printed; 1 not run as root;
 download or install failed; 5 the service did not start; 6 running, but the
 certificate was not ready within 90 seconds (an HTTP link is printed); 7
 running, but no sign-in link could be made; 8 the values given could not be
-stored for the account, so the service was not started; 9 running and sign-in
+stored for the account (one the device would refuse, a claim the agent could
+not store, or a secure address mode that is not in force, for example because
+another change replaced it), so the service was not started; 9 running and sign-in
 printed, but `cloudflared` for `--cloudflare-tunnel-token` could not be
 installed. The last lines on standard output are always:
 
@@ -100,7 +106,8 @@ itself: on first boot cloud-init writes it to
 `/var/lib/zerodesk-firstboot/zerodesk-firstboot.sh` and runs it, with nothing
 downloaded before. It moves the values of `zerodesk.txt` into
 `/var/lib/zerodesk-firstboot` (only root can read it), deletes `zerodesk.txt`,
-waits up to 10 minutes for the network and runs the installer with them
+waits for the network (60 tries, each up to 10 seconds and 10 seconds apart:
+up to about 20 minutes) and runs the installer with them
 (`claim=`, `tailscale_authkey=`, `cloudflare_tunnel_token=`, `https=`,
 `domain=`, `cloudflare_dns_token=`, `cert_server=`, `user=`). Its log is
 `/var/log/zerodesk-firstboot.log`: the installer's own messages and its
@@ -113,11 +120,14 @@ connect the Pi to the network and run
 
 It does only what is left: a value the installer already stored for the
 account is not passed again (so a claim the zerodesk.cc tab has used is never
-armed a second time), and when everything but `cloudflared` for the Cloudflare
-Tunnel is installed, it only installs `cloudflared`. If a run stopped
-part-way (a power cut), the claim is not passed again either; sign in with
-`sudo zerodesk -signin-link`. The folder is deleted once nothing is left to
-do. A new `zerodesk.txt` on the boot partition starts over.
+armed a second time). Once a Cloudflare Tunnel token is stored, every run
+installs `cloudflared` after the rest is done, until it is installed; when
+only `cloudflared` is left, a run installs just that, from Cloudflare,
+without waiting for GitHub. If a run stopped part-way (a power cut, or a full
+disk), the claim is not passed again either, and nothing runs while it cannot
+be taken out; sign in with `sudo zerodesk -signin-link`. The folder is
+deleted once nothing is left to do. A new `zerodesk.txt` on the boot
+partition starts over.
 
 `vendor-data` is made from the script by
 `packaging/raspberrypi/make-vendor-data.sh`; zerodesk.cc serves the same

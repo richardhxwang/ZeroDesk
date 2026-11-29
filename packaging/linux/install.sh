@@ -24,7 +24,10 @@
 # For zerodesk-firstboot.sh (and the piped bootstrap below):
 #   --options-file <file>            the values as key=value lines instead of
 #                                    the flags above; read once, at the start
-#                                    (a file that cannot be read: exit 2)
+#                                    (a file that cannot be read, or an empty
+#                                    path: exit 2)
+# A flag that takes a value and is given an empty one (--https= ) is refused
+# with exit 2, never taken as left out.
 #   --result-file <file>             also write the result there, without the
 #                                    sign-in link and code: ZERODESK_STATUS,
 #                                    ZERODESK_REACHABLE, ZERODESK_ERROR and
@@ -75,7 +78,7 @@ release_dir() {
 
 # Only what this run created is removed at the end, never a path from the
 # environment or the command line: these start empty.
-own_opts="" work="" own_signin="" ext_opts="" nofw="" finished="" result="" start=""
+own_opts="" work="" own_signin="" ext_opts="" ext_set="" nofw="" finished="" result="" start=""
 unset ZD_SIGNIN_OUT ZD_OPTS zd_stored
 
 # write_result <status> <error> <reachable>: the result for --result-file
@@ -138,6 +141,13 @@ while [ $# -gt 0 ]; do
 		-*) die 2 bad_flags "unknown option $a" ;;
 		*) k=--user; v=$a ;; # sudo ./install.sh [options] [user]
 	esac
+	# a flag that takes a value was given one: an empty one (--https="$mode"
+	# with nothing in $mode) is a mistake, never the same as leaving the flag
+	# out (that would install with the defaults)
+	case "$k" in
+		--claim|--tailscale-authkey|--cloudflare-tunnel-token|--https|--domain|--cloudflare-dns-token|--cert-server|--user|--options-file|--result-file)
+			[ -n "$v" ] || die 2 bad_flags "$k was given an empty value" ;;
+	esac
 	case "$k" in
 		--claim) setopt claim "$v" ;;
 		--tailscale-authkey) setopt tailscale_authkey "$v" ;;
@@ -147,7 +157,7 @@ while [ $# -gt 0 ]; do
 		--cloudflare-dns-token) setopt cloudflare_dns_token "$v" ;;
 		--cert-server) setopt cert_server "$v" ;;
 		--user) ZERODESK_USER=$v ;;
-		--options-file) ext_opts=$v ;; # from the piped bootstrap below (or zerodesk-firstboot.sh)
+		--options-file) ext_opts=$v ext_set=1 ;; # from the piped bootstrap below (or zerodesk-firstboot.sh)
 		--result-file) result=$v ;;
 		--start) start=1 ;;
 		--no-firewall) nofw=1 ;;
@@ -167,7 +177,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 set -- # the values live only in the 0600 file from here on
-if [ -n "$ext_opts" ] && [ -n "$own_opts" ]; then
+if [ -n "$ext_set" ] && [ -n "$own_opts" ]; then
 	die 2 bad_flags "--options-file cannot be combined with other values"
 fi
 
@@ -177,7 +187,7 @@ fi
 # the caller's options file, read once into a private copy of this run's:
 # one that cannot be read in full stops the install here (it never goes on
 # with the defaults, an https=off in it ignored)
-if [ -n "$ext_opts" ]; then
+if [ -n "$ext_set" ]; then
 	new_opts
 	{ [ -f "$ext_opts" ] && cat "$ext_opts" > "$own_opts"; } 2>/dev/null ||
 		die 2 bad_flags "the options file given with --options-file cannot be read"
