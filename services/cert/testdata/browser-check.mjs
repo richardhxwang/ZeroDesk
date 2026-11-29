@@ -392,23 +392,48 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
   await ctx.close();
 }
 
-// 3e. A sign-in started while signed in to one account, and another tab
-//     signs out and in to another account before the device comes back:
-//     the device is never saved into that account, neither by a receipt
-//     after the 10 minutes nor by the state within them; the page only
-//     offers to go back to the device.
+// 3e. A sign-in started while signed in to one account, and the browser
+//     ends up in another account before the device comes back to this tab:
+//     the device is never saved into that account; the page only offers to
+//     go back to the device. Covered: the switch after the device came
+//     online (late receipt, or state within 10 minutes), before it came
+//     online, by a page of an older version that changes zd.account
+//     without knowing zd.account.tag, and while "Update …?" is open.
 {
   const Q = await newPage();
   const key2 = await createAccount(Q.page, [device('dddddddddddd', 'delta')]);
   await Q.ctx.close();
-  const run = async (id, late) => {
+  const run = async ({ id, late = false, before = false, old = false, update = false, label }) => {
     const A = await newPage();
-    await createAccount(A.page, [device('aaaaaaaaaaaa', 'alpha')]);
+    await createAccount(A.page, [device('aaaaaaaaaaaa', 'alpha'), ...(update ? [{ ...device(id, 'old-pi'), token: 'tok-old' }] : [])]);
     await A.page.goto(base + '/add');
     await A.page.click('[data-type="linux"]');
     const claim = (await A.page.textContent('#install-cmd')).match(/--claim ([0-9A-Z-]{19})$/)[1];
     const url = `https://192-168-1-7.${id}.zerodesk.cc:8686/`;
     await A.ctx.route(new URL(url).origin + '/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>device</p>' }));
+    // Another tab of the same browser ends up in the other account: through
+    // its Account page, or as an older version does (zd.account only).
+    let signedB = false;
+    const B = await A.ctx.newPage();
+    const switchAccount = async () => {
+      if (old) {
+        await B.goto(base + '/account');
+        await B.evaluate((k) => {
+          localStorage.setItem('zd.account', JSON.stringify(k));
+          ['zd.version', 'zd.pending'].forEach((x) => localStorage.removeItem(x));
+          localStorage.setItem('zd.format', '2');
+        }, key2.replace(/-/g, ''));
+        await B.reload();
+        signedB = await B.isVisible('#acc-in');
+        return;
+      }
+      await B.goto(base + '/account');
+      await B.click('#acc-signout');
+      await B.click('#dialog-ok');
+      await B.waitForSelector('#acc-out:not([hidden])', { timeout: 5000 });
+      signedB = /Signed in/.test(await signInWithKey(B, key2));
+    };
+    if (before) await switchAccount();
     const d = deriveNode(claim);
     await fetch(base + '/v1/codes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ lookup: d.lookup, blob: await sealBlob(d.encKey, url), ttl: 86400 }) });
     let state = '';
@@ -424,16 +449,17 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
         sessionStorage.setItem('zd.expect', JSON.stringify(l));
       });
     }
-    // Another tab of the same browser: sign out, sign in to another account.
-    const B = await A.ctx.newPage();
-    await B.goto(base + '/account');
-    await B.click('#acc-signout');
-    await B.click('#dialog-ok');
-    await B.waitForSelector('#acc-out:not([hidden])', { timeout: 5000 });
-    const signedB = /Signed in/.test(await signInWithKey(B, key2));
+    if (!before && !update) await switchAccount();
     const puts = [];
     A.ctx.on('request', (r) => { if (r.method() === 'PUT' && r.url().includes('/v1/vaults/')) puts.push(r.postData() || ''); });
     await A.page.goto(base + '/#add=' + b64url(JSON.stringify({ v: 1, id, name: 'claimed-pi', url, urls: [url], token: 'tok-' + id, public: false, state, receipt: receiptFor(d.proof, id, state) })));
+    let askedUpdate = true;
+    if (update) {
+      await A.page.waitForSelector('#dialog[open]', { timeout: 15000 }).catch(() => {});
+      askedUpdate = (await A.page.isVisible('#dialog[open]')) && (await A.page.textContent('#dialog-title')).includes('Update');
+      await switchAccount();
+      if (askedUpdate) await A.page.click('#dialog-ok');
+    }
     await A.page.waitForSelector('#dialog[open]', { timeout: 15000 }).catch(() => {});
     const offered = (await A.page.isVisible('#dialog[open]')) && (await A.page.textContent('#dialog-title')).includes('Back to the device');
     const listed = (await A.page.textContent('#dev-list')).includes('claimed-pi');
@@ -442,19 +468,25 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
     let back = false;
     try { await A.page.waitForURL((u) => u.href === url, { timeout: 10000 }); back = true; } catch { /* checked below */ }
     await A.page.waitForTimeout(1500);
+    // The other account's list, read in a separate browser: first that it
+    // was read at all (its own device is there), then that ours is not.
     const E = await newPage();
-    await signInWithKey(E.page, key2);
+    const signedE = /Signed in/.test(await signInWithKey(E.page, key2));
     await E.page.goto(base + '/');
     await E.page.waitForSelector('#dev-list li', { timeout: 10000 }).catch(() => {});
-    const inB = (await E.page.textContent('#dev-list')).includes('claimed-pi');
-    const label = late ? 'late receipt' : 'state within 10 minutes';
-    check(STATE.test(state) && signedB, `account switched (${label}): set up, the other tab signed in to another account`);
-    check(!listed && !pend.includes(id) && puts.length === 0 && !inB, `account switched (${label}): the device is not saved into the other account (${puts.length} PUT, in its list: ${inB})`);
+    const listB = await E.page.textContent('#dev-list');
+    check(STATE.test(state) && signedB && askedUpdate, `account switched (${label}): set up, the browser is in the other account`);
+    check(signedE && listB.includes('delta'), `account switched (${label}): the other account's list was read`);
+    check(!listed && !pend.includes(id) && puts.length === 0 && !listB.includes('claimed-pi'), `account switched (${label}): the device is not saved into the other account (${puts.length} PUT)`);
     check(offered && back, `account switched (${label}): the page offers to go back to the device, and goes`);
     for (const x of [A, E]) await x.ctx.close();
   };
-  await run('swapdevicesz', true);
-  await run('swapdevicesy', false);
+  await run({ id: 'swapdevicesz', late: true, label: 'late receipt' });
+  await run({ id: 'swapdevicesy', label: 'state within 10 minutes' });
+  await run({ id: 'swapdevicesx', before: true, label: 'before the device came online' });
+  await run({ id: 'swapdevicesw', late: true, old: true, label: 'older page, late receipt' });
+  await run({ id: 'swapdevicesv', old: true, label: 'older page, state within 10 minutes' });
+  await run({ id: 'swapdevicesu', update: true, label: 'while Update is open' });
 }
 
 // 4. "#add=" from an unexpected origin asks first.

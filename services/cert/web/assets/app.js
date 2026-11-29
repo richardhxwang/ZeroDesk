@@ -717,7 +717,35 @@
   }
   function dropClaimAccount() {
     var c = load(K.claim, null);
-    if (c && typeof c === "object" && c.account !== "") save(K.claim, Object.assign({}, c, { account: "" }));
+    if (c && typeof c === "object" && (c.account !== "" || c.owner !== "")) save(K.claim, Object.assign({}, c, { account: "", owner: "" }));
+  }
+  // accountId is a non-secret identifier of an account key, checked
+  // against the key actually in use: the first 16 bytes of SHA-256 of
+  // "zerodesk.cc/v1/account-id\n" + key, hex; "none" without a key. It
+  // stays in this browser. A tag alone is not enough: a page of an older
+  // version changes zd.account without knowing the tag.
+  async function accountId(key) {
+    if (!key) return "none";
+    return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode("zerodesk.cc/v1/account-id\n" + key))).slice(0, 16));
+  }
+  // ownership is {tag, id} of the account signed in now, or null when it
+  // changed while being worked out.
+  async function ownership() {
+    var key = load(K.account, null), tag = accountTag();
+    var id = await accountId(key);
+    return load(K.account, null) === key && accountTag() === tag ? { tag: tag, id: id } : null;
+  }
+  // ownerCheck returns a test, synchronous so that nothing can come
+  // between it and a write, of whether o (the ownership a sign-in
+  // recorded when it started) is the account in use: the same tag and the
+  // same key. Missing, revoked ("") or mismatched: false.
+  async function ownerCheck(o) {
+    var key = load(K.account, null);
+    var id = await accountId(key);
+    return function () {
+      return !!o && typeof o.tag === "string" && !!o.tag && typeof o.id === "string" && !!o.id &&
+        load(K.account, null) === key && accountTag() === o.tag && id === o.id;
+    };
   }
   // signOutLocally forgets the account here. It reports false when some
   // of it could not be confirmed gone from this browser's storage.
@@ -1032,9 +1060,11 @@
     return session("zd.expect") || [];
   }
   // used: the address this browser opened, which answered from here.
-  function expect(urls, state, claim, used) {
+  // own: the ownership of the sign-in (the claim's, or that of a code
+  // when it was entered), never read again here.
+  function expect(urls, state, claim, used, own) {
     var list = liveExpected();
-    list.push({ origins: urls.map(function (u) { return new URL(u).origin; }), id: deviceIdOf(urls[0]), state: state, claim: claim || "", used: used ? new URL(used).origin : "", account: accountTag(), at: Date.now() });
+    list.push({ origins: urls.map(function (u) { return new URL(u).origin; }), id: deviceIdOf(urls[0]), state: state, claim: claim || "", used: used ? new URL(used).origin : "", account: own && own.tag || "", owner: own && own.id || "", at: Date.now() });
     session("zd.expect", list.slice(-8));
     pruneRecords();
   }
@@ -1114,12 +1144,15 @@
     if (label === deviceIdOf(url)) return { title: t.pick_net, sub: host };
     return { title: t.pick_other, sub: host };
   }
-  function goSignIn(url, urls, proof, claim) {
+  // own: for a code, its ownership when it was entered; a claim's is the
+  // claim's own (newClaim), as it stands now.
+  function goSignIn(url, urls, proof, claim, own) {
     var state = b64url(randomBytes(16));
-    expect(urls, state, claim, url);
+    var c = load(K.claim, null);
+    if (claim) own = c && c.code === claim ? { tag: c.account || "", id: c.owner || "" } : null;
+    expect(urls, state, claim, url, own);
     // The states this browser sent with the claim, for a receipt that
     // comes back after the visit above has expired (claimReceipt).
-    var c = load(K.claim, null);
     if (claim && c && c.code === claim) save(K.claim, Object.assign({}, c, { states: (Array.isArray(c.states) ? c.states : []).concat([state]).slice(-8) }));
     // The fragment carries the proof and the state to the device; it never
     // reaches a server.
@@ -1129,11 +1162,11 @@
   // from this browser. One address is opened straight away; when none of
   // several answers, the user picks one. It resolves false when the user
   // cancels (nothing was opened), true when the page is leaving.
-  async function openDevice(urls, proof, claim, progress) {
+  async function openDevice(urls, proof, claim, progress, own) {
     var url = await pickAddress(urls, progress);
     if (!url) return false;
     if (progress) progress(t.opening);
-    goSignIn(url, urls, proof, claim);
+    goSignIn(url, urls, proof, claim, own);
     return true;
   }
   // pickAddress returns the first of urls that answers from this browser;
@@ -1417,10 +1450,15 @@
   }
   function newClaim(type) {
     var code = crockford(randomBytes(10)); // 16 characters, 80 bits
-    // account: the account this claim may save its device into without
-    // asking (accountTag); "" once signed out or switched.
-    var c = { code: code, type: type, created: Date.now(), account: accountTag() };
+    // account and owner: the account this claim may save its device into
+    // without asking (accountTag and accountId); "" once signed out or
+    // switched. The owner is worked out right after.
+    var c = { code: code, type: type, created: Date.now(), account: accountTag(), owner: "" };
     save(K.claim, c);
+    ownership().then(function (o) {
+      var now = load(K.claim, null);
+      if (o && now && now.code === code && now.account === o.tag && !now.owner) save(K.claim, Object.assign({}, now, { owner: o.id }));
+    });
     return c;
   }
   function currentClaim() {
@@ -1731,7 +1769,7 @@
   async function openTarget() {
     $("code-pick").hidden = true;
     var progress = function (m) { say("code-status", m); };
-    if (await openDevice(lastTarget.urls, lastTarget.proof, "", progress)) return true;
+    if (await openDevice(lastTarget.urls, lastTarget.proof, "", progress, lastTarget.own)) return true;
     say("code-status", t.pick_none);
     $("code-pick").hidden = false;
     return false;
@@ -1748,13 +1786,14 @@
     say("code-status", t.working);
     var leaving = false;
     try {
+      var own = await ownership(); // the account this code was entered for
       var d = await deriveCode(c);
       var r;
       try { r = await api("GET", "/v1/codes/" + d.lookup); } catch (e) { say("code-status", t.offline, true); return; }
       if (r.status === 429) { say("code-status", t.busy, true); return; }
       if (r.status !== 200) { say("code-status", t.bad, true); return; }
       var urls = await decryptTarget(d.encKey, String(r.data.blob || ""));
-      lastTarget = { urls: urls, proof: d.proof };
+      lastTarget = { urls: urls, proof: d.proof, own: own };
       leaving = await openTarget();
     } catch (e) {
       say("code-status", t.bad, true);
@@ -2088,27 +2127,34 @@
       var wanted = takeExpected(d, d.state);
       // After that visit expired, the device's receipt for this browser's
       // claim counts the same (claimReceipt).
-      var claimAt = (load(K.claim, null) || {}).account;
       var vouched = !wanted && deviceIdOf(d.url) === d.id && (await claimReceipt(d));
-      // The account this browser is signed in to now, and whether the
-      // sign-in was started for it (else it is never saved: the user may
-      // only go back to the device).
-      var tag = accountTag();
-      var ours = wanted ? wanted.account === tag : vouched ? !!claimAt && claimAt === tag && (load(K.claim, null) || {}).account === tag : true;
-      if (!ours) {
-        if (wanted) returned(d.id, wanted); else claimDone(d.id);
+      // A late return without a receipt for a state this browser sent with
+      // its claim: known to be this claim's, so its ownership counts too.
+      var cl = currentClaim();
+      var claimState = !wanted && !vouched && !!cl && Array.isArray(cl.states) && cl.states.indexOf(d.state) >= 0;
+      var ofClaim = function () { var x = load(K.claim, null) || {}; return { tag: x.account, id: x.owner }; };
+      // The account the sign-in was started for (recorded then, never read
+      // again from the account now), or for a return nobody started, the
+      // one the user is asked about now. Without a match nothing is saved:
+      // the user may only go back to the device.
+      var own = wanted ? { tag: wanted.account, id: wanted.owner } : vouched || claimState ? ofClaim() : await ownership();
+      var ours = await ownerCheck(own);
+      var settle = function () { if (wanted) returned(d.id, wanted); else if (vouched || claimState) claimDone(d.id); else returned(d.id, null); };
+      var goBack = async function () {
+        settle();
         if (await ask({ title: t.back_title, text: fmt(t.back_text, { host: host }), ok: t.back_go, cancel: t.not_now })) location.replace(new URL(d.url).origin + "/");
-        return;
-      }
+      };
+      if (!ours()) { await goBack(); return; }
       if ((!wanted && !vouched) || changes) {
         var title = old ? fmt(t.dev_update_title, { name: old.name }) : t.dev_confirm_title;
         var yes = await ask({ title: title, text: fmt(t.dev_confirm_text, { name: d.name || d.id, host: host }), ok: old ? t.ok : t.add, cancel: t.not_now });
         if (!yes) return;
+        // The account changed while the question was open.
+        if (!ours()) { await goBack(); return; }
       }
-      if (wanted) returned(d.id, wanted); else if (vouched) claimDone(d.id); else returned(d.id, null);
-      // Right before the write: still the account this started for (or
-      // the user just confirmed).
-      if (accountTag() !== tag) return;
+      settle();
+      // Right before the write, with nothing in between: still that account.
+      if (!ours()) return;
       // The address this browser reached it at goes first.
       var addrs = addressesOf(d);
       var used = wanted && wanted.used ? addrs.filter(function (u) { return new URL(u).origin === wanted.used; })[0] : "";
