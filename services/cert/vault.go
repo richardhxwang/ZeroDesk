@@ -78,22 +78,43 @@ func (s *Store) getVault(id string) (vaultRecord, error) {
 	return v, err
 }
 
-func (s *Store) touchVault(id, day string) {
-	_ = s.db.Update(func(tx *bolt.Tx) error {
+// readVault reads vault id, checks it with ok and records today as its
+// last access, all in one transaction, so a cleanup or a delete cannot
+// fall between the check and the record: the read either comes first
+// (and the vault counts as used today) or finds no vault. ok is called
+// with found false when there is no vault, so a check can take the same
+// time either way; the answer is then errVaultMissing whatever it says.
+func (s *Store) readVault(id, day string, ok func(v vaultRecord, found bool) bool) (vaultRecord, error) {
+	var v vaultRecord
+	err := s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(vaultsBucket)
 		raw := b.Get([]byte(id))
-		if raw == nil {
-			return nil
+		if raw == nil || json.Unmarshal(raw, &v) != nil {
+			ok(vaultRecord{}, false)
+			return errVaultMissing
 		}
-		var v vaultRecord
-		if json.Unmarshal(raw, &v) != nil || v.Touched == day {
+		if !ok(v, true) {
+			return errVaultMissing
+		}
+		if v.Touched == day {
 			return nil
 		}
 		v.Touched = day
-		out, _ := json.Marshal(v)
+		out, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
 		return b.Put([]byte(id), out)
 	})
+	if err != nil {
+		return vaultRecord{}, err
+	}
+	return v, nil
 }
+
+// afterVaultCheck runs between checking a read's auth and recording the
+// access (tests only). It runs inside the read's transaction.
+var afterVaultCheck = func() {}
 
 // errVersion reports an optimistic-concurrency conflict.
 type errVersion struct{ current int64 }
@@ -240,12 +261,19 @@ func vaultAuth(r *http.Request) string {
 // checkVault verifies the caller's auth for id. A missing vault, a wrong
 // auth and a malformed id are indistinguishable (false for all).
 func (s *Server) checkVault(id, authHash string) (vaultRecord, bool) {
-	want := s.dummyHash[:]
 	v, err := vaultRecord{}, errVaultMissing
 	if validVaultID(id) {
 		v, err = s.Store.getVault(id)
 	}
-	if err == nil {
+	match := s.vaultAuthMatches(v, err == nil, authHash)
+	return v, err == nil && match
+}
+
+// vaultAuthMatches compares authHash with v's in constant time; without a
+// vault it compares with a dummy hash, so both take the same time.
+func (s *Server) vaultAuthMatches(v vaultRecord, found bool, authHash string) bool {
+	want := s.dummyHash[:]
+	if found {
 		if h, herr := hex.DecodeString(v.AuthSHA256); herr == nil {
 			want = h
 		}
@@ -254,8 +282,7 @@ func (s *Server) checkVault(id, authHash string) (vaultRecord, bool) {
 	if len(got) != sha256.Size {
 		got = make([]byte, sha256.Size)
 	}
-	match := subtle.ConstantTimeCompare(got, want) == 1
-	return v, err == nil && match && authHash != ""
+	return subtle.ConstantTimeCompare(got, want) == 1 && found && authHash != ""
 }
 
 func (s *Server) vaultNotFound(w http.ResponseWriter) {
@@ -275,12 +302,27 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request, id string) 
 	auth := vaultAuth(r)
 	switch r.Method {
 	case http.MethodGet:
-		v, ok := s.checkVault(id, auth)
-		if !ok {
+		if !validVaultID(id) {
+			s.vaultAuthMatches(vaultRecord{}, false, auth)
 			s.vaultNotFound(w)
 			return
 		}
-		s.Store.touchVault(id, dayOf(s.Now()))
+		v, err := s.Store.readVault(id, dayOf(s.Now()), func(v vaultRecord, found bool) bool {
+			ok := s.vaultAuthMatches(v, found, auth)
+			if ok {
+				afterVaultCheck()
+			}
+			return ok
+		})
+		if errors.Is(err, errVaultMissing) {
+			s.vaultNotFound(w)
+			return
+		}
+		if err != nil {
+			s.Log.Error("vault: read", "err", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"blob": v.Blob, "updated": v.Updated})
 	case http.MethodPut:
 		if !validVaultID(id) || auth == "" {

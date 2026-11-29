@@ -7,9 +7,11 @@ import (
 	"crypto/cipher"
 	"crypto/pbkdf2"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"log/slog"
 	"net"
@@ -426,6 +428,38 @@ func TestProbeTLS(t *testing.T) {
 	ap := netip.MustParseAddrPort(srv.Listener.Addr().String())
 	if !probeTLS(context.Background(), ap, "x.example.test") {
 		t.Fatal("TLS server not detected")
+	}
+	// A TLS server that refuses the handshake with an alert (a device
+	// without its certificate yet) still answers in TLS.
+	refusing := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	refusing.TLS = &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return nil, errors.New("no certificate yet") }}
+	refusing.StartTLS()
+	defer refusing.Close()
+	if !probeTLS(context.Background(), netip.MustParseAddrPort(refusing.Listener.Addr().String()), "x.example.test") {
+		t.Fatal("TLS server answering with an alert not detected")
+	}
+	// A plain HTTP server answers the ClientHello, but not in TLS: a
+	// browser could not open the device there.
+	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer plain.Close()
+	if probeTLS(context.Background(), netip.MustParseAddrPort(plain.Listener.Addr().String()), "x.example.test") {
+		t.Fatal("plain HTTP server reported as TLS-reachable")
+	}
+	// A server that writes plain text at once, without reading.
+	text, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer text.Close()
+	go func() {
+		for {
+			c, err := text.Accept()
+			if err != nil {
+				return
+			}
+			c.Write([]byte("SSH-2.0-OpenSSH_9.6\r\n"))
+			c.Close()
+		}
+	}()
+	if probeTLS(context.Background(), netip.MustParseAddrPort(text.Addr().String()), "x.example.test") {
+		t.Fatal("plain-text banner reported as TLS-reachable")
 	}
 	// A closed port is not reachable.
 	l, _ := net.Listen("tcp", "127.0.0.1:0")

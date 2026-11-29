@@ -127,7 +127,7 @@ Go tests, the page and the device all check against.
 | `CERT_ISSUE_TIMEOUT` | `90s` | Limit for one certificate request. |
 | `CERT_INSTALL_URL` | ZeroDesk's latest release `install.sh` | Target of `GET /install`; `none` disables it. |
 | `CERT_RP_ID` | `CERT_DOMAIN` | WebAuthn relying-party id for passkeys. |
-| `CERT_RP_ORIGINS` | `https://CERT_DOMAIN` | Page origins allowed in passkey ceremonies, comma-separated. |
+| `CERT_RP_ORIGINS` | `https://CERT_DOMAIN` | Page origins allowed in passkey ceremonies, comma-separated. The first one is also the site that `/install/agent.md` names on a self-hosted deployment. |
 
 Starting the service registers an ACME account in the data directory,
 which accepts the CA's subscriber agreement.
@@ -165,8 +165,24 @@ sudo systemctl daemon-reload && sudo systemctl enable --now zerodesk-cert
 curl -s 127.0.0.1:8740/healthz
 ```
 
+While the service uses staging, every device that tests it must accept
+staging certificates as well, which browsers do not trust. Set
+`ZERODESK_ACME_DIRECTORY=staging` in the device service's environment:
+
+```sh
+sudo systemctl edit zerodesk        # on a CardputerZero: zerodesk-cp0
+# add, then save:
+#   [Service]
+#   Environment=ZERODESK_ACME_DIRECTORY=staging
+sudo systemctl restart zerodesk     # on a CardputerZero: zerodesk-cp0
+```
+
+Without it the device receives the staging chain, refuses to load it and
+asks for it again at its next check, so it stays on HTTP.
+
 Switch `CERT_ACME_DIRECTORY` to `production` once a staging certificate
-works. Each directory gets its own account file.
+works, and remove that line from the test devices (`sudo systemctl edit
+zerodesk`, then restart). Each directory gets its own account file.
 
 ## Let's Encrypt limits
 
@@ -255,13 +271,18 @@ running service:
 - the copy actions, with every request recorded from the first
   navigation;
 - `#add=` from an expected and an unexpected device, and a second one
-  from the same device;
-- a self-hosted deployment's install command and `zerodesk.txt`, and
-  option validation for the Raspberry Pi file;
-- `#connect=` with both tokens and with one missing, and "Connect them"
-  with 18 devices in batches;
-- vault sync: sign-out during a read, a removal and a deletion made in
-  another browser, a failed save, and storage that cannot be written;
+  from the same device; the addresses it keeps and Open falling back to
+  the next one; the `#done=` receipt of a sign-in not added;
+- a self-hosted deployment's install command, `zerodesk.txt` and
+  CardputerZero steps, and option validation for the Raspberry Pi file
+  against `testdata/token-vectors.json` (the formats the device parses);
+- `#connect=` with both tokens, with either or both missing, and
+  "Connect them" with 18 devices in batches and token limits in UTF-8
+  bytes;
+- vault sync: sign-out during a read and during the encryption of a
+  write, a removal and a deletion made in another browser, a failed save
+  (on Your devices and Account), storage that cannot be written or fills
+  up (sign-out still clears it), and a list from an older version;
 - an account key, a passkey with PRF on a virtual authenticator (and that
   no PRF output is sent), the link relay between two browsers, sign-out
   and deletion;

@@ -365,10 +365,11 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 		rec.Credential = raw
 		_ = s.Store.putPasskey(cred.ID, rec)
 	}
-	if _, err := s.Store.getVault(rec.VaultID); err != nil {
+	// The vault must still be there, and this sign-in counts as its use
+	// today, in one transaction (as a GET does).
+	if _, err := s.Store.readVault(rec.VaultID, dayOf(s.Now()), func(_ vaultRecord, found bool) bool { return found }); err != nil {
 		fail()
 		return
 	}
-	s.Store.touchVault(rec.VaultID, dayOf(s.Now()))
 	writeJSON(w, http.StatusOK, map[string]string{"vault_id": rec.VaultID, "wrapped": rec.Wrapped})
 }

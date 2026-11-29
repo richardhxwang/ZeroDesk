@@ -118,6 +118,13 @@ func loadConfig(path string) (Config, error) {
 	return c, nil
 }
 
+func firstOr(list []string, def string) string {
+	if len(list) == 0 {
+		return def
+	}
+	return list[0]
+}
+
 func main() {
 	configPath := flag.String("config", "", "optional KEY=VALUE config file (environment variables override it)")
 	flag.Parse()
@@ -148,6 +155,7 @@ func run(configPath string, log *slog.Logger) error {
 		IPHeader:     cfg.IPHeader,
 		IssueTimeout: cfg.IssueTimeout,
 		InstallURL:   cfg.InstallURL,
+		Site:         firstOr(cfg.RPOrigins, ""), // passkeys work on the page, so its origin comes first
 		IssuerID:     cfg.ACMEDirectory,
 		Log:          log,
 	}

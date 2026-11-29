@@ -54,6 +54,32 @@ var agentMD []byte
 //go:embed web/llms.txt
 var llmsTxt []byte
 
+// officialDomain is ZeroDesk's own deployment: its devices use it by
+// default. Any other CERT_DOMAIN is someone's own issuing server, and
+// every device set up from it must be told so (--https=server).
+const officialDomain = "zerodesk.cc"
+
+// agentDocFor returns /install/agent.md and /llms.txt as a deployment
+// serves them. Under zerodesk.cc they are the files as written. A
+// self-hosted deployment names itself instead: its site (the page's
+// origin, which is also its API) replaces https://zerodesk.cc, and the
+// install commands get --https=server --cert-server <site>, exactly as
+// its "Add a device" page builds them (web/assets/app.js).
+func agentDocFor(domain, site string) (agent, llms []byte) {
+	if domain == officialDomain {
+		return agentMD, llmsTxt
+	}
+	site = strings.TrimRight(site, "/")
+	doc := strings.ReplaceAll(string(agentMD), "https://"+officialDomain, site)
+	doc = strings.ReplaceAll(doc, "--claim <claim> --yes", "--claim <claim> --https=server --cert-server "+site+" --yes")
+	title, rest, _ := strings.Cut(doc, "\n")
+	note := "This copy is served by " + site + ", a self-hosted ZeroDesk issuing server. Every device set up from it must use it: keep `--https=server --cert-server " + site + "` in the install command, as below."
+	doc = title + "\n\n" + note + "\n" + rest
+	l := strings.ReplaceAll(string(llmsTxt), "https://"+officialDomain, site)
+	l = strings.Replace(l, "# "+officialDomain+"\n", "# "+strings.TrimPrefix(strings.TrimPrefix(site, "https://"), "http://")+"\n", 1)
+	return []byte(doc), []byte(l)
+}
+
 // cloud-init vendor-data for a Raspberry Pi card: next to zerodesk.txt on the
 // boot partition, it runs zerodesk-firstboot.sh on first boot. A copy of
 // packaging/raspberrypi/vendor-data (a test keeps them equal).
