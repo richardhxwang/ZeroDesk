@@ -464,7 +464,9 @@ func (s *Server) putAddresses(w http.ResponseWriter, r *http.Request, d Device) 
 		want = append(want, Record{Type: recordType(a), Name: name, Content: a.String()})
 		// The apex points at the source address only when the device
 		// itself reported it, i.e. the device holds that public address.
-		if a == src {
+		// A private or shared source (a self-hosted service on the same
+		// LAN or tailnet) is not proof of a public address.
+		if a == src && publicAddr(a) {
 			resp.Public = s.Namer.Apex(d.ID)
 			want = append(want, Record{Type: recordType(a), Name: resp.Public, Content: a.String()})
 		}
@@ -478,6 +480,13 @@ func (s *Server) putAddresses(w http.ResponseWriter, r *http.Request, d Device) 
 			mu.Unlock()
 		}
 	}()
+	// Authentication ran before the lock. A DELETE (or the idle cleanup)
+	// that won the lock meanwhile has removed the device and its records;
+	// writing records now would leave them with no owner.
+	if !s.stillRegistered(d) {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 	final, err := s.replaceRecords(ctx, d.ID, want)
@@ -498,6 +507,22 @@ func (s *Server) putAddresses(w http.ResponseWriter, r *http.Request, d Device) 
 		resp.Reachable = &ok
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// stillRegistered reports whether d is still stored with the same
+// secret. Call it with the device's lock held.
+func (s *Server) stillRegistered(d Device) bool {
+	cur, err := s.Store.Get(d.ID)
+	return err == nil && subtle.ConstantTimeCompare([]byte(cur.SecretSHA256), []byte(d.SecretSHA256)) == 1
+}
+
+// cgnat is the shared address space of RFC 6598 (carrier-grade NAT and
+// Tailscale); like private ranges, it is not reachable from the internet.
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// publicAddr reports whether a can be a public internet address.
+func publicAddr(a netip.Addr) bool {
+	return a.IsGlobalUnicast() && !a.IsPrivate() && !cgnat.Contains(a)
 }
 
 // replaceRecords makes the A/AAAA records under id exactly want: missing
