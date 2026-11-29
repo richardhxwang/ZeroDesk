@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -159,11 +160,15 @@ func newOPTestEnv(t *testing.T, vaults ...opVault) *opTestEnv {
 
 	onePassMu.Lock()
 	prev := onePass
-	onePass = &onePassword{dir: filepath.Join(home, ".config", "zerodesk", "connectors")}
+	own := &onePassword{dir: filepath.Join(home, ".config", "zerodesk", "connectors")}
+	onePass = own
 	onePassMu.Unlock()
 	oldPlan := opInstallPlanFor
 	opInstallPlanFor = func() opInstallPlan { return opInstallPlan{kind: "apt", arch: "arm64"} }
+	// registered after t.TempDir above, so it runs before the folders are
+	// removed: a background save still writing there finishes first
 	t.Cleanup(func() {
+		own.waitSaves()
 		onePassMu.Lock()
 		onePass = prev
 		onePassMu.Unlock()
@@ -722,6 +727,53 @@ func TestOnePasswordAddressesFollowChanges(t *testing.T) {
 			t.Fatalf("the new address was not saved: %+v", it)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// A background save writes the config file after op answered. A test that
+// returns once 1Password has the item still ends cleanly: the save is
+// waited for before the test's folders are removed (here the write comes
+// 300 ms after op's answer, so without the wait it fails: the folder is
+// gone, or the removal finds it not empty). The test counts the save done
+// only once the config on disk names the saved item.
+func TestOnePasswordBackgroundSaveEndsWithTheTest(t *testing.T) {
+	prevSaved, prevRecorded := opSaved, opRecorded
+	t.Cleanup(func() { opSaved, opRecorded = prevSaved, prevRecorded })
+	var recorded atomic.Bool
+	t.Run("save", func(t *testing.T) {
+		e := newOPTestEnv(t, vaultA)
+		old := opLocalAddrs
+		t.Cleanup(func() { opLocalAddrs = old })
+		opLocalAddrs = func() []net.IP { return []net.IP{net.ParseIP("fd12:3456::5")} }
+		if rec := e.do(t, "PUT", "/api/connectors/1password", `{"token":"`+fakeSAToken+`"}`); rec.Code != http.StatusOK {
+			t.Fatalf("connect: %d %s", rec.Code, rec.Body)
+		}
+		it := ownItem(t, e)
+		if it == nil {
+			t.Fatal("no item after connecting")
+		}
+		path := connector1P().path()
+		answered := make(chan struct{})
+		opSaved = func() {
+			close(answered)
+			time.Sleep(300 * time.Millisecond)
+		}
+		opRecorded = func() {
+			var c opConfig
+			if readJSON(path, &c) && c.ItemID == it.ID && c.SavedAt != "" {
+				recorded.Store(true)
+			}
+		}
+		opLocalAddrs = func() []net.IP { return []net.IP{net.ParseIP("fd12:3456::6")} }
+		e.s.addressesChanged()
+		select {
+		case <-answered:
+		case <-time.After(10 * time.Second):
+			t.Fatal("no save")
+		}
+	})
+	if !recorded.Load() {
+		t.Fatal("the test ended before the background save recorded the item on disk")
 	}
 }
 

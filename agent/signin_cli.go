@@ -153,7 +153,7 @@ func cliTextFor(lang string) cliText {
 			orLink:       "或在电脑浏览器中打开一次性登录链接（10 分钟内有效，仅可使用一次）：%s",
 			portClosed:   "无法从互联网访问端口 %d。请在服务商的防火墙（安全组）中开放该端口。",
 			notReady:     "HTTPS 尚未就绪。",
-			plainPublic:  "此链接经互联网传输时未加密；请在自己的网络中使用，或在自己的电脑上运行 ssh -L %s <服务器> 后打开 %s。",
+			plainPublic:  "此链接经互联网传输时未加密；请在自己的网络中使用，或在自己的电脑上运行 %s <服务器>，保持运行，然后打开 %s。若 ssh 提示本地端口已被占用并退出，请勿打开该链接：关闭通过另一个隧道打开的所有页面，关闭该隧道并重新运行此命令，然后在从未打开过 127.0.0.1 的浏览器配置文件中打开此链接，或先关闭所有已打开的无痕窗口，再在新的无痕窗口中打开。",
 			applied:      "已切换安全地址方式。",
 			notConfirmed: "正在运行的 ZeroDesk 服务未确认此更改（服务可能未运行），本命令已自行完成切换。",
 			removed:      "已从 %s 删除本设备的名称和 DNS 记录。",
@@ -172,7 +172,7 @@ func cliTextFor(lang string) cliText {
 			orLink:       "またはワンタイムサインインリンクを開いてください（有効期限 10 分、1 回のみ）：%s",
 			portClosed:   "インターネットからポート %d に接続できません。プロバイダのファイアウォール（セキュリティグループ）で開放してください。",
 			notReady:     "HTTPS はまだ準備中です。",
-			plainPublic:  "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、自分のパソコンで ssh -L %s <サーバー> を実行して %s を開いてください。",
+			plainPublic:  "このリンクはインターネット上で暗号化されません。自分のネットワークで使うか、自分のパソコンで %s <サーバー> を実行したままにして %s を開いてください。ssh がローカルポートを使用できずに終了した場合は、そのリンクを開かないでください。もう一方のトンネル経由で開いたページをすべて閉じ、そのトンネルを閉じてこのコマンドをもう一度実行し、127.0.0.1 を一度も開いていないブラウザプロファイルでこのリンクを開くか、開いているプライベートウィンドウをすべて閉じてから新しいプライベートウィンドウで開いてください。",
 			applied:      "セキュアアドレスの方式を切り替えました。",
 			notConfirmed: "実行中の ZeroDesk サービスから確認がありませんでした（停止している可能性があります）。このコマンドで切り替えを行いました。",
 			removed:      "%s からこのデバイスの名前と DNS レコードを削除しました。",
@@ -191,7 +191,7 @@ func cliTextFor(lang string) cliText {
 		orLink:       "Or open this one-time sign-in link (10 minutes, works once): %s",
 		portClosed:   "Port %d can't be reached from the internet. Open it in your provider's firewall (security group).",
 		notReady:     "HTTPS is not ready yet.",
-		plainPublic:  "This link is not encrypted over the internet; use it on your own network, or run ssh -L %s <server> on your computer and open %s.",
+		plainPublic:  "This link is not encrypted over the internet; use it on your own network, or on your computer run %s <server>, keep it running, and open %s. If ssh exits because the local port is in use, do not open that link: close every page opened through the other tunnel, close that tunnel, run this command again, and open this link in a browser profile that has never opened 127.0.0.1, or in a new private window after closing every private window already open.",
 		applied:      "The secure address mode is switched.",
 		notConfirmed: "The running ZeroDesk service did not confirm the change (it may not be running); this command switched it itself.",
 		removed:      "Removed this device's names and DNS records from %s.",
@@ -299,20 +299,57 @@ func printSigninLink(out io.Writer, t cliText, afterCode bool) (string, int) {
 	}
 	fmt.Fprintf(out, format+"\n", link)
 	if public {
-		spec, local := sshForward(cliServing(), link)
-		fmt.Fprintf(out, t.plainPublic+"\n", spec, local)
+		h := sshForward(cliServing(), link)
+		fmt.Fprintf(out, t.plainPublic+"\n", h.Command, h.URL)
 	}
 	return link, 0
 }
 
-// sshForward is the -L argument that reaches the listener of sv from
-// the user's computer through SSH, and the local URL to open then, with
-// the one-time path of link kept. The far end is a loopback address the
-// listener takes (127.0.0.1, else ::1: a listener on [::1] only has
-// nothing on 127.0.0.1), else the one address it is bound to. The local
-// port is the listener's, or 8686 for a port below 1024 (taking one
-// needs root on the computer).
-func sshForward(sv serving, link string) (spec, local string) {
+// sshHint is the SSH tunnel the CLI suggests for a plain link that would
+// cross the internet: Command is the ssh command up to the server (the
+// -L argument quoted for a POSIX shell or zsh, where an unquoted [::1] is
+// a glob pattern), URL the address to open while it runs.
+//
+// There is one local port and one URL on purpose. Two devices reached at
+// 127.0.0.1 on different ports share cookies (cookies do not keep ports
+// apart), so a second port would hand one device's session cookie to the
+// other. For the same reason, when the port is taken by another tunnel,
+// closing it is not enough: the browser keeps that device's session cookie
+// for 127.0.0.1 (possibly in another window or profile than the one in
+// use), and an open desktop page keeps polling and would send it here.
+// Signing out there revokes the session of the cookie it is sent with (and
+// the sessions handed off from it), while a separate sign-in in another
+// profile or private session stays valid, so the hint gives one way out
+// that does not depend on where the user was signed in: close the pages opened through the other tunnel and the
+// tunnel, then open the link in a profile without cookies for 127.0.0.1
+// (a private window only after closing the private windows already open,
+// which share one cookie jar).
+type sshHint struct {
+	Command, Arg, URL string
+}
+
+// sshOptions make the printed command fail rather than log in without
+// the tunnel: ExitOnForwardFailure=yes when the local port is taken,
+// ClearAllForwardings=no against a client configuration that drops every
+// -L (ClearAllForwardings yes), which would otherwise log in without
+// binding anything while the link goes to whatever holds the port.
+const sshOptions = "-o ExitOnForwardFailure=yes -o ClearAllForwardings=no"
+
+// sshLocalAddr is the one address the tunnel listens on, on the user's
+// computer. Naming it in -L, and in the URL instead of "localhost", keeps
+// the one-time key from going to another tunnel or service that holds the
+// port on another loopback address; with ExitOnForwardFailure=yes, ssh
+// exits instead of logging in without the tunnel when the port is taken
+// on this address.
+const sshLocalAddr = "127.0.0.1"
+
+// sshForward is the tunnel that reaches the listener of sv from the
+// user's computer through SSH, with the one-time path of link kept in the
+// URL. The far end is a loopback address the listener takes (127.0.0.1,
+// else ::1: a listener on [::1] only has nothing on 127.0.0.1), else the
+// one address it is bound to. The local port is the listener's, or 8686
+// for a port below 1024 (taking one needs root on the computer).
+func sshForward(sv serving, link string) sshHint {
 	target, port := "", ""
 	for _, ip := range []string{"127.0.0.1", "::1"} {
 		if p, ok := listensOn(sv.Main, ip); ok {
@@ -334,15 +371,22 @@ func sshForward(sv serving, link string) (spec, local string) {
 	if port == "" {
 		port = "80"
 	}
-	lp := port
-	if n, err := strconv.Atoi(port); err != nil || n < 1024 {
-		lp = "8686"
+	lp, err := strconv.Atoi(port)
+	if err != nil || lp < 1024 {
+		lp = 8686
 	}
 	remote := target
 	if strings.Contains(target, ":") {
 		remote = "[" + target + "]"
 	}
-	return lp + ":" + remote + ":" + port, "http://localhost:" + lp + u.EscapedPath()
+	local := sshLocalAddr + ":" + strconv.Itoa(lp)
+	arg := shellQuote(local + ":" + remote + ":" + port)
+	return sshHint{Command: "ssh " + sshOptions + " -L " + arg, Arg: arg, URL: "http://" + local + u.EscapedPath()}
+}
+
+// shellQuote is s in single quotes for a POSIX shell or zsh.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // runSigninLink is `zerodesk -signin-link`.

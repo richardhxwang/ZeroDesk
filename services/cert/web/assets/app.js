@@ -39,6 +39,10 @@
       dev_link_both_title: "Add both devices first",
       dev_link_both_text: "Neither device is in Your devices on this browser. Enter the sign-in code shown on one of them; once it's added, this page asks for the other.",
       dev_link_missing_go: "Enter its sign-in code",
+      back_title: "Back to the device?", back_text: "You're signed in to {host}. It isn't added to Your devices: this browser's account changed after the sign-in started.", back_go: "Go back",
+      back_claim_text: "You're signed in to {host}. It isn't added to Your devices: another device setup started in this browser after this one.",
+      old_title: "Add it again?", old_text: "You're signed in to {host}. This sign-in started before this site was updated, so it can't be matched to your account and wasn't added to Your devices. To add it, enter a new sign-in code from the device (sudo zerodesk -signin-code on it).",
+      old_back: "Back to the device", old_code: "Enter a new sign-in code", old_code_sub: "Adds it to Your devices",
       dev_added: "Added {name}.", dev_confirm_title: "Add this device?", dev_confirm_text: "{name} at {host}",
       dev_remove_title: "Remove {name}?", dev_remove_text: "It stays on the device; only this list forgets it.",
       add_title: "Add a device", add_guide: "Guide", step1: "Choose", step2: "Set up", step3: "Sign in",
@@ -140,6 +144,10 @@
       dev_link_both_title: "请先添加这两台设备",
       dev_link_both_text: "这个浏览器的“你的设备”里两台设备都还没有。先输入其中一台显示的登录码，添加后本页会接着请你添加另一台。",
       dev_link_missing_go: "输入它的登录码",
+      back_title: "返回设备？", back_text: "你已登录 {host}。由于登录开始后这个浏览器的账户已更改，它没有添加到“你的设备”。", back_go: "返回",
+      back_claim_text: "你已登录 {host}。由于这个浏览器随后开始添加另一台设备，它没有添加到“你的设备”。",
+      old_title: "重新添加？", old_text: "你已登录 {host}。这次登录开始于本站更新之前，无法与你的账户对应，因此没有添加到“你的设备”。如需添加，请输入设备上的新登录码（在设备上运行 sudo zerodesk -signin-code）。",
+      old_back: "返回设备", old_code: "输入新的登录码", old_code_sub: "添加到“你的设备”",
       dev_added: "已添加 {name}。", dev_confirm_title: "添加这台设备？", dev_confirm_text: "{name}，地址 {host}",
       dev_remove_title: "移除 {name}？", dev_remove_text: "设备本身不受影响，只是这个列表不再记住它。",
       add_title: "添加设备", add_guide: "引导", step1: "选择", step2: "设置", step3: "登录",
@@ -240,6 +248,10 @@
       dev_link_both_title: "先に 2 台とも追加してください",
       dev_link_both_text: "このブラウザの「あなたのデバイス」に、どちらのデバイスもまだありません。まず一方に表示されたサインインコードを入力してください。追加されると、続けてもう一方の追加をご案内します。",
       dev_link_missing_go: "サインインコードを入力",
+      back_title: "デバイスに戻りますか？", back_text: "{host} にサインインしています。サインインを始めた後にこのブラウザのアカウントが変わったため、「あなたのデバイス」には追加していません。", back_go: "戻る",
+      back_claim_text: "{host} にサインインしています。その後このブラウザで別のデバイスの追加が始まったため、「あなたのデバイス」には追加していません。",
+      old_title: "もう一度追加しますか？", old_text: "{host} にサインインしています。このサインインはサイトの更新前に始まったため、アカウントと照合できず、「あなたのデバイス」には追加していません。追加するには、デバイスの新しいサインインコードを入力してください（デバイスで sudo zerodesk -signin-code を実行）。",
+      old_back: "デバイスに戻る", old_code: "新しいサインインコードを入力", old_code_sub: "「あなたのデバイス」に追加します",
       dev_added: "{name} を追加しました。", dev_confirm_title: "このデバイスを追加しますか？", dev_confirm_text: "{name}（{host}）",
       dev_remove_title: "{name} を削除しますか？", dev_remove_text: "デバイス自体はそのままで、この一覧から外れるだけです。",
       add_title: "デバイスを追加", add_guide: "ガイド", step1: "選ぶ", step2: "設定", step3: "サインイン",
@@ -342,7 +354,7 @@
   // receives them in clear.
   var K = {
     vault: "zd.vault", account: "zd.account", version: "zd.version", claim: "zd.claim", guide: "zd.guide.add", pending: "zd.pending",
-    format: "zd.format", recover: "zd.recover"
+    format: "zd.format", recover: "zd.recover", tag: "zd.account.tag"
   };
   // When localStorage is disabled or full, everything continues in memory
   // for this tab (and the page says so), instead of losing each write.
@@ -694,10 +706,63 @@
     setLocalDevices(applyPending(merged, p));
     save(K.version, version);
   }
+  // A sign-in or claim started here saves the device it brings back
+  // without asking only into the account that was signed in when it
+  // started. Each sign-in to an account gets a random tag (zd.account.tag,
+  // not derived from the key); sign-out removes it, so signing out, or in
+  // to another account, in this tab or another, never matches an older
+  // tag. "none": no account.
+  function accountTag() {
+    if (!load(K.account, null)) return "none";
+    var tag = load(K.tag, null);
+    if (typeof tag !== "string" || !tag) { tag = b64url(randomBytes(12)); save(K.tag, tag); }
+    return tag;
+  }
+  // setAccount signs this browser in to key with a new tag, and drops the
+  // automatic save of a claim started before.
+  function setAccount(key) {
+    save(K.account, key); save(K.tag, b64url(randomBytes(12)));
+    dropClaimAccount();
+  }
+  function dropClaimAccount() {
+    var c = load(K.claim, null);
+    if (c && typeof c === "object" && (c.account !== "" || c.owner !== "")) save(K.claim, Object.assign({}, c, { account: "", owner: "" }));
+  }
+  // accountId is a non-secret identifier of an account key, checked
+  // against the key actually in use: the first 16 bytes of SHA-256 of
+  // "zerodesk.cc/v1/account-id\n" + key, hex; "none" without a key. It
+  // stays in this browser. A tag alone is not enough: a page of an older
+  // version changes zd.account without knowing the tag.
+  async function accountId(key) {
+    if (!key) return "none";
+    return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode("zerodesk.cc/v1/account-id\n" + key))).slice(0, 16));
+  }
+  // ownership is {tag, id} of the account signed in now, or null when it
+  // changed while being worked out.
+  async function ownership() {
+    var key = load(K.account, null), tag = accountTag();
+    var id = await accountId(key);
+    return load(K.account, null) === key && accountTag() === tag ? { tag: tag, id: id } : null;
+  }
+  // ownerCheck returns a test, synchronous so that nothing can come
+  // between it and a write, of whether o (the ownership a sign-in
+  // recorded when it started) is the account in use: the same tag and the
+  // same key. Missing, revoked ("") or mismatched: false.
+  async function ownerCheck(o) {
+    var key = load(K.account, null);
+    var id = await accountId(key);
+    var test = function () {
+      return !!o && typeof o.tag === "string" && !!o.tag && typeof o.id === "string" && !!o.id &&
+        load(K.account, null) === key && accountTag() === o.tag && id === o.id;
+    };
+    test.key = key;
+    return test;
+  }
   // signOutLocally forgets the account here. It reports false when some
   // of it could not be confirmed gone from this browser's storage.
   function signOutLocally(keepDevices) {
     generation++;
+    dropClaimAccount();
     cancelOpen();
     recoveryLater = false;
     forgetFailed = false;
@@ -707,7 +772,7 @@
       var r = load(K.recover, null);
       if (r && Array.isArray(r.devices)) setLocalDevices(mergeDevices(localDevices(), r.devices));
     }
-    save(K.account, null); save(K.version, null); save(K.pending, null); save(K.format, null); save(K.recover, null);
+    save(K.account, null); save(K.tag, null); save(K.version, null); save(K.pending, null); save(K.format, null); save(K.recover, null);
     if (!keepDevices) save(K.vault, null);
     syncState = "saved";
     return !forgetFailed;
@@ -785,8 +850,11 @@
     }
   }
 
-  function addDevice(d) {
+  // account, when given: the account key the save was approved for; with
+  // another one in use, nothing is written.
+  function addDevice(d, account) {
     if (!validDevice(d)) return false;
+    if (account !== undefined && load(K.account, null) !== account) return false;
     setLocalDevices(mergeDevices(localDevices(), [d]));
     if (load(K.account, null)) {
       var p = pending();
@@ -1006,9 +1074,11 @@
     return session("zd.expect") || [];
   }
   // used: the address this browser opened, which answered from here.
-  function expect(urls, state, claim, used) {
+  // own: the ownership of the sign-in (the claim's, or that of a code
+  // when it was entered), never read again here.
+  function expect(urls, state, claim, used, own) {
     var list = liveExpected();
-    list.push({ origins: urls.map(function (u) { return new URL(u).origin; }), id: deviceIdOf(urls[0]), state: state, claim: claim || "", used: used ? new URL(used).origin : "", at: Date.now() });
+    list.push({ origins: urls.map(function (u) { return new URL(u).origin; }), id: deviceIdOf(urls[0]), state: state, claim: claim || "", used: used ? new URL(used).origin : "", account: own && own.tag || "", owner: own && own.id || "", at: Date.now() });
     session("zd.expect", list.slice(-8));
     pruneRecords();
   }
@@ -1088,12 +1158,15 @@
     if (label === deviceIdOf(url)) return { title: t.pick_net, sub: host };
     return { title: t.pick_other, sub: host };
   }
-  function goSignIn(url, urls, proof, claim) {
+  // own: for a code, its ownership when it was entered; a claim's is the
+  // claim's own (newClaim), as it stands now.
+  function goSignIn(url, urls, proof, claim, own) {
     var state = b64url(randomBytes(16));
-    expect(urls, state, claim, url);
+    var c = load(K.claim, null);
+    if (claim) own = c && c.code === claim ? { tag: c.account || "", id: c.owner || "" } : null;
+    expect(urls, state, claim, url, own);
     // The states this browser sent with the claim, for a receipt that
     // comes back after the visit above has expired (claimReceipt).
-    var c = load(K.claim, null);
     if (claim && c && c.code === claim) save(K.claim, Object.assign({}, c, { states: (Array.isArray(c.states) ? c.states : []).concat([state]).slice(-8) }));
     // The fragment carries the proof and the state to the device; it never
     // reaches a server.
@@ -1103,11 +1176,11 @@
   // from this browser. One address is opened straight away; when none of
   // several answers, the user picks one. It resolves false when the user
   // cancels (nothing was opened), true when the page is leaving.
-  async function openDevice(urls, proof, claim, progress) {
+  async function openDevice(urls, proof, claim, progress, own) {
     var url = await pickAddress(urls, progress);
     if (!url) return false;
     if (progress) progress(t.opening);
-    goSignIn(url, urls, proof, claim);
+    goSignIn(url, urls, proof, claim, own);
     return true;
   }
   // pickAddress returns the first of urls that answers from this browser;
@@ -1391,8 +1464,15 @@
   }
   function newClaim(type) {
     var code = crockford(randomBytes(10)); // 16 characters, 80 bits
-    var c = { code: code, type: type, created: Date.now() };
+    // account and owner: the account this claim may save its device into
+    // without asking (accountTag and accountId); "" once signed out or
+    // switched. The owner is worked out right after.
+    var c = { code: code, type: type, created: Date.now(), account: accountTag(), owner: "" };
     save(K.claim, c);
+    ownership().then(function (o) {
+      var now = load(K.claim, null);
+      if (o && now && now.code === code && now.account === o.tag && !now.owner) save(K.claim, Object.assign({}, now, { owner: o.id }));
+    });
     return c;
   }
   function currentClaim() {
@@ -1703,7 +1783,7 @@
   async function openTarget() {
     $("code-pick").hidden = true;
     var progress = function (m) { say("code-status", m); };
-    if (await openDevice(lastTarget.urls, lastTarget.proof, "", progress)) return true;
+    if (await openDevice(lastTarget.urls, lastTarget.proof, "", progress, lastTarget.own)) return true;
     say("code-status", t.pick_none);
     $("code-pick").hidden = false;
     return false;
@@ -1720,13 +1800,14 @@
     say("code-status", t.working);
     var leaving = false;
     try {
+      var own = await ownership(); // the account this code was entered for
       var d = await deriveCode(c);
       var r;
       try { r = await api("GET", "/v1/codes/" + d.lookup); } catch (e) { say("code-status", t.offline, true); return; }
       if (r.status === 429) { say("code-status", t.busy, true); return; }
       if (r.status !== 200) { say("code-status", t.bad, true); return; }
       var urls = await decryptTarget(d.encKey, String(r.data.blob || ""));
-      lastTarget = { urls: urls, proof: d.proof };
+      lastTarget = { urls: urls, proof: d.proof, own: own };
       leaving = await openTarget();
     } catch (e) {
       say("code-status", t.bad, true);
@@ -1759,7 +1840,7 @@
     if (requireExisting && !remote.found) return "empty";
     // This browser's list goes into the account: the user asked for it.
     generation++;
-    save(K.account, normalize(key)); save(K.version, null); save(K.format, FORMAT);
+    setAccount(normalize(key)); save(K.version, null); save(K.format, FORMAT);
     markAllPending();
     var r;
     try { r = await sync(); } catch (e) { return "failed"; }
@@ -1770,7 +1851,7 @@
     var key = crockford(randomBytes(15));
     try {
       generation++;
-      save(K.account, key); save(K.version, null); save(K.format, FORMAT);
+      setAccount(key); save(K.version, null); save(K.format, FORMAT);
       markAllPending();
       if ((await sync({ create: true })) !== "ok" || !load(K.version, 0)) throw new Error("not saved");
     } catch (e) {
@@ -2025,21 +2106,32 @@
   //   as sent in #p=, message: "zerodesk/v1/signed-in\n" + id + "\n" +
   //   state)
   // Only that device and this browser (which derives the proof from the
-  // claim) can make it. claimReceipt reports whether r carries one for this
-  // browser's current claim key and a state this browser sent with it.
+  // claim) can make it. claimReceipt returns the claim it verified r
+  // against, as it was then ({code, state, tag, owner}; see
+  // claimSnapshot), or null. Everything after uses that snapshot: the
+  // claim stored meanwhile may be another one.
   async function claimReceipt(r) {
-    var c = currentClaim();
-    if (!c || typeof r.receipt !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(r.receipt) || typeof r.state !== "string" || !r.state) return false;
-    if (!Array.isArray(c.states) || c.states.indexOf(r.state) < 0) return false;
+    var snap = claimSnapshot(r.state);
+    if (!snap || typeof r.receipt !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(r.receipt)) return null;
     try {
-      var proof = claimDerived && claimDerived.code === c.code ? claimDerived.proof : (await deriveCode(c.code)).proof;
+      var proof = claimDerived && claimDerived.code === snap.code ? claimDerived.proof : (await deriveCode(snap.code)).proof;
       var key = await crypto.subtle.importKey("raw", enc.encode(proof), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-      return await crypto.subtle.verify("HMAC", key, unb64url(r.receipt), enc.encode("zerodesk/v1/signed-in\n" + r.id + "\n" + r.state));
-    } catch (e) { return false; }
+      return (await crypto.subtle.verify("HMAC", key, unb64url(r.receipt), enc.encode("zerodesk/v1/signed-in\n" + r.id + "\n" + r.state))) ? snap : null;
+    } catch (e) { return null; }
   }
-  // claimDone ends the wait for the claim key that device id vouched for.
-  function claimDone(id) {
-    if (load(K.claim, null)) { save(K.claim, null); stopPolling(); }
+  // claimSnapshot is the current claim, when state is one this browser
+  // sent with it: {code, state, tag, owner} (owner undefined for a claim
+  // from before owners were recorded), else null.
+  function claimSnapshot(state) {
+    var c = currentClaim();
+    if (!c || typeof state !== "string" || !state || !Array.isArray(c.states) || c.states.indexOf(state) < 0) return null;
+    return { code: c.code, state: state, tag: c.account, owner: c.owner };
+  }
+  // claimDone ends the wait for the claim key code, the one device id came
+  // back for: it is deleted only while it is still the stored claim.
+  function claimDone(id, code) {
+    var c = load(K.claim, null);
+    if (c && c.code === code) { save(K.claim, null); stopPolling(); }
     returned(id, null);
   }
   // "#add=<b64(JSON)>" after a sign-in; "#linked=<b64(JSON)>" after a
@@ -2060,19 +2152,55 @@
       var wanted = takeExpected(d, d.state);
       // After that visit expired, the device's receipt for this browser's
       // claim counts the same (claimReceipt).
-      var vouched = !wanted && deviceIdOf(d.url) === d.id && (await claimReceipt(d));
+      // vouched: the claim the receipt was verified against, as it was then.
+      var vouched = !wanted && deviceIdOf(d.url) === d.id ? await claimReceipt(d) : null;
+      // A late return without a receipt for a state this browser sent with
+      // its claim: known to be this claim's, so its ownership counts too.
+      var claimState = !wanted && !vouched ? claimSnapshot(d.state) : null;
+      var snap = vouched || claimState;
+      // The account the sign-in was started for (recorded then, never read
+      // again from the account now), or for a return nobody started, the
+      // one the user is asked about now. Without a match nothing is saved:
+      // the user may only go back to the device.
+      var own = wanted ? { tag: wanted.account, id: wanted.owner } : snap ? { tag: snap.tag, id: snap.owner } : await ownership();
+      var ours = await ownerCheck(own);
+      var settle = function () { if (wanted) returned(d.id, wanted); else if (snap) claimDone(d.id, snap.code); else returned(d.id, null); };
+      // claimGone: the claim a receipt was verified against is no longer
+      // the stored one (another device setup started; that one is kept).
+      // Without a receipt the user confirms the save, for the claim's own
+      // account, and only the claim's deletion depends on it (claimDone).
+      var claimGone = function () { return !!vouched && (load(K.claim, null) || {}).code !== vouched.code; };
+      var goBack = async function () {
+        settle();
+        if (own && (wanted || snap) && own.id === undefined) {
+          // A sign-in started before owners were recorded: it can't be
+          // matched to an account, so it is not saved automatically.
+          var n = await choose({ title: t.old_title, text: fmt(t.old_text, { host: host }), choices: [{ title: t.old_back, sub: host }, { title: t.old_code, sub: t.old_code_sub }] });
+          if (n === 0) location.replace(new URL(d.url).origin + "/");
+          else if (n === 1) show("code", true);
+          return;
+        }
+        var why = claimGone() ? t.back_claim_text : t.back_text;
+        if (await ask({ title: t.back_title, text: fmt(why, { host: host }), ok: t.back_go, cancel: t.not_now })) location.replace(new URL(d.url).origin + "/");
+      };
+      if (!ours() || claimGone()) { await goBack(); return; }
       if ((!wanted && !vouched) || changes) {
         var title = old ? fmt(t.dev_update_title, { name: old.name }) : t.dev_confirm_title;
         var yes = await ask({ title: title, text: fmt(t.dev_confirm_text, { name: d.name || d.id, host: host }), ok: old ? t.ok : t.add, cancel: t.not_now });
         if (!yes) return;
+        // The account or the claim changed while the question was open.
+        if (!ours() || claimGone()) { await goBack(); return; }
       }
-      if (wanted) returned(d.id, wanted); else if (vouched) claimDone(d.id); else returned(d.id, null);
+      // Right before the write, with nothing in between: still that account
+      // and that claim.
+      if (!ours() || claimGone()) { await goBack(); return; }
+      settle();
       // The address this browser reached it at goes first.
       var addrs = addressesOf(d);
       var used = wanted && wanted.used ? addrs.filter(function (u) { return new URL(u).origin === wanted.used; })[0] : "";
       if (used) addrs = [used].concat(addrs.filter(function (u) { return u !== used; }));
       var keep = Object.assign({}, d, { url: addrs[0], urls: addrs });
-      if (addDevice(keep)) say("dev-status", fmt(t.dev_added, { name: d.name || d.id }));
+      if (addDevice(keep, ours.key)) say("dev-status", fmt(t.dev_added, { name: d.name || d.id }));
       resumePendingLink(d.id);
       return;
     }
@@ -2096,8 +2224,9 @@
         location.replace((hit.used || new URL(ru).origin) + "/");
         return;
       }
-      if (!(await claimReceipt(r))) return;
-      claimDone(r.id);
+      var done = await claimReceipt(r);
+      if (!done) return;
+      claimDone(r.id, done.code);
       location.replace(new URL(ru).origin + "/");
       return;
     }
