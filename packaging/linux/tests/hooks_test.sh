@@ -86,6 +86,36 @@ exit 0
 EOF
 	chmod +x "$stubs/$c"
 done
+# the agent (ZD_BIN in run): `zerodesk -https <mode> [-domain d
+# -cloudflare-dns-token - | -cert-server u]` as the agent saves it (the DNS
+# token read from standard input, into $R/agent-stdin too); STUB_HTTPS_RC
+# makes it fail, STUB_HTTPS_NOFILES saves nothing
+cat > "$stubs/zerodesk" <<'EOF'
+#!/bin/sh
+echo "zerodesk $*" >> "$R/calls"
+[ "$1" = -https ] || exit 0
+mode=$2; shift 2
+dom="" tok="" srv=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-domain) dom=$2 ;; -cloudflare-dns-token) tok=$2 ;; -cert-server) srv=$2 ;; *) exit 2 ;;
+	esac
+	shift 2
+done
+[ "$tok" = - ] && { tok=$(cat); printf '%s\n' "$tok" > "$R/agent-stdin"; }
+[ -z "$STUB_HTTPS_RC" ] || { echo "zerodesk: cannot save the settings" >&2; exit "$STUB_HTTPS_RC"; }
+[ -z "$STUB_HTTPS_NOFILES" ] || exit 0
+d=$HOME/.config/zerodesk/https
+mkdir -p "$d" 2>/dev/null && [ -d "$d" ] || { echo "zerodesk: mkdir $d: not a directory" >&2; exit 1; }
+case "$mode" in
+	domain) printf '%s\n' "$tok" > "$d/cloudflare-token"; printf '{"mode":"domain","domain":"%s"}\n' "$dom" > "$d/settings.json" ;;
+	server) printf '{"mode":"server","server":"%s"}\n' "$srv" > "$d/settings.json" ;;
+	*) printf '{"mode":"%s"}\n' "$mode" > "$d/settings.json" ;;
+esac
+echo "The running ZeroDesk service did not confirm the change (it may not be running); this command switched it itself."
+exit 0
+EOF
+chmod +x "$stubs/zerodesk"
 
 # fresh scratch root: alice (1000) and bob (1001) are regular, daemon is a
 # system account, nolog cannot log in, ghost has no home
@@ -105,7 +135,7 @@ EOF
 }
 # run <shell code>: in a subshell with the stubs and hooks.sh loaded
 run() {
-	( PATH=$stubs:$PATH ZD_ROOT=$R; export ZD_ROOT
+	( PATH=$stubs:$PATH ZD_ROOT=$R ZD_BIN=$stubs/zerodesk; export ZD_ROOT ZD_BIN
 	  . "$hooks"
 	  eval "$1"
 	  echo "rc=$?" ) > "$R/out" 2>&1
@@ -278,8 +308,8 @@ mode700() { [ "$(ls -ld "$1" 2>/dev/null | cut -c1-10)" = "drwx------" ]; }
 check "options: claim stored 0600 in https/claim.json" eval 'mode600 "$cfg/https/claim.json" && has "$cfg/https/claim.json" "\"code\":\"$SECRET_CLAIM\"" && has "$cfg/https/claim.json" "\"created\":\"20"'
 check "options: Tailscale and Cloudflare Tunnel files for the connectors, 0600" \
 	eval 'mode600 "$cfg/connectors/tailscale.json" && has "$cfg/connectors/tailscale.json" "{\"auth_key\":\"$SECRET_TS\"}" && mode600 "$cfg/connectors/cloudflare-tunnel.json" && has "$cfg/connectors/cloudflare-tunnel.json" "{\"token\":\"$SECRET_CF\"}"'
-check "options: own domain mode and its token, 0600; directories 0700" \
-	eval 'has "$cfg/https/settings.json" "{\"mode\":\"domain\",\"domain\":\"home.example.com\"}" && mode600 "$cfg/https/cloudflare-token" && has "$cfg/https/cloudflare-token" "$SECRET_DNS" && mode700 "$cfg/https" && mode700 "$cfg/connectors"'
+check "options: own domain mode through the agent (zerodesk -https domain, as the user), the DNS token on its standard input; directories 0700" \
+	eval 'has "$R/calls" "runuser -u alice -- env HOME=$R/home/alice /bin/sh -c exec \"\$@\" sh $stubs/zerodesk -https domain -domain Home.Example.com -cloudflare-dns-token -" && [ "$(cat "$R/agent-stdin")" = "$SECRET_DNS" ] && has "$cfg/https/cloudflare-token" "$SECRET_DNS" && mode700 "$cfg/https" && mode700 "$cfg/connectors"'
 check "options: no secret in the output or in any command line" \
 	eval 'rc_is 0 && hasnt "$R/out" "$SECRET_CLAIM" && hasnt "$R/out" "$SECRET_TS" && hasnt "$R/out" "$SECRET_CF" && hasnt "$R/out" "$SECRET_DNS" && hasnt "$R/calls" "SECRET" && has "$R/out" "stored for .alice.: claim tailscale-authkey cloudflare-tunnel-token https=domain"'
 newroot
@@ -296,17 +326,54 @@ done
 newroot
 printf 'https=server\ncert_server=https://cert.example.com/\n' > "$R/opts"
 run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_validate_options && zd_setup install"
-check "options: own issuing server mode" eval 'has "$R/home/alice/.config/zerodesk/https/settings.json" "{\"mode\":\"server\",\"server\":\"https://cert.example.com\"}"'
+check "options: own issuing server mode, through the agent" eval 'rc_is 0 && has "$R/calls" "zerodesk -https server -cert-server https://cert.example.com/" && has "$R/home/alice/.config/zerodesk/https/settings.json" "{\"mode\":\"server\",\"server\":\"https://cert.example.com/\"}"'
 newroot
 printf 'https=off\n' > "$R/opts"
 run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_setup install"
-check "options: off mode" eval 'has "$R/home/alice/.config/zerodesk/https/settings.json" "{\"mode\":\"off\"}"'
+check "options: off mode, through the agent; its 'not confirmed' remark not shown on a new install" eval 'rc_is 0 && has "$R/calls" "zerodesk -https off" && has "$R/home/alice/.config/zerodesk/https/settings.json" "{\"mode\":\"off\"}" && hasnt "$R/out" "did not confirm"'
+# r5-16 (installer half): own domain A -> B: the installer never writes the
+# token or settings itself (the agent records A's removal with A's token
+# before B's replaces it, agent/https.go saveHTTPSSettings)
+newroot
+cfg=$R/home/alice/.config/zerodesk
+mkdir -p "$cfg/https"; printf 'TOKEN-A-old\n' > "$cfg/https/cloudflare-token"; printf '{"mode":"domain","domain":"a.example.com"}\n' > "$cfg/https/settings.json"
+printf 'https=domain\ndomain=b.example.com\ncloudflare_dns_token=%s\n' "$SECRET_DNS" > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts STUB_HTTPS_NOFILES=1; zd_setup install"
+check "options: own domain A -> B: A's token and the settings are left to the agent, which gets B's token on standard input only" \
+	eval 'rc_is 0 && [ "$(cat "$cfg/https/cloudflare-token")" = TOKEN-A-old ] && has "$cfg/https/settings.json" a.example.com && [ "$(cat "$R/agent-stdin")" = "$SECRET_DNS" ] && hasnt "$R/calls" "$SECRET_DNS"'
+newroot
+printf 'https=off\nclaim=%s\n' "$SECRET_CLAIM" > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts STUB_HTTPS_RC=1; zd_setup install"
+check "options: the agent does not save the mode: rc 4, not started, its message shown" \
+	eval 'rc_is 4 && has "$R/out" "could not store for .alice.: https=off" && has "$R/out" "zerodesk: cannot save the settings" && hasnt "$R/calls" "systemctl start"'
+newroot
+printf 'https=off\n' > "$R/opts"
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts STUB_HTTPS_RC=3; zd_setup install"
+check "options: the agent saved the mode but an earlier name is not removed yet (3): stored, started, said so" \
+	eval 'rc_is 0 && has "$R/out" "stored for .alice.: https=off" && has "$R/calls" "systemctl start"'
+if [ -n "${ZD_TEST_AGENT:-}" ] && [ "$(id -u)" != 0 ]; then
+	# the real agent (ZD_TEST_AGENT=<a built agent/zerodesk>): A's removal is
+	# recorded with A's token. HTTPS_PROXY to a closed port: nothing leaves
+	# this machine, so the removal stays pending (status 3)
+	newroot
+	cfg=$R/home/alice/.config/zerodesk
+	mkdir -p "$cfg/https"; chmod -R 0700 "$cfg"
+	printf 'TOKEN-A-old\n' > "$cfg/https/cloudflare-token"
+	printf '{"mode":"domain","domain":"a.example.com"}\n' > "$cfg/https/settings.json"
+	printf '{"id":"abcdefgh2345","domain":"a.example.com"}\n' > "$cfg/https/device.json"
+	printf 'https=domain\ndomain=b.example.com\ncloudflare_dns_token=TOKEN-B-new\n' > "$R/opts"
+	run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts ZD_BIN=$ZD_TEST_AGENT HTTPS_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9; zd_apply_options alice"
+	check "options (real agent): own domain A -> B: A's removal recorded with A's token, B's token saved" \
+		eval 'rc_is 0 && [ "$(tr -d " \n" < "$cfg/https/cleanup.json" | grep -o "\"kind\":\"domain\",\"id\":\"abcdefgh2345\",\"domain\":\"a.example.com\",\"token\":\"TOKEN-A-old\"")" != "" ] && [ "$(cat "$cfg/https/cloudflare-token")" = TOKEN-B-new ] && has "$cfg/https/settings.json" b.example.com && has "$R/out" "could not be removed yet"'
+else
+	echo "skip - own domain A -> B with the real agent (set ZD_TEST_AGENT to a built agent binary; not as root)"
+fi
 
 # --- 21: the sign-in lines after a new install, and the firewall
 newroot
 run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_SIGNIN_OUT=\$R/signin; zd_setup install"
 check "new install: the agent prints the code and the link as the user; ZERODESK_ lines kept off the screen" \
-	eval 'rc_is 0 && has "$R/calls" "runuser -u alice -- env HOME=/home/alice /usr/bin/zerodesk -signin-code -wait 15s -machine" && has "$R/out" "Open zerodesk.cc and enter ABCD-EFGH" && hasnt "$R/out" "ZERODESK_" && has "$R/signin" "ZERODESK_CODE=ABCD-EFGH"'
+	eval 'rc_is 0 && has "$R/calls" "runuser -u alice -- env HOME=$R/home/alice $stubs/zerodesk -signin-code -wait 15s -machine" && has "$R/out" "Open zerodesk.cc and enter ABCD-EFGH" && hasnt "$R/out" "ZERODESK_" && has "$R/signin" "ZERODESK_CODE=ABCD-EFGH"'
 newroot
 run "export ZD_INIT=systemd ZERODESK_USER=alice; zd_setup install >/dev/null 2>&1; : > \$R/calls; zd_setup upgrade"
 check "package upgrade: no sign-in lines" eval 'hasnt "$R/calls" "runuser" && hasnt "$R/out" "enter ABCD"'
@@ -376,6 +443,10 @@ arch=$(uname -m); case "$arch" in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arc
 check "piped install: downloads the release, passes the values in a 0600 file, not on a command line" \
 	eval 'grep -q "^rc=0$" "$R/rc" && [ "$(cat "$R/inner-mode")" = "-rw-------" ] && has "$R/inner-opts" "claim=$SECRET_CLAIM" && has "$R/inner-opts" "tailscale_authkey=$SECRET_TS" && hasnt "$R/inner-args" "$SECRET_CLAIM" && has "$R/inner-args" "--user bob" && lines_are ok https://x/q/k ABCD-EFGH no "" && hasnt "$R/out" "$SECRET_TS"'
 check "piped install: the options file is gone afterwards" eval '! ls "${TMPDIR:-/tmp}"/zerodesk-opts.* 2>/dev/null | grep -q .'
+: > "$R/inner-args"
+( cd "$R" && ZD_ASSUME_ROOT=1 ZD_ROOT=$R ZD_RELEASE_URL="file://$R/rel" sh -s -- --result-file "$R/res" --start --yes < "$inst" ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "piped install: --result-file and --start are passed on to the release's install.sh" \
+	eval 'grep -q "^rc=0$" "$R/rc" && has "$R/inner-args" "--result-file $R/res" && has "$R/inner-args" "--start"'
 newroot
 ( cd "$R" && ZD_ASSUME_ROOT=1 ZD_RELEASE_URL="file://$R/missing" sh -s -- --yes < "$inst" ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
 check "piped install: download fails: exit 4, download_failed" eval 'grep -q "^rc=4$" "$R/rc" && lines_are error "" "" unknown download_failed'
@@ -390,7 +461,7 @@ ln -s "$R/victim" "$cfg/https/claim.json.tmp"
 printf 'claim=%s\nhttps=off\n' "$SECRET_CLAIM" > "$R/opts"
 run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts; zd_setup install"
 check "options: written by the user (runuser), through a private temp file: a planted claim.json.tmp link leads nowhere" \
-	eval 'rc_is 0 && has "$R/calls" "runuser -u alice -- env HOME=/home/alice /bin/sh -c" && [ "$(cat "$R/victim")" = victim ] && [ "$(ls -l "$R/victim" | cut -c1-10)" = "-rw-r--r--" ] && has "$cfg/https/claim.json" "$SECRET_CLAIM"'
+	eval 'rc_is 0 && has "$R/calls" "runuser -u alice -- env HOME=$R/home/alice /bin/sh -c" && [ "$(cat "$R/victim")" = victim ] && [ "$(ls -l "$R/victim" | cut -c1-10)" = "-rw-r--r--" ] && has "$cfg/https/claim.json" "$SECRET_CLAIM"'
 newroot
 mkdir -p "$R/home/alice/.config/zerodesk"; : > "$R/home/alice/.config/zerodesk/https"
 printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/opts"
@@ -414,11 +485,32 @@ check "options: the file itself is a link: refused, the target untouched" \
 if ! PATH=$tmp/nobin:/usr/bin:/bin command -v runuser >/dev/null 2>&1; then
 	newroot
 	mkdir -p "$tmp/bin-su"; for c in "$stubs"/*; do [ "${c##*/}" = runuser ] || cp "$c" "$tmp/bin-su/"; done
-	printf 'https=off\n' > "$R/opts"
-	( PATH=$tmp/bin-su:/usr/bin:/bin ZD_ROOT=$R; export ZD_ROOT; . "$hooks"
+	printf 'claim=%s\nhttps=off\n' "$SECRET_CLAIM" > "$R/opts"
+	( PATH=$tmp/bin-su:/usr/bin:/bin ZD_ROOT=$R ZD_BIN=$tmp/bin-su/zerodesk; export ZD_ROOT ZD_BIN; . "$hooks"
 	  export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=$R/opts; zd_setup install; echo "rc=$?" ) > "$R/out" 2>&1
-	check "options without runuser: busybox-style su runs the writer as the user" \
-		eval 'rc_is 0 && has "$R/calls" "su -s /bin/sh alice -c" && has "$R/home/alice/.config/zerodesk/https/settings.json" "{\"mode\":\"off\"}"'
+	# a stub su that runs the command as the caller: this checks the command
+	# line only; the uid it runs with is checked below, with a real BusyBox
+	check "options without runuser: the writer and the agent go through 'su -s /bin/sh <user> -c <script> sh <args>' (command shape; stub su)" \
+		eval 'rc_is 0 && has "$R/calls" "su -s /bin/sh alice -c umask 077" && has "$R/calls" "su -s /bin/sh alice -c exec \"\$@\" sh $tmp/bin-su/zerodesk -https off" && has "$R/home/alice/.config/zerodesk/https/claim.json" "$SECRET_CLAIM"'
+fi
+# the same with a real BusyBox su (Alpine): the script really runs with the
+# account's uid. Needs root, BusyBox with su, and a regular account.
+bb=$(command -v busybox 2>/dev/null)
+acct=$(awk -F: '$3 >= 1000 && $3 < 60000 { print $1 ":" $3; exit }' /etc/passwd 2>/dev/null)
+if [ "$(id -u)" = 0 ] && [ -n "$bb" ] && "$bb" --list 2>/dev/null | grep -qx su && [ -n "$acct" ]; then
+	newroot
+	mkdir -p "$tmp/bb-su"; ln -sf "$bb" "$tmp/bb-su/su"
+	if PATH=$tmp/bb-su:/usr/bin:/bin command -v runuser >/dev/null 2>&1; then
+		echo "skip - BusyBox su as the account (runuser is installed here, so it would be used instead)"
+	else
+		w=$(mktemp -d /tmp/zd-bbsu.XXXXXX); chmod 1777 "$w"
+		( PATH=$tmp/bb-su:/usr/bin:/bin; . "$hooks"; zd_as_user_sh "${acct%%:*}" 'id -u > "$1/uid" && : > "$1/owned"' "$w" ) > "$R/out" 2>&1
+		check "options without runuser, real BusyBox su: the writer runs with the account's uid (${acct#*:}), not root's" \
+			eval '[ "$(cat "$w/uid" 2>/dev/null)" = "${acct#*:}" ] && [ "$(ls -ln "$w/owned" | awk "{ print \$3 }")" = "${acct#*:}" ]'
+		rm -rf "$w"
+	fi
+else
+	echo "skip - BusyBox su as the account (needs root, BusyBox with su and an account with uid 1000-59999)"
 fi
 
 # --- r5-5: an option that cannot be stored keeps the service from starting
@@ -433,6 +525,23 @@ printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/opts"
 run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/opts STUB_AS_USER_FAIL=1; zd_setup install"
 check "options: the writer fails: rc 4, named without the value" \
 	eval 'rc_is 4 && has "$R/out" "could not store for .alice.: claim" && hasnt "$R/out" "$SECRET_CLAIM" && hasnt "$R/calls" "systemctl start"'
+
+# --- r6 (r5-5): a named options file that cannot be read stops the install
+newroot
+run "export ZD_INIT=systemd ZERODESK_USER=alice ZD_OPTS=\$R/missing ZD_SIGNIN_OUT=\$R/signin; zd_validate_options; echo v=\$?; zd_setup install; zd_outcome \$? \$R/signin"
+check "options: a named options file that is not there: refused by the check (2) and by setup (exit 8), not enabled or started" \
+	eval 'has "$R/out" "^v=2$" && rc_is 8 && lines_are error "" "" unknown options_failed && has "$R/out" "cannot be read" && hasnt "$R/calls" "systemctl start" && hasnt "$R/calls" "systemctl enable"'
+newroot
+mkdir -p "$R/rel4"; : > "$R/rel4/zerodesk"; printf 'touch "%s/sourced"\n' "$R" > "$R/rel4/hooks.sh"; cp "$inst" "$R/rel4/install.sh"
+( cd "$R" && ZD_ASSUME_ROOT=1 sh "$R/rel4/install.sh" --result-file "$R/res" --options-file "$R/missing" </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "install.sh: --options-file that cannot be read: exit 2 bad_flags, before anything else runs; the result file says so" \
+	eval 'grep -q "^rc=2$" "$R/rc" && lines_are error "" "" unknown bad_flags && [ ! -e "$R/sourced" ] && has "$R/out" "cannot be read" && has "$R/res" "^ZERODESK_ERROR=bad_flags$" && has "$R/res" "^ZERODESK_STORED=$"'
+newroot
+mkdir -p "$R/rel4"; : > "$R/rel4/zerodesk"; printf 'touch "%s/sourced"\nfalse\n' "$R" > "$R/rel4/hooks.sh"; cp "$inst" "$R/rel4/install.sh"
+printf 'https=off\n' > "$R/theirs"
+( cd "$R" && ZD_ASSUME_ROOT=1 sh "$R/rel4/install.sh" --options-file "$R/theirs" --result-file "$R/res" </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "install.sh: a readable --options-file is read, the caller's file kept; a step that stops it still writes the result, never a link or code" \
+	eval 'grep -q "^rc=4$" "$R/rc" && [ -e "$R/sourced" ] && [ "$(cat "$R/theirs")" = "https=off" ] && has "$R/res" "^ZERODESK_STATUS=error$" && has "$R/res" "^ZERODESK_ERROR=download_failed$" && hasnt "$R/res" SIGNIN_URL && hasnt "$R/res" ZERODESK_CODE'
 
 # --- r5-6: "ok" only with a running service and a sign-in link
 newroot

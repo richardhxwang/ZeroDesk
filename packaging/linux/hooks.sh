@@ -539,10 +539,13 @@ zd_activate() {
 # Values are secrets or close to it: they are never printed, logged or put
 # on a command line, only moved into 0600 files of the ZeroDesk user:
 #   ~/.config/zerodesk/https/claim.json            {"code","created"}
-#   ~/.config/zerodesk/https/settings.json         {"mode","domain"|"server"}
-#   ~/.config/zerodesk/https/cloudflare-token      own-domain DNS token
 #   ~/.config/zerodesk/connectors/tailscale.json   {"auth_key"}
 #   ~/.config/zerodesk/connectors/cloudflare-tunnel.json {"token"}
+# The secure address mode (https, domain, cloudflare_dns_token, cert_server)
+# goes through the agent itself, `zerodesk -https …` run as the user with
+# the DNS token on standard input (zd_apply_https), as Settings does.
+# A ZD_OPTS that is named but cannot be read stops the install
+# (zd_validate_options, zd_apply_options): it never runs on defaults.
 
 ZD_OPT_KEYS="claim tailscale_authkey cloudflare_tunnel_token https domain cloudflare_dns_token cert_server"
 
@@ -550,6 +553,15 @@ ZD_OPT_KEYS="claim tailscale_authkey cloudflare_tunnel_token https domain cloudf
 zd_opt() {
 	[ -n "${ZD_OPTS:-}" ] && [ -f "$ZD_OPTS" ] || return 0
 	sed -n "s/^$1=//p" "$ZD_OPTS" | tail -n 1
+}
+
+# zd_opts_unreadable: ZD_OPTS names a file that is not there or cannot be
+# read (says so); 1 when there is none or it can be read
+zd_opts_unreadable() {
+	[ -n "${ZD_OPTS:-}" ] || return 1
+	[ -f "$ZD_OPTS" ] && [ -r "$ZD_OPTS" ] && return 1
+	zd_log "ERROR: the install options ($ZD_OPTS) cannot be read; nothing is set up from defaults instead"
+	return 0
 }
 
 # zd_opt_flag <key>: the installer flag a key comes from, for messages
@@ -570,7 +582,8 @@ zd_valid() {
 # zd_validate_options: 0 when every value in ZD_OPTS can be used; otherwise
 # says which flag (never its value) and returns 2
 zd_validate_options() {
-	[ -n "${ZD_OPTS:-}" ] && [ -f "$ZD_OPTS" ] || return 0
+	zd_opts_unreadable && return 2
+	[ -n "${ZD_OPTS:-}" ] || return 0
 	bad=""
 	for k in $ZD_OPT_KEYS; do
 		v=$(zd_opt "$k")
@@ -626,46 +639,81 @@ zd_store() {
 	zd_as_user_sh "$1" "$ZD_STORE_SH" "$zd_cfg" "$zd_cfg/$2"
 }
 
+# zd_apply_https <user> <mode>: the secure address mode of ZD_OPTS, set
+# through the agent's own `zerodesk -https <mode> [-domain <zone>
+# -cloudflare-dns-token - | -cert-server <url>]`, run as the user, the DNS
+# token on its standard input. The agent records what the device leaves
+# (the names under an earlier own domain, with that zone's token) before a
+# new token replaces the old one; writing the files here could not. It
+# asks the running service to apply the change, and waits for it up to
+# half a minute (without a running service it applies the change itself).
+# 0 when the mode is saved: also when an earlier name could not be removed
+# yet (the agent says which and keeps trying); 1 when it is not.
+zd_apply_https() {
+	zh_user=$1 zh_mode=$2 zh_in=""
+	case "$zh_mode" in
+		domain)
+			zh_in=$(zd_opt cloudflare_dns_token)
+			set -- -https domain -domain "$(zd_opt domain)" -cloudflare-dns-token - ;;
+		server) set -- -https server -cert-server "$(zd_opt cert_server)" ;;
+		*) set -- -https "$zh_mode" ;;
+	esac
+	zd_log "setting the secure address mode ($zh_mode) with $ZD_BIN -https as '$zh_user' (it waits up to half a minute for a running service)"
+	# its own words go to the screen only when it did not just work: on a new
+	# install it says no service confirmed the change, which is expected
+	zh_out=$(printf '%s\n' "$zh_in" | zd_as_user_sh "$zh_user" 'exec "$@"' "$ZD_BIN" "$@" 2>&1)
+	zh_rc=$?
+	zh_in=""
+	case "$zh_rc" in
+		0) return 0 ;;
+		3) printf '%s\n' "$zh_out" | sed 's/^\(zerodesk: \)\{0,1\}/zerodesk: /' >&2; return 0 ;;
+	esac
+	[ -n "$zh_out" ] && printf '%s\n' "$zh_out" | sed 's/^\(zerodesk: \)\{0,1\}/zerodesk: /' >&2
+	zd_log "ERROR: $ZD_BIN -https $zh_mode did not save the setting (status $zh_rc)"
+	return 1
+}
+
 # zd_apply_options <user>: moves the values of ZD_OPTS into that user's
 # files. 1 when any of them could not be stored (and says which, never the
 # value): zd_setup then does not start the service, which would otherwise
 # run with settings other than the ones asked for (--https=off ignored).
 # The values go through printf, a shell builtin, so never on a command line.
+# zd_stored lists the option keys (ZD_OPT_KEYS) that are stored, as each
+# is (install.sh reports it to zerodesk-firstboot.sh, which never passes
+# one again: a claim the website used must not be armed a second time).
 # (It must not set mode: zd_setup's install|upgrade.)
 zd_apply_options() {
-	[ -n "${ZD_OPTS:-}" ] && [ -f "$ZD_OPTS" ] || return 0
+	zd_stored=""
+	zd_opts_unreadable && return 1
+	[ -n "${ZD_OPTS:-}" ] || return 0
 	user=$1
 	stored="" failed=""
 	v=$(zd_opt claim)
 	if [ -n "$v" ]; then
 		if printf '{"code":"%s","created":"%s"}\n' "$(printf '%s' "$v" | tr -d ' -' | tr a-z A-Z)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" |
-			zd_store "$user" https/claim.json; then stored="$stored claim"; else failed="$failed claim"; fi
+			zd_store "$user" https/claim.json; then stored="$stored claim"; zd_stored="$zd_stored claim"; else failed="$failed claim"; fi
 	fi
 	v=$(zd_opt tailscale_authkey)
 	if [ -n "$v" ]; then
 		if printf '{"auth_key":"%s"}\n' "$v" | zd_store "$user" connectors/tailscale.json; then
-			stored="$stored tailscale-authkey"; else failed="$failed tailscale-authkey"; fi
+			stored="$stored tailscale-authkey"; zd_stored="$zd_stored tailscale_authkey"; else failed="$failed tailscale-authkey"; fi
 	fi
 	v=$(zd_opt cloudflare_tunnel_token)
 	if [ -n "$v" ]; then
 		if printf '{"token":"%s"}\n' "$v" | zd_store "$user" connectors/cloudflare-tunnel.json; then
-			stored="$stored cloudflare-tunnel-token"; else failed="$failed cloudflare-tunnel-token"; fi
+			stored="$stored cloudflare-tunnel-token"; zd_stored="$zd_stored cloudflare_tunnel_token"; else failed="$failed cloudflare-tunnel-token"; fi
 	fi
 	o_mode=$(zd_opt https)
 	if [ -n "$o_mode" ]; then
-		ok=1
-		case "$o_mode" in
-			domain)
-				d=$(zd_opt domain | tr A-Z a-z); d=${d%.}
-				printf '%s\n' "$(zd_opt cloudflare_dns_token)" | zd_store "$user" https/cloudflare-token &&
-					printf '{"mode":"domain","domain":"%s"}\n' "$d" | zd_store "$user" https/settings.json || ok="" ;;
-			server)
-				u=$(zd_opt cert_server); u=${u%/}
-				printf '{"mode":"server","server":"%s"}\n' "$u" | zd_store "$user" https/settings.json || ok="" ;;
-			*)
-				printf '{"mode":"%s"}\n' "$o_mode" | zd_store "$user" https/settings.json || ok="" ;;
-		esac
-		if [ -n "$ok" ]; then stored="$stored https=$o_mode"; else failed="$failed https=$o_mode"; fi
+		if zd_apply_https "$user" "$o_mode"; then
+			stored="$stored https=$o_mode"; zd_stored="$zd_stored https"
+			case "$o_mode" in
+				domain) zd_stored="$zd_stored domain cloudflare_dns_token" ;;
+				server) zd_stored="$zd_stored cert_server" ;;
+			esac
+		else
+			failed="$failed https=$o_mode"
+		fi
 	fi
 	[ -n "$stored" ] && zd_log "stored for '$user':$stored"
 	if [ -n "$failed" ]; then
@@ -712,7 +760,7 @@ zd_open_port() {
 zd_as_user_sh() {
 	u=$1 s=$2; shift 2
 	if command -v runuser >/dev/null 2>&1; then
-		runuser -u "$u" -- env HOME="$(zd_passwd "$u" 6)" /bin/sh -c "$s" sh "$@"
+		runuser -u "$u" -- env HOME="$ZD_ROOT$(zd_passwd "$u" 6)" /bin/sh -c "$s" sh "$@"
 	else
 		# busybox and util-linux su pass the words after -c's script to it
 		su -s /bin/sh "$u" -c "$s" sh "$@"
@@ -722,7 +770,7 @@ zd_as_user_sh() {
 # zd_as_user <user> <command...>: runs it as that user, with that HOME
 zd_as_user() {
 	u=$1; shift
-	h=$(zd_passwd "$u" 6)
+	h=$ZD_ROOT$(zd_passwd "$u" 6)
 	if command -v runuser >/dev/null 2>&1; then
 		runuser -u "$u" -- env HOME="$h" "$@"
 	else

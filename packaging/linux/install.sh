@@ -21,6 +21,18 @@
 #   --cloudflare-tunnel-token <tok>  run your Cloudflare Tunnel
 #   --no-firewall                    leave ufw / firewalld alone
 #   --yes                            accepted for scripts; the installer never asks anything
+# For zerodesk-firstboot.sh (and the piped bootstrap below):
+#   --options-file <file>            the values as key=value lines instead of
+#                                    the flags above; read once, at the start
+#                                    (a file that cannot be read: exit 2)
+#   --result-file <file>             also write the result there, without the
+#                                    sign-in link and code: ZERODESK_STATUS,
+#                                    ZERODESK_REACHABLE, ZERODESK_ERROR and
+#                                    ZERODESK_STORED=<the option keys stored
+#                                    for the account, e.g. claim https>
+#   --start                          start the service also when ZeroDesk is
+#                                    installed already (a run again after a
+#                                    failure)
 #
 # Values are read from the command line once, moved into 0600 files of the
 # ZeroDesk user, and never printed or logged. It never prompts, with or
@@ -63,13 +75,25 @@ release_dir() {
 
 # Only what this run created is removed at the end, never a path from the
 # environment or the command line: these start empty.
-own_opts="" work="" own_signin="" ext_opts="" nofw="" finished=""
-unset ZD_SIGNIN_OUT
+own_opts="" work="" own_signin="" ext_opts="" nofw="" finished="" result="" start=""
+unset ZD_SIGNIN_OUT ZD_OPTS zd_stored
+
+# write_result <status> <error> <reachable>: the result for --result-file
+# (zerodesk-firstboot.sh): what may go into a log, and the option keys
+# stored so far (zd_stored, hooks.sh)
+write_result() {
+	[ -n "$result" ] || return 0
+	( umask 077
+	  printf 'ZERODESK_STATUS=%s\nZERODESK_REACHABLE=%s\nZERODESK_ERROR=%s\nZERODESK_STORED=%s\n' \
+		"$1" "$3" "$2" "$(echo ${zd_stored:-})" > "$result" ) 2>/dev/null || echo "zerodesk: cannot write $result" >&2
+	return 0
+}
 
 finish() { # finish <exit status> <error code>: the last lines (before hooks.sh's zd_outcome)
 	finished=1
 	if [ "$1" = 0 ]; then status=ok; else status=error; fi
 	printf 'ZERODESK_STATUS=%s\nZERODESK_SIGNIN_URL=\nZERODESK_CODE=\nZERODESK_REACHABLE=unknown\nZERODESK_ERROR=%s\n' "$status" "$2"
+	write_result "$status" "$2" unknown
 	exit "$1"
 }
 die() { # die <status> <error code> <message>
@@ -94,6 +118,7 @@ cleanup() {
 		[ "$rc" = 0 ] && rc=4
 		echo "zerodesk: the install stopped (status $rc)" >&2
 		printf 'ZERODESK_STATUS=error\nZERODESK_SIGNIN_URL=\nZERODESK_CODE=\nZERODESK_REACHABLE=unknown\nZERODESK_ERROR=download_failed\n'
+		write_result error download_failed unknown
 		exit 4
 	fi
 	return 0
@@ -105,8 +130,8 @@ while [ $# -gt 0 ]; do
 	a=$1; shift
 	case "$a" in
 		--*=*) k=${a%%=*}; v=${a#*=} ;;
-		--yes|-y|--no-firewall|--help|-h) k=$a; v="" ;;
-		--claim|--tailscale-authkey|--cloudflare-tunnel-token|--https|--domain|--cloudflare-dns-token|--cert-server|--user|--options-file)
+		--yes|-y|--no-firewall|--start|--help|-h) k=$a; v="" ;;
+		--claim|--tailscale-authkey|--cloudflare-tunnel-token|--https|--domain|--cloudflare-dns-token|--cert-server|--user|--options-file|--result-file)
 			k=$a
 			[ $# -gt 0 ] || die 2 bad_flags "$k needs a value"
 			v=$1; shift ;;
@@ -123,6 +148,8 @@ while [ $# -gt 0 ]; do
 		--cert-server) setopt cert_server "$v" ;;
 		--user) ZERODESK_USER=$v ;;
 		--options-file) ext_opts=$v ;; # from the piped bootstrap below (or zerodesk-firstboot.sh)
+		--result-file) result=$v ;;
+		--start) start=1 ;;
 		--no-firewall) nofw=1 ;;
 		--yes|-y) ;;
 		--help|-h)
@@ -143,10 +170,19 @@ set -- # the values live only in the 0600 file from here on
 if [ -n "$ext_opts" ] && [ -n "$own_opts" ]; then
 	die 2 bad_flags "--options-file cannot be combined with other values"
 fi
-opts=${ext_opts:-$own_opts}
 
 # (ZD_ASSUME_ROOT only exists for packaging/linux/tests/hooks_test.sh)
 [ "$(id -u)" = 0 ] || [ -n "${ZD_ASSUME_ROOT:-}" ] || die 1 not_root "run it as root (sudo)"
+
+# the caller's options file, read once into a private copy of this run's:
+# one that cannot be read in full stops the install here (it never goes on
+# with the defaults, an https=off in it ignored)
+if [ -n "$ext_opts" ]; then
+	new_opts
+	{ [ -f "$ext_opts" ] && cat "$ext_opts" > "$own_opts"; } 2>/dev/null ||
+		die 2 bad_flags "the options file given with --options-file cannot be read"
+fi
+opts=$own_opts
 
 here=$(release_dir)
 if [ -z "$here" ]; then
@@ -171,7 +207,7 @@ if [ -z "$here" ]; then
 	[ -n "$inner" ] && [ -f "$inner/install.sh" ] && [ -f "$inner/zerodesk" ] || die 4 download_failed "the download is not a ZeroDesk release"
 	[ -n "$opts" ] || { new_opts; opts=$own_opts; }
 	set +e
-	sh "$inner/install.sh" --options-file "$opts" ${ZERODESK_USER:+--user "$ZERODESK_USER"} ${nofw:+--no-firewall}
+	sh "$inner/install.sh" --options-file "$opts" ${result:+--result-file "$result"} ${ZERODESK_USER:+--user "$ZERODESK_USER"} ${nofw:+--no-firewall} ${start:+--start}
 	rc=$?
 	finished=1
 	exit "$rc" # its last lines are the ZERODESK_* lines
@@ -194,7 +230,7 @@ else
 	die 5 service_failed "neither systemd nor OpenRC found; run it by hand as the user: $here/zerodesk -platform generic -also="
 fi
 mode=install
-[ -x "$ZD_BIN" ] && mode=upgrade
+[ -x "$ZD_BIN" ] && [ -z "$start" ] && mode=upgrade
 
 # a new binary next to the old one, then renamed over it: a running ZeroDesk
 # keeps its old file until it restarts
@@ -245,5 +281,9 @@ case "$rc" in
 esac
 set +e
 finished=1
-zd_outcome "$rc" "$ZD_SIGNIN_OUT"
-exit $?
+lines=$(zd_outcome "$rc" "$ZD_SIGNIN_OUT")
+rc=$?
+printf '%s\n' "$lines"
+line() { printf '%s\n' "$lines" | sed -n "s/^$1=//p"; }
+write_result "$(line ZERODESK_STATUS)" "$(line ZERODESK_ERROR)" "$(line ZERODESK_REACHABLE)"
+exit $rc
