@@ -33,7 +33,7 @@ fi
 zd_stop
 zd_is_tar_file "$ZD_TAR_UNIT" && rm -f "$ZD_TAR_UNIT"
 zd_is_tar_file "$ZD_TAR_INITD" && rm -f "$ZD_TAR_INITD"
-rm -f "$ZD_BIN" "$ZD_TAR_LIB/hooks.sh" "$ZD_TAR_LIB/uninstall.sh"
+rm -f "$ZD_BIN" "$ZD_TAR_LIB/hooks.sh" "$ZD_TAR_LIB/uninstall.sh" "$ZD_TAR_COPY"
 rmdir "$ZD_TAR_LIB" 2>/dev/null
 zd_cleanup
 if [ -d "$ZD_DROPIN_DIR" ]; then

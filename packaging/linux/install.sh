@@ -27,26 +27,49 @@
 # without a terminal.
 #
 # Exit status (also in ZERODESK_ERROR on the last lines):
-#   0 running, sign-in printed           4 download or install failed
-#   1 not run as root                    5 the service did not start
-#   2 bad flags, or the account named    6 running, but the certificate was not
-#     cannot be used                       ready in time (an HTTP link is printed)
-#   3 no regular account to run as
+#   0 running, sign-in printed           5 the service did not start
+#   1 not run as root                    6 running, but the certificate was not
+#   2 bad flags, or the account named      ready in time (an HTTP link is printed)
+#     cannot be used                     7 running, but no sign-in link could be
+#   3 no regular account to run as         made
+#   4 download or install failed         8 the values given could not be stored
+#                                          for the account; not started
+#                                        9 running (sign-in printed), but
+#                                          cloudflared, needed for
+#                                          --cloudflare-tunnel-token, could not
+#                                          be installed
 # The last lines on stdout are always, in this order:
 #   ZERODESK_STATUS=ok|error
 #   ZERODESK_SIGNIN_URL=<one-time sign-in link, or empty>
 #   ZERODESK_CODE=<XXXX-XXXX for zerodesk.cc, or empty>
 #   ZERODESK_REACHABLE=yes|no|unknown
 #   ZERODESK_ERROR=<empty, or one of: not_root bad_flags bad_user no_user
-#                   download_failed package_installed service_failed cert_timeout>
+#                   download_failed package_installed service_failed cert_timeout
+#                   signin_failed options_failed tunnel_failed>
+# ZERODESK_STATUS=ok only with exit status 0, which needs the sign-in link.
 set -e
 ZD_RELEASES=${ZD_RELEASE_URL:-https://github.com/richardhxwang/ZeroDesk/releases/latest/download}
 
-signin_url="" code="" reachable=unknown # only before hooks.sh is loaded
-finish() { # finish <exit status> <error code>
+# release_dir: the unpacked release this script is the install.sh of, or
+# nothing when it was piped into a shell ($0 is then the shell, and the
+# current folder, whatever is in it, is not a release)
+release_dir() {
+	case "$0" in */install.sh|install.sh) ;; *) return 0 ;; esac
+	[ -f "$0" ] || return 0
+	d=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || return 0
+	[ -f "$d/zerodesk" ] && [ -f "$d/hooks.sh" ] && echo "$d"
+	return 0
+}
+
+# Only what this run created is removed at the end, never a path from the
+# environment or the command line: these start empty.
+own_opts="" work="" own_signin="" ext_opts="" nofw="" finished=""
+unset ZD_SIGNIN_OUT
+
+finish() { # finish <exit status> <error code>: the last lines (before hooks.sh's zd_outcome)
+	finished=1
 	if [ "$1" = 0 ]; then status=ok; else status=error; fi
-	printf 'ZERODESK_STATUS=%s\nZERODESK_SIGNIN_URL=%s\nZERODESK_CODE=%s\nZERODESK_REACHABLE=%s\nZERODESK_ERROR=%s\n' \
-		"$status" "$signin_url" "$code" "$reachable" "$2"
+	printf 'ZERODESK_STATUS=%s\nZERODESK_SIGNIN_URL=\nZERODESK_CODE=\nZERODESK_REACHABLE=unknown\nZERODESK_ERROR=%s\n' "$status" "$2"
 	exit "$1"
 }
 die() { # die <status> <error code> <message>
@@ -54,21 +77,29 @@ die() { # die <status> <error code> <message>
 	finish "$1" "$2"
 }
 
-opts="" own_opts="" nofw=""
 new_opts() {
-	[ -n "$opts" ] && return 0
-	opts=$(mktemp "${TMPDIR:-/tmp}/zerodesk-opts.XXXXXX") || die 4 download_failed "cannot create a temporary file"
-	chmod 0600 "$opts"
-	own_opts=1
+	[ -n "$own_opts" ] && return 0
+	own_opts=$(mktemp "${TMPDIR:-/tmp}/zerodesk-opts.XXXXXX") || die 4 download_failed "cannot create a temporary file"
+	chmod 0600 "$own_opts" || die 4 download_failed "cannot create a temporary file"
 }
-setopt() { new_opts; printf '%s=%s\n' "$1" "$2" >> "$opts"; }
+setopt() { new_opts; printf '%s=%s\n' "$1" "$2" >> "$own_opts" || die 4 download_failed "cannot write a temporary file"; }
 cleanup() {
-	[ -n "$own_opts" ] && rm -f "$opts"
-	[ -n "${work:-}" ] && rm -rf "$work"
-	[ -n "${ZD_SIGNIN_OUT:-}" ] && rm -f "$ZD_SIGNIN_OUT"
+	rc=$?
+	[ -n "$own_opts" ] && rm -f "$own_opts"
+	[ -n "$work" ] && rm -rf "$work"
+	[ -n "$own_signin" ] && rm -f "$own_signin"
+	# a step that stopped the script (set -e, a signal) still ends with the lines
+	if [ -z "$finished" ]; then
+		finished=1
+		[ "$rc" = 0 ] && rc=4
+		echo "zerodesk: the install stopped (status $rc)" >&2
+		printf 'ZERODESK_STATUS=error\nZERODESK_SIGNIN_URL=\nZERODESK_CODE=\nZERODESK_REACHABLE=unknown\nZERODESK_ERROR=download_failed\n'
+		exit 4
+	fi
 	return 0
 }
 trap cleanup EXIT
+trap 'exit 4' HUP INT TERM
 
 while [ $# -gt 0 ]; do
 	a=$1; shift
@@ -91,12 +122,13 @@ while [ $# -gt 0 ]; do
 		--cloudflare-dns-token) setopt cloudflare_dns_token "$v" ;;
 		--cert-server) setopt cert_server "$v" ;;
 		--user) ZERODESK_USER=$v ;;
-		--options-file) opts=$v ;; # from the piped bootstrap below (or zerodesk-firstboot.sh)
+		--options-file) ext_opts=$v ;; # from the piped bootstrap below (or zerodesk-firstboot.sh)
 		--no-firewall) nofw=1 ;;
 		--yes|-y) ;;
 		--help|-h)
-			if [ -f "$0" ]; then
-				sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'
+			finished=1
+			if [ -n "$(release_dir)" ]; then
+				sed -n '/^set -e$/q; 2,$p' "$0" | sed 's/^# \{0,1\}//'
 			else # piped: $0 is the shell, so the header above cannot be read
 				echo "Options: --https zerodesk|off|domain|server  --domain <zone>  --cloudflare-dns-token <token>"
 				echo "         --cert-server <https url>  --claim <code>  --tailscale-authkey <key>"
@@ -108,12 +140,16 @@ while [ $# -gt 0 ]; do
 	esac
 done
 set -- # the values live only in the 0600 file from here on
+if [ -n "$ext_opts" ] && [ -n "$own_opts" ]; then
+	die 2 bad_flags "--options-file cannot be combined with other values"
+fi
+opts=${ext_opts:-$own_opts}
 
 # (ZD_ASSUME_ROOT only exists for packaging/linux/tests/hooks_test.sh)
 [ "$(id -u)" = 0 ] || [ -n "${ZD_ASSUME_ROOT:-}" ] || die 1 not_root "run it as root (sudo)"
 
-here=$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo /nonexistent)
-if [ ! -f "$here/zerodesk" ] || [ ! -f "$here/hooks.sh" ]; then
+here=$(release_dir)
+if [ -z "$here" ]; then
 	# piped: fetch the release for this device and run its installer
 	case "$(uname -m)" in
 		x86_64|amd64) arch=amd64 ;;
@@ -133,10 +169,11 @@ if [ ! -f "$here/zerodesk" ] || [ ! -f "$here/hooks.sh" ]; then
 	tar -xzf "$work/zerodesk.tar.gz" -C "$work" || die 4 download_failed "the download is not a ZeroDesk release"
 	inner=$(ls -d "$work"/zerodesk-linux-*/ 2>/dev/null | head -n 1)
 	[ -n "$inner" ] && [ -f "$inner/install.sh" ] && [ -f "$inner/zerodesk" ] || die 4 download_failed "the download is not a ZeroDesk release"
-	new_opts
+	[ -n "$opts" ] || { new_opts; opts=$own_opts; }
 	set +e
 	sh "$inner/install.sh" --options-file "$opts" ${ZERODESK_USER:+--user "$ZERODESK_USER"} ${nofw:+--no-firewall}
 	rc=$?
+	finished=1
 	exit "$rc" # its last lines are the ZERODESK_* lines
 fi
 
@@ -169,21 +206,23 @@ mode=install
 	install -m 0755 "$here/uninstall.sh" /usr/local/lib/zerodesk/uninstall.sh
 } || die 4 download_failed "could not install the files"
 
+# the service file, and a copy of it as written: a package that replaces
+# this install deletes the file only while it is unchanged (zd_migrate_tarball)
 if [ "$ZD_INIT" = systemd ]; then
 	{
 		echo "# $ZD_TAR_MARK; a zerodesk-linux package replaces it"
 		sed -e "s#/usr/bin/zerodesk#$ZD_BIN#" \
 			-e 's#^Documentation=.*#Documentation=https://github.com/richardhxwang/ZeroDesk#' \
 			"$here/zerodesk.service"
-	} > "$ZD_TAR_UNIT"
-	chmod 0644 "$ZD_TAR_UNIT"
+	} > "$ZD_TAR_UNIT" && chmod 0644 "$ZD_TAR_UNIT" && cp "$ZD_TAR_UNIT" "$ZD_TAR_COPY" ||
+		die 4 download_failed "could not write $ZD_TAR_UNIT"
 else
 	{
 		head -n 1 "$here/zerodesk.openrc"
 		echo "# $ZD_TAR_MARK; a zerodesk-linux package replaces it"
 		tail -n +2 "$here/zerodesk.openrc" | sed -e "s#^command=/usr/bin/zerodesk#command=$ZD_BIN#"
-	} > "$ZD_TAR_INITD"
-	chmod 0755 "$ZD_TAR_INITD"
+	} > "$ZD_TAR_INITD" && chmod 0755 "$ZD_TAR_INITD" && cp "$ZD_TAR_INITD" "$ZD_TAR_COPY" ||
+		die 4 download_failed "could not write $ZD_TAR_INITD"
 fi
 
 # before the service starts, so the issuing service's reachability check
@@ -191,7 +230,8 @@ fi
 [ -n "$nofw" ] || zd_open_port
 
 ZD_SIGNIN=1 ZD_CERT_WAIT=${ZD_CERT_WAIT:-90s}
-ZD_SIGNIN_OUT=$(mktemp "${TMPDIR:-/tmp}/zerodesk-signin.XXXXXX")
+own_signin=$(mktemp "${TMPDIR:-/tmp}/zerodesk-signin.XXXXXX") || die 4 download_failed "cannot create a temporary file"
+ZD_SIGNIN_OUT=$own_signin
 export ZD_SIGNIN ZD_CERT_WAIT ZD_SIGNIN_OUT
 rc=0
 set +e
@@ -204,7 +244,6 @@ case "$rc" in
 	*) echo "installed $ZD_BIN, but ZeroDesk is not running (see above); remove with: sudo /usr/local/lib/zerodesk/uninstall.sh" >&2 ;;
 esac
 set +e
+finished=1
 zd_outcome "$rc" "$ZD_SIGNIN_OUT"
-rc=$?
-rm -f "$ZD_SIGNIN_OUT"
-exit "$rc"
+exit $?

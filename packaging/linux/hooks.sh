@@ -19,7 +19,9 @@
 #
 # Return codes of zd_setup: 0 configured and running (or set to start at
 # boot), 1 the service could not be enabled or started, 2 the account in
-# ZERODESK_USER cannot be used, 3 there is no regular account. Package scripts
+# ZERODESK_USER cannot be used, 3 there is no regular account, 4 the install
+# options (ZD_OPTS, install.sh only) could not be stored, so it was not
+# started. Package scripts
 # report these and still succeed (a failing maintainer script would leave the
 # package half-configured while its files are fine); install.sh exits with it.
 #
@@ -41,6 +43,8 @@ ZD_TAR_LIB=$ZD_ROOT/usr/local/lib/zerodesk
 ZD_TAR_UNIT=$ZD_UNITDIR/zerodesk.service
 ZD_TAR_INITD=$ZD_ROOT/etc/init.d/zerodesk
 ZD_TAR_MARK="installed by the ZeroDesk tarball (install.sh)"
+# install.sh's copy of the service file it wrote (ZD_TAR_UNIT or ZD_TAR_INITD)
+ZD_TAR_COPY=$ZD_TAR_LIB/service-as-installed
 # needrestart (Ubuntu, Debian) would restart the service straight after the
 # package manager, possibly from inside it; zd_deferred_restart does that
 ZD_NEEDRESTART=$ZD_ROOT/etc/needrestart/conf.d/zerodesk-linux.conf
@@ -310,6 +314,38 @@ zd_is_tar_file() {
 	[ -f "$1" ] && grep -qE "$ZD_TAR_MARK|^(ExecStart|command)=/usr/local/bin/zerodesk" "$1"
 }
 
+# zd_tar_unchanged <file>: the tarball's service file as install.sh wrote it:
+# the same as its copy (ZD_TAR_COPY), or, from an install.sh without that
+# copy, the same as the package's systemd unit turned into the tarball's,
+# comment lines aside. Anything an administrator added makes it differ.
+zd_tar_unchanged() {
+	if [ -f "$ZD_TAR_COPY" ]; then
+		cmp -s "$1" "$ZD_TAR_COPY"; return
+	fi
+	pkg=$ZD_ROOT/usr/lib/systemd/system/zerodesk.service
+	[ "$1" = "$ZD_TAR_UNIT" ] && [ -f "$pkg" ] || return 1
+	zd_a=$(grep -v -e '^#' -e '^Documentation=' "$1")
+	zd_b=$(sed -e 's#/usr/bin/zerodesk#/usr/local/bin/zerodesk#' "$pkg" | grep -v -e '^#' -e '^Documentation=')
+	[ "$zd_a" = "$zd_b" ]
+}
+
+# zd_retire_tar_file <file>: removes the tarball's service file, or, when it
+# was changed (zd_tar_unchanged), moves it aside: it would otherwise win over
+# the package's and run the /usr/local binary that goes now
+zd_retire_tar_file() {
+	if zd_tar_unchanged "$1"; then
+		rm -f "$1"
+	elif mv -f "$1" "$1.zerodesk-tarball" && chmod 0644 "$1.zerodesk-tarball"; then
+		# not executable: OpenRC would take a script in init.d for a service
+		zd_log "$1 is not what install.sh wrote (or that cannot be told), so it is kept as $1.zerodesk-tarball;"
+		zd_log "  the package's service is used now: carry any changes of yours over (a drop-in, or /etc/conf.d/zerodesk)"
+	else
+		zd_log "could not move the changed $1 aside; remove it, or the tarball's service stays in use"
+		return 1
+	fi
+	return 0
+}
+
 # zd_migrate_tarball: a package replaces a tarball install. Its unit in
 # /etc/systemd/system (which would win over the package's) or its OpenRC
 # script, the /usr/local binary and /usr/local/lib/zerodesk go; drop-ins,
@@ -327,17 +363,17 @@ zd_migrate_tarball() {
 				/etc/systemd/system/zerodesk.service|"$ZD_TAR_UNIT") zd_migrated=1; rm -f "$l" ;;
 			esac
 		done
-		rm -f "$ZD_TAR_UNIT"
+		zd_retire_tar_file "$ZD_TAR_UNIT"
 	fi
 	if [ "${ZD_INIT:-}" = openrc ] && zd_is_tar_file "$ZD_TAR_INITD"; then
 		found=1
 		ls "$ZD_ROOT"/etc/runlevels/*/zerodesk >/dev/null 2>&1 && zd_migrated=1
-		rm -f "$ZD_TAR_INITD"
+		zd_retire_tar_file "$ZD_TAR_INITD"
 	fi
 	# the binary only when the tarball's uninstaller or service shows it is theirs
 	if [ -f "$ZD_TAR_LIB/uninstall.sh" ] || [ -n "$found" ]; then
 		found=1
-		rm -f "$ZD_TAR_BIN" "$ZD_TAR_LIB/hooks.sh" "$ZD_TAR_LIB/uninstall.sh"
+		rm -f "$ZD_TAR_BIN" "$ZD_TAR_LIB/hooks.sh" "$ZD_TAR_LIB/uninstall.sh" "$ZD_TAR_COPY"
 		rmdir "$ZD_TAR_LIB" 2>/dev/null || true
 	fi
 	[ -n "$found" ] && zd_log "replaced the tarball install (/usr/local/bin/zerodesk); its account setting and any drop-ins are kept"
@@ -516,61 +552,96 @@ zd_validate_options() {
 	return 0
 }
 
-# zd_private_dir <dir> <user>: 0700, the user's (with the parents it made)
-zd_private_dir() {
-	for d in "$(dirname "$(dirname "$1")")" "$(dirname "$1")" "$1"; do
-		[ -d "$d" ] && continue
-		mkdir -p "$d" && chmod 0700 "$d" || return 1
-		[ -z "$ZD_ROOT" ] && chown "$2:$(zd_group "$2")" "$d" 2>/dev/null
-	done
-	chmod 0700 "$1"
-	return 0
+# ZD_STORE_SH: run AS the ZeroDesk user (zd_store), never as root: the
+# folders are the user's, so root writing there could be led by a link the
+# user planted to any file on the system. `sh -c ZD_STORE_SH sh <cfg> <file>`
+# writes standard input to <file> (under <cfg>, ~/.config/zerodesk) through
+# a private temporary file and a rename; refuses links and other non-folders
+# on the way and a <file> that is not a regular file.
+ZD_STORE_SH='umask 077
+cfg=$1 f=$2
+dir() {
+	if [ -L "$1" ] || { [ -e "$1" ] && [ ! -d "$1" ]; }; then echo "zerodesk: $1 is not a folder" >&2; exit 1; fi
+	[ -d "$1" ] || mkdir -m 0700 "$1" || exit 1
+}
+dir "${cfg%/*}"; dir "$cfg"; dir "${f%/*}"
+chmod 0700 "$cfg" "${f%/*}" || exit 1
+if [ -L "$f" ] || { [ -e "$f" ] && [ ! -f "$f" ]; }; then echo "zerodesk: $f is not a regular file" >&2; exit 1; fi
+t=$(mktemp "$f.XXXXXX") || exit 1
+if cat > "$t" && chmod 0600 "$t" && mv -f "$t" "$f"; then exit 0; fi
+rm -f "$t"
+exit 1'
+
+# zd_store <user> <file>: standard input into ~/.config/zerodesk/<file> of
+# that user, 0600 (folders 0700), written as the user; 1 if it failed
+zd_store() {
+	zd_cfg=$ZD_ROOT$(zd_passwd "$1" 6)/.config/zerodesk
+	zd_as_user_sh "$1" "$ZD_STORE_SH" "$zd_cfg" "$zd_cfg/$2"
 }
 
-# zd_private_file <file> <user> <content>: written 0600 through a temp file
-zd_private_file() {
-	( umask 077; printf '%s\n' "$3" > "$1.tmp" ) && chmod 0600 "$1.tmp" && mv -f "$1.tmp" "$1" || { rm -f "$1.tmp"; return 1; }
-	[ -z "$ZD_ROOT" ] && chown "$2:$(zd_group "$2")" "$1" 2>/dev/null
-	return 0
-}
-
-# zd_apply_options <user>: moves the values of ZD_OPTS into that user's files
+# zd_apply_options <user>: moves the values of ZD_OPTS into that user's
+# files. 1 when any of them could not be stored (and says which, never the
+# value): zd_setup then does not start the service, which would otherwise
+# run with settings other than the ones asked for (--https=off ignored).
+# The values go through printf, a shell builtin, so never on a command line.
+# (It must not set mode: zd_setup's install|upgrade.)
 zd_apply_options() {
 	[ -n "${ZD_OPTS:-}" ] && [ -f "$ZD_OPTS" ] || return 0
 	user=$1
-	cfg=$ZD_ROOT$(zd_passwd "$user" 6)/.config/zerodesk
-	stored=""
+	stored="" failed=""
 	v=$(zd_opt claim)
 	if [ -n "$v" ]; then
-		zd_private_dir "$cfg/https" "$user" && \
-			zd_private_file "$cfg/https/claim.json" "$user" "{\"code\":\"$(printf '%s' "$v" | tr -d ' -' | tr a-z A-Z)\",\"created\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" && \
-			stored="$stored claim"
+		if printf '{"code":"%s","created":"%s"}\n' "$(printf '%s' "$v" | tr -d ' -' | tr a-z A-Z)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" |
+			zd_store "$user" https/claim.json; then stored="$stored claim"; else failed="$failed claim"; fi
 	fi
 	v=$(zd_opt tailscale_authkey)
 	if [ -n "$v" ]; then
-		zd_private_dir "$cfg/connectors" "$user" && zd_private_file "$cfg/connectors/tailscale.json" "$user" "{\"auth_key\":\"$v\"}" && stored="$stored tailscale-authkey"
+		if printf '{"auth_key":"%s"}\n' "$v" | zd_store "$user" connectors/tailscale.json; then
+			stored="$stored tailscale-authkey"; else failed="$failed tailscale-authkey"; fi
 	fi
 	v=$(zd_opt cloudflare_tunnel_token)
 	if [ -n "$v" ]; then
-		zd_private_dir "$cfg/connectors" "$user" && zd_private_file "$cfg/connectors/cloudflare-tunnel.json" "$user" "{\"token\":\"$v\"}" && stored="$stored cloudflare-tunnel-token"
+		if printf '{"token":"%s"}\n' "$v" | zd_store "$user" connectors/cloudflare-tunnel.json; then
+			stored="$stored cloudflare-tunnel-token"; else failed="$failed cloudflare-tunnel-token"; fi
 	fi
-	mode=$(zd_opt https)
-	if [ -n "$mode" ]; then
-		zd_private_dir "$cfg/https" "$user" || return 1
-		case "$mode" in
+	o_mode=$(zd_opt https)
+	if [ -n "$o_mode" ]; then
+		ok=1
+		case "$o_mode" in
 			domain)
 				d=$(zd_opt domain | tr A-Z a-z); d=${d%.}
-				zd_private_file "$cfg/https/cloudflare-token" "$user" "$(zd_opt cloudflare_dns_token)" && \
-					zd_private_file "$cfg/https/settings.json" "$user" "{\"mode\":\"domain\",\"domain\":\"$d\"}" ;;
+				printf '%s\n' "$(zd_opt cloudflare_dns_token)" | zd_store "$user" https/cloudflare-token &&
+					printf '{"mode":"domain","domain":"%s"}\n' "$d" | zd_store "$user" https/settings.json || ok="" ;;
 			server)
 				u=$(zd_opt cert_server); u=${u%/}
-				zd_private_file "$cfg/https/settings.json" "$user" "{\"mode\":\"server\",\"server\":\"$u\"}" ;;
+				printf '{"mode":"server","server":"%s"}\n' "$u" | zd_store "$user" https/settings.json || ok="" ;;
 			*)
-				zd_private_file "$cfg/https/settings.json" "$user" "{\"mode\":\"$mode\"}" ;;
-		esac && stored="$stored https=$mode"
+				printf '{"mode":"%s"}\n' "$o_mode" | zd_store "$user" https/settings.json || ok="" ;;
+		esac
+		if [ -n "$ok" ]; then stored="$stored https=$o_mode"; else failed="$failed https=$o_mode"; fi
 	fi
 	[ -n "$stored" ] && zd_log "stored for '$user':$stored"
+	if [ -n "$failed" ]; then
+		zd_log "ERROR: could not store for '$user':$failed (in $ZD_ROOT$(zd_passwd "$user" 6)/.config/zerodesk)"
+		return 1
+	fi
 	return 0
+}
+
+# zd_install_cloudflared: cloudflared for --cloudflare-tunnel-token, when it
+# is not installed yet. The agent installs it (as root, here): Cloudflare's
+# package repository with its signing key checked against Cloudflare's
+# fingerprint, or the static release binary checked against its SHA-256,
+# the same path as Settings > Connectors (agent/cftunnel_install.go).
+# 1 (and says what to do) when that is not possible.
+zd_install_cloudflared() {
+	command -v cloudflared >/dev/null 2>&1 && return 0
+	zd_log "installing cloudflared for the Cloudflare Tunnel"
+	"$ZD_BIN" -install-cloudflared && return 0
+	zd_log "ERROR: cloudflared could not be installed, so the Cloudflare Tunnel does not run yet; everything else is set up."
+	zd_log "  Install cloudflared (https://pkg.cloudflare.com, or Settings > Connectors > Cloudflare Tunnel in ZeroDesk);"
+	zd_log "  ZeroDesk starts the tunnel by itself within a few minutes of it being installed."
+	return 1
 }
 
 # zd_open_port: TCP 8686 in ufw or firewalld when one of them is active
@@ -589,6 +660,18 @@ zd_open_port() {
 	return 0
 }
 
+# zd_as_user_sh <user> <script> [args...]: `sh -c <script> sh args...` as
+# that user (with that HOME); standard input is passed on
+zd_as_user_sh() {
+	u=$1 s=$2; shift 2
+	if command -v runuser >/dev/null 2>&1; then
+		runuser -u "$u" -- env HOME="$(zd_passwd "$u" 6)" /bin/sh -c "$s" sh "$@"
+	else
+		# busybox and util-linux su pass the words after -c's script to it
+		su -s /bin/sh "$u" -c "$s" sh "$@"
+	fi
+}
+
 # zd_as_user <user> <command...>: runs it as that user, with that HOME
 zd_as_user() {
 	u=$1; shift
@@ -604,20 +687,31 @@ zd_as_user() {
 # zd_signin_message <user>: the sign-in lines (zerodesk.cc code and a
 # one-time link to the device), printed by the agent itself, which waits up
 # to ZD_CERT_WAIT for the certificate. The ZERODESK_* lines it adds go to
-# ZD_SIGNIN_OUT (for install.sh's last lines), not to the screen.
+# ZD_SIGNIN_OUT (for install.sh's last lines), not to the screen; without
+# one, to a private temporary file (the link signs in). Returns the agent's
+# status: 0 code and link, 3 link only (no code service, or HTTPS not
+# ready), 1 no link.
 zd_signin_message() {
-	out=${ZD_SIGNIN_OUT:-$ZD_ROOT/run/zerodesk-signin.$$}
+	if [ -n "${ZD_SIGNIN_OUT:-}" ]; then
+		out=$ZD_SIGNIN_OUT
+	else
+		out=$(mktemp "$ZD_ROOT/run/zerodesk-signin.XXXXXX" 2>/dev/null) || out=/dev/null
+	fi
 	zd_as_user "$1" "$ZD_BIN" -signin-code -wait "${ZD_CERT_WAIT:-15s}" -machine > "$out" 2>/dev/null
 	rc=$?
 	grep -v '^ZERODESK_' "$out" 2>/dev/null
-	[ -n "${ZD_SIGNIN_OUT:-}" ] || rm -f "$out"
+	[ -n "${ZD_SIGNIN_OUT:-}" ] || [ "$out" = /dev/null ] || rm -f "$out"
+	case "$rc" in 0|3) ;; *) zd_log "ERROR: ZeroDesk is running, but it could not make a sign-in link (status $rc); try: sudo $ZD_BIN -signin-link" ;; esac
 	return $rc
 }
 
-# zd_outcome <zd_setup status> <ZD_SIGNIN_OUT file>: install.sh's end. Prints
-# the ZERODESK_* lines (the contract's Device notes; zerodesk.cc's /agent.md
-# documents them) and returns the exit status:
-#   0 ok, 2 bad_user, 3 no_user, 5 service_failed, 6 cert_timeout
+# zd_outcome <zd_setup status> <ZD_SIGNIN_OUT file>: install.sh's end, right
+# after zd_setup in the same shell (it reads zd_started and zd_tunnel). Prints the ZERODESK_* lines (the contract's Device notes;
+# zerodesk.cc's /agent.md documents them) and returns the exit status (the
+# table in install.sh's header):
+#   0 ok, 2 bad_user, 3 no_user, 5 service_failed, 6 cert_timeout,
+#   7 signin_failed, 8 options_failed, 9 tunnel_failed
+# "ok" needs the service running and a sign-in link from it.
 zd_outcome() {
 	o_rc=$1; o_file=$2
 	o_get() { sed -n "s/^$1=//p" "$o_file" 2>/dev/null | tail -n 1; }
@@ -625,9 +719,22 @@ zd_outcome() {
 	o_reach=$(o_get ZERODESK_REACHABLE); o_https=$(o_get ZERODESK_HTTPS)
 	case "$o_reach" in yes|no) ;; *) o_reach=unknown ;; esac
 	case "$o_rc" in
-		0) if [ "$o_https" = not_ready ]; then o_exit=6 o_err=cert_timeout; else o_exit=0 o_err=""; fi ;;
+		0)
+			if [ -z "${zd_started:-}" ]; then
+				# set up to start at boot only (no running init system)
+				o_exit=5 o_err=service_failed
+			elif [ -z "$o_url" ]; then
+				o_exit=7 o_err=signin_failed
+			elif [ "${zd_tunnel:-}" = failed ]; then
+				o_exit=9 o_err=tunnel_failed
+			elif [ "$o_https" = not_ready ]; then
+				o_exit=6 o_err=cert_timeout
+			else
+				o_exit=0 o_err=""
+			fi ;;
 		2) o_exit=2 o_err=bad_user ;;
 		3) o_exit=3 o_err=no_user ;;
+		4) o_exit=8 o_err=options_failed ;;
 		*) o_exit=5 o_err=service_failed ;;
 	esac
 	o_status=error
@@ -640,6 +747,7 @@ zd_outcome() {
 # zd_setup <install|upgrade>: after the files are in place
 zd_setup() {
 	mode=$1
+	zd_started="" zd_tunnel=""
 	current=$(zd_configured_user)
 	fresh=""
 	if [ -n "${ZERODESK_USER:-}" ]; then
@@ -679,8 +787,14 @@ zd_setup() {
 		fi
 		zd_log "runs as '$user' (change it in $(zd_config_file))"
 	fi
-	zd_apply_options "$user" || zd_log "could not store the install options for '$user'"
-	zd_started=""
+	if ! zd_apply_options "$user"; then
+		zd_log "ZeroDesk is not started: it would run without the settings given to the installer. Fix the above, then install again."
+		return 4
+	fi
+	# before the service starts, so the tunnel comes up with it
+	if [ -n "$(zd_opt cloudflare_tunnel_token)" ] && ! zd_install_cloudflared; then
+		zd_tunnel=failed
+	fi
 	zd_activate "$mode" "$user" "$fresh" || return $?
 	# a new install that is running now: how to sign in (install.sh sets
 	# ZD_SIGNIN=1 for upgrades too)
