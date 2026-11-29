@@ -197,12 +197,15 @@ func (s *server) handleCodeSignin(w http.ResponseWriter, r *http.Request) {
 
 // vaultEntry is one device as zerodesk.cc keeps it in "Your devices".
 type vaultEntry struct {
-	V      int    `json:"v,omitempty"`
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	URL    string `json:"url"`
-	Token  string `json:"token"`
-	Public bool   `json:"public"`
+	V    int    `json:"v,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	// URLs: url first, then the device's other HTTPS addresses (a home
+	// network and Tailscale, say), so the device can be opened from either
+	URLs   []string `json:"urls,omitempty"`
+	Token  string   `json:"token"`
+	Public bool     `json:"public"`
 }
 
 func encodeFragment(v any) string {
@@ -233,7 +236,7 @@ func (s *server) handleAddToDevices(w http.ResponseWriter, r *http.Request) {
 	tok := s.token
 	s.tokenMu.RUnlock()
 	host, _ := os.Hostname()
-	writeJSON(w, http.StatusOK, map[string]string{"url": addToDevicesURL(v.Entry, vaultEntry{ID: v.ID, Name: host, URL: v.URL, Token: tok, Public: v.Public != "" && v.Host == v.Public})})
+	writeJSON(w, http.StatusOK, map[string]string{"url": addToDevicesURL(v.Entry, vaultEntry{ID: v.ID, Name: host, URL: v.URL, URLs: v.URLs, Token: tok, Public: v.Public != "" && v.Host == v.Public})})
 }
 
 // connectFragment is what zerodesk.cc puts after q/connect#c=.

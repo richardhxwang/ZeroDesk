@@ -112,6 +112,36 @@ func deriveCode(code string) codeKeys {
 // sealBlob encrypts {"v":1,"url":url} with AES-256-GCM: base64url of
 // nonce || ciphertext. nonce nil makes a random one.
 func sealBlob(key []byte, url string, nonce []byte) (string, error) {
+	plain, _ := json.Marshal(struct {
+		V   int    `json:"v"`
+		URL string `json:"url"`
+	}{1, url})
+	return sealPlain(key, plain, nonce)
+}
+
+// sealAddresses is sealBlob for a device reachable at several addresses:
+// {"v":1,"url":urls[0],"urls":urls}, the first being the preferred one. A
+// device on a home network and on Tailscale is then also found from
+// elsewhere on the tailnet. Alternatives that do not fit in a blob are
+// left out, the last ones first.
+func sealAddresses(key []byte, urls []string) (string, error) {
+	if len(urls) == 0 {
+		return "", errors.New("no address")
+	}
+	for n := len(urls); n > 1; n-- {
+		plain, _ := json.Marshal(struct {
+			V    int      `json:"v"`
+			URL  string   `json:"url"`
+			URLs []string `json:"urls"`
+		}{1, urls[0], urls[:n]})
+		if out, err := sealPlain(key, plain, nil); err == nil {
+			return out, nil
+		}
+	}
+	return sealBlob(key, urls[0], nil)
+}
+
+func sealPlain(key, plain, nonce []byte) (string, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return "", err
@@ -126,10 +156,6 @@ func sealBlob(key []byte, url string, nonce []byte) (string, error) {
 			return "", err
 		}
 	}
-	plain, _ := json.Marshal(struct {
-		V   int    `json:"v"`
-		URL string `json:"url"`
-	}{1, url})
 	out := b64url.EncodeToString(gcm.Seal(append([]byte{}, nonce...), nonce, plain, nil))
 	if len(out) > maxBlobChars {
 		return "", errors.New("the address is too long for a sign-in code")

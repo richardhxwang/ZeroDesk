@@ -204,6 +204,7 @@ type httpsView struct {
 	Domain      string            `json:"domain"`
 	Host        string            `json:"host"` // preferred name
 	URL         string            `json:"url"`  // https://<host>:<port>/
+	URLs        []string          `json:"urls"` // URL first, then the device's other HTTPS addresses
 	Port        int               `json:"port"` // the port of URL
 	Public      string            `json:"public"`
 	Reachable   *bool             `json:"reachable"`
@@ -311,6 +312,22 @@ func loadHTTPSView(dir string, now time.Time) httpsView {
 	if v.Host != "" && leaf != nil && now.Before(leaf.NotAfter) && leaf.VerifyHostname(v.Host) == nil {
 		v.Ready = true
 		v.URL = "https://" + v.Host + portSuffixHTTPS(v.Port) + "/"
+		v.URLs = []string{v.URL}
+		for _, n := range append(slices.Clone(rep.Addresses), "") {
+			host, port := rep.Names[n], rep.Port
+			if n == "" { // the public name last, when it is not the preferred one
+				host = rep.Public
+				if rep.PublicPort != 0 {
+					port = rep.PublicPort
+				}
+			}
+			if host == "" || leaf.VerifyHostname(host) != nil {
+				continue
+			}
+			if u := "https://" + host + portSuffixHTTPS(port) + "/"; !slices.Contains(v.URLs, u) {
+				v.URLs = append(v.URLs, u)
+			}
+		}
 		v.Entry = set.entryPage()
 		if set.Mode != httpsModeDomain {
 			v.CodeService = set.apiBase()
@@ -841,7 +858,7 @@ func (m *httpsManager) postClaim(ctx context.Context, now time.Time) {
 	if !due {
 		return
 	}
-	blob, err := sealBlob(keys.EncKey, v.URL, nil)
+	blob, err := sealAddresses(keys.EncKey, v.URLs)
 	if err == nil {
 		pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		err = m.newService(v.CodeService).PostCode(pctx, keys.Lookup, blob)

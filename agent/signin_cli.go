@@ -33,7 +33,7 @@ func issueSigninCode(ctx context.Context, dir, source string, newSvc func(string
 	}
 	code := randomCodeChars(codeLength)
 	keys := deriveCode(code)
-	blob, err := sealBlob(keys.EncKey, v.URL, nil)
+	blob, err := sealAddresses(keys.EncKey, v.URLs)
 	if err != nil {
 		return liveCode{}, err
 	}
