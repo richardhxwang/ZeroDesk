@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base32"
 	"encoding/hex"
 	"encoding/pem"
@@ -184,6 +185,13 @@ func (n Namer) parseCSR(id, pemText string) (*x509.CertificateRequest, error) {
 	}
 
 	allowed := map[string]bool{n.Wildcard(id): true, n.Apex(id): true}
+	// Go's parser fills DNSNames, IPAddresses, EmailAddresses and URIs and
+	// silently skips every other GeneralName (otherName, registeredID,
+	// directoryName...), and the CA gets the original CSR. So the raw
+	// extension is checked too: only dNSName entries, only allowed names.
+	if err := checkRawSANs(csr, allowed); err != nil {
+		return nil, err
+	}
 	names := append([]string{}, csr.DNSNames...)
 	if cn := csr.Subject.CommonName; cn != "" {
 		names = append(names, cn)
@@ -210,4 +218,30 @@ func (n Namer) parseCSR(id, pemText string) (*x509.CertificateRequest, error) {
 		return nil, fmt.Errorf("%w: key must be ECDSA P-256 or RSA", errBadCSR)
 	}
 	return csr, nil
+}
+
+var oidSubjectAltName = asn1.ObjectIdentifier{2, 5, 29, 17}
+
+// checkRawSANs reads every subjectAltName extension the CSR requests and
+// accepts only dNSName ([2] IA5String) entries whose value is allowed.
+func checkRawSANs(csr *x509.CertificateRequest, allowed map[string]bool) error {
+	for _, ext := range csr.Extensions {
+		if !ext.Id.Equal(oidSubjectAltName) {
+			continue
+		}
+		var names []asn1.RawValue
+		rest, err := asn1.Unmarshal(ext.Value, &names)
+		if err != nil || len(rest) != 0 {
+			return fmt.Errorf("%w: cannot read the subject alternative names", errBadCSR)
+		}
+		for _, gn := range names {
+			if gn.Class != asn1.ClassContextSpecific || gn.Tag != 2 || gn.IsCompound {
+				return fmt.Errorf("%w: only DNS names are allowed", errBadCSR)
+			}
+			if !allowed[string(gn.Bytes)] {
+				return fmt.Errorf("%w: name %q is not allowed for this device", errBadCSR, string(gn.Bytes))
+			}
+		}
+	}
+	return nil
 }
