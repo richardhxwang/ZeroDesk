@@ -42,11 +42,30 @@ async function newPage(opts = {}, { guideSeen = true } = {}) {
   return { ctx, page, errors };
 }
 const b64url = (b) => Buffer.from(b).toString('base64url');
+// sealBlob seals {"v":1,"url":…}, or with several addresses (an array)
+// {"v":1,"url":urls[0],"urls":urls}, as a device does (agent/signincode.go).
 async function sealBlob(encKeyHex, url) {
   const key = await webcrypto.subtle.importKey('raw', Buffer.from(encKeyHex, 'hex'), 'AES-GCM', false, ['encrypt']);
   const nonce = webcrypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await webcrypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, Buffer.from(JSON.stringify({ v: 1, url }))));
+  const msg = Array.isArray(url) ? { v: 1, url: url[0], urls: url } : { v: 1, url };
+  const ct = new Uint8Array(await webcrypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, Buffer.from(JSON.stringify(msg))));
   return b64url(Buffer.concat([nonce, ct]));
+}
+// signInParts splits <url>q/code#p=<proof>&s=<state>.
+function signInParts(href) {
+  const u = new URL(href);
+  const h = new URLSearchParams(u.hash.slice(1));
+  return { base: u.origin + '/', path: u.pathname, proof: h.get('p'), state: h.get('s') };
+}
+const STATE = /^[A-Za-z0-9_-]{22}$/;
+// A typed code whose blob the test serves itself (no POST to the service,
+// which allows 20 per address per hour): the page's GET of its lookup is
+// answered with this blob.
+const pickCode = 'PQ7R-S2TV';
+const pickKeys = deriveNode(pickCode);
+async function serveCode(ctx, urls) {
+  const blob = await sealBlob(pickKeys.encKey, urls);
+  await ctx.route(base + '/v1/codes/' + pickKeys.lookup, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ blob }) }));
 }
 function deriveNode(code) {
   const c = code.toUpperCase().replace(/[-\s]/g, '').replace(/[IL]/g, '1').replace(/O/g, '0');
@@ -135,8 +154,8 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
   await page.fill('#code', codeVectors.blob.input.toLowerCase());
   await page.click('#code-go');
   try {
-    await page.waitForURL((u) => u.href === codeVectors.blob.target, { timeout: 20000 });
-    pass('typed code: navigated to the device with #p=<proof>');
+    await page.waitForURL((u) => u.href.startsWith(codeVectors.blob.target + '&s='), { timeout: 20000 });
+    check(STATE.test(signInParts(page.url()).state), 'typed code: navigated to the device with #p=<proof>&s=<state> (a blob with url only)');
   } catch { fail('typed code: no navigation; at ' + page.url()); }
   await ctx.close();
   for (const [locale, want] of [['en-US', "That sign-in code didn't work"], ['zh-CN', '这个登录码无效'], ['ja-JP', 'このサインインコードは使えませんでした']]) {
@@ -182,21 +201,44 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
   const d = deriveNode(m[1]);
   await new Promise((r) => setTimeout(r, 4000));
   await fetch(base + '/v1/codes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ lookup: d.lookup, blob: await sealBlob(d.encKey, url), ttl: 86400 }) });
+  let state = '';
   try {
-    await page.waitForURL((u) => u.href === url + 'q/code#p=' + d.proof, { timeout: 30000 });
-    pass('claim: the waiting tab signed in by itself');
+    await page.waitForURL((u) => u.href.startsWith(url + 'q/code#p=' + d.proof + '&s='), { timeout: 30000 });
+    state = signInParts(page.url()).state;
+    check(STATE.test(state), 'claim: the waiting tab signed in by itself, with a one-time state');
   } catch { fail('claim: no navigation; at ' + page.url()); }
+  // The visit did not get through (say the device was unreachable): back
+  // on the page, the claim is still there and the tab waits again; the
+  // device posts the claim again and the tab goes once more.
+  await page.goto(base + '/add');
+  check((await page.textContent('#install-cmd')).includes(m[1]) && (await page.isVisible('#add-wait')), 'claim kept after leaving for the device; the tab waits again');
+  await fetch(base + '/v1/codes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ lookup: d.lookup, blob: await sealBlob(d.encKey, url), ttl: 86400 }) });
+  try {
+    await page.waitForURL((u) => u.href.startsWith(url + 'q/code#p=' + d.proof + '&s='), { timeout: 30000 });
+    const again = signInParts(page.url()).state;
+    check(STATE.test(again) && again !== state, 'claim: a second visit gets a new state');
+    state = again;
+  } catch { fail('claim: no second navigation; at ' + page.url()); }
   const toService = seen.filter((s) => s.includes(base));
   const leaked = seen.filter((s) => s.includes(m[1]) || s.includes(m[1].replace(/-/g, '')) || s.includes('tskey-auth'));
   check(toService.some((s) => s.includes('/v1/codes/' + d.lookup)) && leaked.length === 0, `claim and Tailscale key never sent anywhere (${seen.length} requests)`);
-  // The device sends the browser back with #add=; that visit was expected, so no question.
-  const add = b64url(JSON.stringify({ v: 1, id, name: 'office-pi', url, token: 'secret-token', public: false }));
+  // A return without the state, or with another one, asks first and
+  // leaves the claim and the remembered visit alone.
+  for (const bad of [undefined, 'A'.repeat(22)]) {
+    await page.goto(base + '/#add=' + b64url(JSON.stringify({ v: 1, id, name: 'office-pi', url, token: 'secret-token', public: false, state: bad })));
+    await page.waitForSelector('#dialog[open]', { timeout: 5000 }).then(() => pass(`#add= ${bad ? 'with a wrong' : 'without a'} state asks first`), () => fail(`#add= ${bad ? 'with a wrong' : 'without a'} state was taken without asking`));
+    if (await page.isVisible('#dialog[open]')) await page.click('#dialog-cancel');
+  }
+  check(await page.evaluate(() => !!localStorage.getItem('zd.claim')), 'claim still stored until the device comes back');
+  // The device sends the browser back with #add= and the state; that visit was expected, so no question.
+  const add = b64url(JSON.stringify({ v: 1, id, name: 'office-pi', url, urls: [url], token: 'secret-token', public: false, state }));
   await page.goto(base + '/#add=' + add);
   await page.waitForSelector('#dev-list li', { timeout: 10000 });
   check((await page.textContent('#dev-list')).includes('office-pi'), '#add= from the expected device is added without asking');
+  check(await page.evaluate(() => !localStorage.getItem('zd.claim')), 'claim dropped once the device came back');
   check(!page.url().includes('#'), 'fragment cleared after reading');
-  // The expectation was used up: the same origin again, now with another token, asks.
-  await page.goto(base + '/#add=' + b64url(JSON.stringify({ v: 1, id, name: 'office-pi', url, token: 'other-token', public: false })));
+  // The state was used up: the same return again, now with another token, asks.
+  await page.goto(base + '/#add=' + b64url(JSON.stringify({ v: 1, id, name: 'office-pi', url, token: 'other-token', public: false, state })));
   await page.waitForSelector('#dialog[open]', { timeout: 5000 }).then(() => pass('a second #add= from the same device asks first'), () => fail('a second #add= from the same device was taken without asking'));
   if (await page.isVisible('#dialog[open]')) await page.click('#dialog-cancel');
   check(await page.evaluate(() => JSON.parse(localStorage.getItem('zd.vault')).devices[0].token === 'secret-token'), 'declined update keeps the token');
@@ -213,6 +255,69 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
   await page.click('#dialog-cancel');
   check(!(await page.isVisible('#dev-list li')), 'declined device is not added');
   await ctx.close();
+}
+
+// 4e. A device with several addresses: the first that answers is opened
+//     (the preferred one does not answer here, the Tailscale one does), and
+//     its return with the preferred address and the state needs no question.
+{
+  const id = 'mnpqrstuvwxy';
+  const lan = `https://192-168-1-9.${id}.zerodesk.cc:8686/`, ts = `https://100-101-102-103.${id}.zerodesk.cc:8686/`;
+  const { ctx, page, errors } = await newPage();
+  const probes = [];
+  await ctx.route(new URL(lan).origin + '/**', (r) => { probes.push(r.request()); return r.abort('connectionrefused'); });
+  await ctx.route(new URL(ts).origin + '/**', (r) => { probes.push(r.request()); return r.fulfill({ status: 200, contentType: 'text/html', body: '<p>device</p>' }); });
+  await serveCode(ctx, [lan, ts]);
+  await page.goto(base + '/code');
+  await page.fill('#code', pickCode);
+  await page.click('#code-go');
+  let p = null;
+  try {
+    await page.waitForURL((u) => u.href.startsWith(ts + 'q/code#p='), { timeout: 20000 });
+    p = signInParts(page.url());
+  } catch { /* checked below */ }
+  check(!!p && p.proof === pickKeys.proof && STATE.test(p.state), 'several addresses: the first that answers is opened');
+  const checks = probes.filter((r) => r.url().endsWith('/api/hello'));
+  check(checks.length === 2 && checks[0].url() === lan + 'api/hello' && checks.every((r) => !r.headers().cookie && !r.headers().referer), 'addresses checked in order, without cookies or referrer');
+  check(!probes.some((r) => r.url().includes(pickKeys.proof) || r.url().includes(p ? p.state : '-')), 'the check carries neither the proof nor the state');
+  await page.goto(base + '/#add=' + b64url(JSON.stringify({ v: 1, id, name: 'laptop', url: lan, urls: [lan, ts], token: 'tok', public: false, state: p && p.state })));
+  await page.waitForSelector('#dev-list li', { timeout: 10000 }).catch(() => {});
+  check(!(await page.isVisible('#dialog[open]')) && (await page.textContent('#dev-list')).includes('laptop'), 'its return with the preferred address and the state is added without asking');
+  check(errors.length === 0, 'several addresses without CSP violations' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  await ctx.close();
+}
+
+// 4f. None of the addresses answers: the user picks one; cancelled, the
+//     page offers the choice again (the code's blob is gone by then).
+{
+  const id = 'mnpqrstuvwxz';
+  const lan = `https://192-168-1-9.${id}.zerodesk.cc:8686/`, ts = `https://100-101-102-103.${id}.zerodesk.cc:8686/`;
+  for (const [locale, want] of [['en-US', 'Tailscale'], ['zh-CN', '局域网'], ['ja-JP', 'ローカルネットワーク']]) {
+    const { ctx, page, errors } = await newPage({ locale });
+    let opened = false;
+    await ctx.route((u) => u.hostname.endsWith('.zerodesk.cc'), (r) => {
+      if (r.request().resourceType() === 'document') { opened = true; return r.fulfill({ status: 200, contentType: 'text/html', body: '<p>device</p>' }); }
+      return r.abort('connectionrefused');
+    });
+    await serveCode(ctx, [lan, ts]);
+    await page.goto(base + '/code');
+    await page.fill('#code', pickCode);
+    await page.click('#code-go');
+    await page.waitForSelector('#dialog[open] #dialog-choices button', { timeout: 20000 }).catch(() => {});
+    const labels = await page.$$eval('#dialog-choices button', (bs) => bs.map((b) => b.textContent));
+    check(labels.length === 2 && labels[0].includes('192.168.1.9') && labels[1].includes('100.101.102.103') && labels.join(' ').includes(want), `${locale}: no address answered, both offered (${labels.join(' / ')})`);
+    await page.click('#dialog-cancel');
+    check(!opened && /\S/.test(await waitStatus(page, 'code-status')) && (await page.isVisible('#code-pick')), `${locale}: cancelled, nothing opened, the choice is offered again`);
+    await page.click('#code-pick');
+    await page.waitForSelector('#dialog[open] #dialog-choices button', { timeout: 20000 });
+    await page.click('#dialog-choices button >> nth=1');
+    try {
+      await page.waitForURL((u) => u.href.startsWith(ts + 'q/code#p=' + pickKeys.proof + '&s='), { timeout: 10000 });
+      pass(`${locale}: the picked address is opened`);
+    } catch { fail(`${locale}: the picked address was not opened; at ${page.url()}`); }
+    check(errors.length === 0, `${locale}: chooser without CSP violations` + (errors.length ? ': ' + errors.join(' | ') : ''));
+    await ctx.close();
+  }
 }
 
 // 4a. A self-hosted deployment (another domain than zerodesk.cc): its
@@ -523,7 +628,10 @@ const layoutCheck = () => {
     const r = el.getBoundingClientRect();
     if (r.right > doc.clientWidth + 1 || r.left < -1) out.push(`${el.tagName}.${el.className} outside the viewport`);
   }
-  const leaves = [...document.querySelectorAll('h1,h2,p,a,button,input,code,summary,svg.motif,.brand,.type-t,.type-s,.steps li,.row-title,.row-sub,label > span,small,.howto li,.wait-row')]
+  // With a modal dialog open the page behind it is inert and covered: only
+  // the dialog's own elements are checked against each other.
+  const top = document.querySelector('dialog[open]') || document;
+  const leaves = [...top.querySelectorAll('h1,h2,p,a,button,input,code,summary,svg.motif,.brand,.type-t,.type-s,.steps li,.row-title,.row-sub,label > span,small,.howto li,.wait-row')]
     .filter(visible).filter((el) => !el.closest('.status.hidden'))
     .filter((el) => !(el.tagName === 'A' && el.closest('p')) && !el.closest('.type') || el.classList.contains('type-t') || el.classList.contains('type-s'));
   const rgb = (s) => (s.match(/[\d.]+/g) || []).map(Number);
@@ -578,13 +686,21 @@ const screens = [
     await storeState(p, 'failed');
   }],
   ['code', '/code', null],
+  ['code-pick', '/code', async (p) => {
+    const id = 'mnpqrstuvwx2';
+    await p.context().route((u) => u.hostname.endsWith('.zerodesk.cc'), (r) => r.abort('connectionrefused'));
+    await serveCode(p.context(), [`https://192-168-100-200.${id}.zerodesk.cc:8686/`, `https://100-101-102-103.${id}.zerodesk.cc:8686/`, `https://2001-db8-1234-5678-9abc-def0-1234-5678.${id}.zerodesk.cc:8686/`]);
+    await p.fill('#code', pickCode);
+    await p.click('#code-go');
+    await p.waitForSelector('#dialog[open] #dialog-choices button', { timeout: 20000 });
+  }],
   ['account', '/account', null],
 ];
 for (const scheme of ['light', 'dark']) {
   for (const width of [1440, 375]) {
     for (const locale of ['en-US', 'zh-CN', 'ja-JP']) {
       for (const [name, path, setup] of screens) {
-        if (locale !== 'en-US' && !['devices-list', 'add-linux', 'add-pi-error', 'devices-unsynced', 'account'].includes(name)) continue;
+        if (locale !== 'en-US' && !['devices-list', 'add-linux', 'add-pi-error', 'devices-unsynced', 'account', 'code-pick'].includes(name)) continue;
         const { ctx, page, errors } = await newPage({ colorScheme: scheme, viewport: { width, height: width > 800 ? 900 : 812 }, locale, reducedMotion: 'reduce' });
         await page.goto(base + path);
         if (setup) await setup(page);

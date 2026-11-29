@@ -67,6 +67,14 @@ var pageRoutes = map[string]bool{"/": true, "/add": true, "/code": true, "/accou
 const pageCSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; " +
 	"connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
+// appCSP is pageCSP for the app page: it may also reach the HTTPS names
+// of devices under domain (<label>.<id>.<domain>:<port>), to check which
+// of a device's addresses answers before opening it. The check is an
+// opaque request without credentials; nothing else is fetched there.
+func appCSP(domain string) string {
+	return strings.Replace(pageCSP, "connect-src 'self'", "connect-src 'self' https://*."+domain+":*", 1)
+}
+
 var assetTypes = map[string]string{
 	".js":    "text/javascript; charset=utf-8",
 	".css":   "text/css; charset=utf-8",
@@ -75,7 +83,10 @@ var assetTypes = map[string]string{
 	".png":   "image/png",
 }
 
-type staticPage struct{ html []byte }
+type staticPage struct {
+	html []byte
+	csp  string
+}
 
 // domainMeta carries the deployment's domain to app.js, which builds the
 // install command and the Raspberry Pi file from it: a deployment under
@@ -85,7 +96,7 @@ var domainMeta = regexp.MustCompile(`<meta name="zd-domain" content="[^"]*">`)
 
 func loadPage(domain string) staticPage {
 	tag := `<meta name="zd-domain" content="` + html.EscapeString(domain) + `">`
-	return staticPage{html: domainMeta.ReplaceAllLiteral(indexHTML, []byte(tag))}
+	return staticPage{html: domainMeta.ReplaceAllLiteral(indexHTML, []byte(tag)), csp: appCSP(domain)}
 }
 
 func securityHeaders(h http.Header) {
@@ -101,6 +112,7 @@ func securityHeaders(h http.Header) {
 func (p staticPage) serve(w http.ResponseWriter) {
 	h := w.Header()
 	securityHeaders(h)
+	h.Set("Content-Security-Policy", p.csp)
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	// no-transform stops Cloudflare from injecting its Web Analytics beacon
 	// (the page loads no third-party script) and from rewriting the HTML.

@@ -147,6 +147,7 @@
           <button class="btn btn-dark" id="code-go" type="submit" data-t="code_go">Continue</button>
         </form>
         <p class="status hidden" id="code-status" role="status" aria-live="polite">&nbsp;</p>
+        <button class="btn btn-line" id="code-pick" type="button" data-t="pick_again" hidden>Choose an address</button>
         <p class="note" data-t="code_note">Your device checks the code. This site only passes along an encrypted address.</p>
       </div>
       <div class="art">
@@ -218,6 +219,7 @@
     <h2 id="dialog-title"></h2>
     <p id="dialog-text"></p>
     <div class="cmd" id="dialog-key" hidden><code id="dialog-key-text"></code><button class="btn btn-line btn-small" type="button" id="dialog-key-copy" data-t="copy">Copy</button></div>
+    <div class="choices" id="dialog-choices" hidden></div>
     <div class="actions">
       <button class="btn btn-dark" value="ok" id="dialog-ok">OK</button>
       <button class="btn btn-line" value="cancel" id="dialog-cancel">Cancel</button>

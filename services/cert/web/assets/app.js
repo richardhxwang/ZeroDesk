@@ -57,7 +57,10 @@
       guide_next: "Next", guide_prev: "Back", guide_done: "Done", guide_progress: "{{current}} of {{total}}",
       code_title: "Enter the sign-in code", code_lead: "It's on your device's screen or in its install message.", code_go: "Continue",
       code_note: "Your device checks the sign-in code. This site only passes along an encrypted address.",
-      working: "Checking…", opening: "Opening your device…",
+      working: "Checking…", opening: "Opening your device…", finding: "Finding your device…",
+      pick_title: "Choose an address", pick_text: "None of your device's addresses answered from this browser. Choose one to try.",
+      pick_lan: "Local network", pick_ts: "Tailscale", pick_net: "Internet", pick_other: "Address",
+      pick_again: "Choose an address", pick_none: "Not opened. Choose an address to try again.",
       bad: "That sign-in code didn't work. Check it on your device.", short: "Enter all 8 characters.",
       busy: "Too many attempts. Wait a few minutes and try again.",
       offline: "Can't reach this site. Check your connection and try again.",
@@ -137,7 +140,10 @@
       guide_next: "下一步", guide_prev: "上一步", guide_done: "完成", guide_progress: "{{current}} / {{total}}",
       code_title: "输入登录码", code_lead: "登录码显示在设备屏幕上，或安装完成时的提示里。", code_go: "继续",
       code_note: "登录码由你的设备核对，本站只转交一段加密的地址。",
-      working: "正在核对…", opening: "正在打开设备…",
+      working: "正在核对…", opening: "正在打开设备…", finding: "正在查找设备…",
+      pick_title: "选择地址", pick_text: "设备的各个地址都没有从本浏览器得到响应。请选择一个地址尝试打开。",
+      pick_lan: "局域网", pick_ts: "Tailscale", pick_net: "互联网", pick_other: "地址",
+      pick_again: "选择地址", pick_none: "未打开设备。请选择一个地址再试。",
       bad: "这个登录码无效，请在设备上核对。", short: "请输入完整的 8 位登录码。",
       busy: "尝试次数过多，请几分钟后再试。", offline: "连不上本站，请检查网络后重试。",
       acc_title: "账户", acc_lead_none: "可选。无需邮箱或姓名，在所有浏览器上使用你的设备。",
@@ -216,7 +222,10 @@
       guide_next: "次へ", guide_prev: "戻る", guide_done: "完了", guide_progress: "{{current}} / {{total}}",
       code_title: "サインインコードを入力", code_lead: "デバイスの画面か、インストール完了時のメッセージに表示されています。", code_go: "続ける",
       code_note: "サインインコードはデバイスが確認します。このサイトは暗号化されたアドレスを中継するだけです。",
-      working: "確認しています…", opening: "デバイスを開いています…",
+      working: "確認しています…", opening: "デバイスを開いています…", finding: "デバイスを探しています…",
+      pick_title: "アドレスを選択", pick_text: "このブラウザからは、デバイスのどのアドレスも応答しませんでした。試すアドレスを選んでください。",
+      pick_lan: "ローカルネットワーク", pick_ts: "Tailscale", pick_net: "インターネット", pick_other: "アドレス",
+      pick_again: "アドレスを選択", pick_none: "デバイスを開きませんでした。アドレスを選んでもう一度お試しください。",
       bad: "このサインインコードは使えませんでした。デバイスで確認してください。", short: "8 文字すべて入力してください。",
       busy: "試行回数が多すぎます。数分待ってからもう一度お試しください。",
       offline: "このサイトに接続できません。接続を確認してもう一度お試しください。",
@@ -626,6 +635,9 @@
       $("dialog-text").hidden = !opts.text;
       $("dialog-key").hidden = !opts.key;
       $("dialog-key-text").textContent = opts.key || "";
+      $("dialog-choices").hidden = true;
+      $("dialog-choices").textContent = "";
+      $("dialog-ok").hidden = false;
       $("dialog-ok").textContent = opts.ok || t.ok;
       $("dialog-cancel").textContent = opts.cancel || t.cancel;
       $("dialog-cancel").hidden = opts.cancel === false;
@@ -636,6 +648,38 @@
     });
   }
   $("dialog-key-copy").addEventListener("click", function () { copyText($("dialog-key-text").textContent, this); });
+  // choose: the same dialog with one button per choice ({title, sub});
+  // resolves with the index picked, or -1.
+  function choose(opts) {
+    return new Promise(function (resolve) {
+      $("dialog-title").textContent = opts.title || "";
+      $("dialog-text").textContent = opts.text || "";
+      $("dialog-text").hidden = !opts.text;
+      $("dialog-key").hidden = true;
+      var box = $("dialog-choices");
+      box.textContent = "";
+      opts.choices.forEach(function (c, i) {
+        var b = document.createElement("button");
+        b.className = "type"; b.value = "pick:" + i;
+        var tt = document.createElement("span"); tt.className = "type-t"; tt.textContent = c.title;
+        var ts = document.createElement("span"); ts.className = "type-s"; ts.textContent = c.sub;
+        b.appendChild(tt); b.appendChild(ts);
+        box.appendChild(b);
+      });
+      box.hidden = false;
+      $("dialog-ok").hidden = true;
+      $("dialog-cancel").hidden = false;
+      $("dialog-cancel").textContent = t.cancel;
+      dialog.returnValue = "";
+      var done = function () {
+        dialog.removeEventListener("close", done);
+        var m = /^pick:(\d+)$/.exec(dialog.returnValue);
+        resolve(m ? Number(m[1]) : -1);
+      };
+      dialog.addEventListener("close", done);
+      if (typeof dialog.showModal === "function") dialog.showModal(); else resolve(0);
+    });
+  }
 
   function copyText(text, button) {
     navigator.clipboard.writeText(text).then(function () {
@@ -707,11 +751,14 @@
 
   // ----------------------------------------------- going to a device
   // Before leaving for a device after a code or claim sign-in, remember
-  // that one visit: the device's origin and its id (from the name). The
-  // "#add=" that comes back is accepted without asking only if it matches
-  // a remembered visit, within 10 minutes, once; the record is then gone.
-  // Anything else asks first.
+  // that one visit: the origins of the device's addresses, its id (from
+  // the names), and a random one-time state that goes along in the q/code
+  // fragment. The device hands the state back in "#add=". That return is
+  // accepted without asking only with a matching, unused state, from one
+  // of those origins, for that id, within 10 minutes; the record is then
+  // gone. Anything else asks first.
   var EXPECT_FOR = 10 * 60 * 1000;
+  var MAX_ADDRESSES = 8;
   function deviceIdOf(url) {
     // <label>.<id>.<domain> or <id>.<domain>; a dashed address label is
     // never 12 base32 characters.
@@ -719,32 +766,112 @@
     for (var i = 0; i < Math.min(2, labels.length); i++) if (/^[a-z2-7]{12}$/.test(labels[i])) return labels[i];
     return "";
   }
-  function expect(url) {
-    var list = (session("zd.expect") || []).filter(function (e) { return Date.now() - e.at < EXPECT_FOR; });
-    list.push({ origin: new URL(url).origin, id: deviceIdOf(url), at: Date.now() });
+  function liveExpected() {
+    return (session("zd.expect") || []).filter(function (e) { return e && e.state && Array.isArray(e.origins) && Date.now() - e.at < EXPECT_FOR; });
+  }
+  function expect(urls, state, claim) {
+    var list = liveExpected();
+    list.push({ origins: urls.map(function (u) { return new URL(u).origin; }), id: deviceIdOf(urls[0]), state: state, claim: claim || "", at: Date.now() });
     session("zd.expect", list.slice(-8));
   }
-  function takeExpected(d) {
+  // takeExpected returns the remembered visit the "#add=" for d with this
+  // state answers, and forgets it; null when there is none.
+  function takeExpected(d, state) {
     var o = new URL(d.url).origin, id = deviceIdOf(d.url);
-    var list = (session("zd.expect") || []).filter(function (e) { return Date.now() - e.at < EXPECT_FOR; });
+    var list = liveExpected();
     var i = -1;
-    if (id && id === d.id) list.forEach(function (e, n) { if (i < 0 && e.origin === o && e.id === id) i = n; });
-    if (i >= 0) list.splice(i, 1);
+    if (typeof state === "string" && state && id && id === d.id) {
+      list.forEach(function (e, n) { if (i < 0 && e.state === state && e.id === id && e.origins.indexOf(o) >= 0) i = n; });
+    }
+    var hit = i >= 0 ? list.splice(i, 1)[0] : null;
     session("zd.expect", list);
-    return i >= 0;
+    return hit;
   }
+  // The device came back with "#add=" and was added: the claim key that
+  // set it up is used up. Visits remembered for it go too.
+  function returned(id, hit) {
+    var list = liveExpected();
+    var claims = list.filter(function (e) { return e.id === id && e.claim; }).map(function (e) { return e.claim; });
+    if (hit && hit.claim) claims.push(hit.claim);
+    session("zd.expect", list.filter(function (e) { return e.id !== id; }));
+    var c = load(K.claim, null);
+    if (c && claims.indexOf(c.code) >= 0) save(K.claim, null);
+  }
+  function deviceURL(raw) {
+    var url = new URL(raw);
+    if (url.protocol !== "https:" || url.pathname !== "/" || url.search || url.hash || url.username || url.password) throw new Error("bad address");
+    return url.href;
+  }
+  // decryptTarget opens a code or claim blob: {"v":1,"url":…} or, from a
+  // device with several HTTPS addresses, {"v":1,"url":…,"urls":[…]} with
+  // the preferred one first. It returns the addresses to try, in order:
+  // url first, then the others of the same device.
   function decryptTarget(encKey, blob) {
     return open(encKey, unb64url(blob)).then(function (plain) {
       var msg = JSON.parse(dec.decode(plain));
-      var url = new URL(msg.url);
-      if (msg.v !== 1 || url.protocol !== "https:" || url.pathname !== "/" || url.search || url.hash) throw new Error("bad payload");
-      return url.href;
+      if (msg.v !== 1) throw new Error("bad payload");
+      var first = deviceURL(msg.url);
+      var id = deviceIdOf(first);
+      var out = [first];
+      (Array.isArray(msg.urls) ? msg.urls : []).forEach(function (u) {
+        try { u = deviceURL(u); } catch (e) { return; }
+        if (out.length < MAX_ADDRESSES && out.indexOf(u) < 0 && deviceIdOf(u) === id) out.push(u);
+      });
+      return out;
     });
   }
-  function goSignIn(url, proof) {
-    expect(url);
-    // The fragment carries the proof to the device; it never reaches a server.
-    location.assign(url + "q/code#p=" + proof);
+  // answers: does the device answer at url within ms? An opaque request
+  // without credentials: only whether the name resolves and TLS works.
+  function answers(url, ms) {
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { ctl.abort(); }, ms || 3000);
+    return fetch(url + "api/hello", { mode: "no-cors", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", signal: ctl.signal })
+      .then(function () { return true; }, function () { return false; })
+      .finally(function () { clearTimeout(timer); });
+  }
+  // addressChoice describes one address for the chooser: which network it
+  // is on, and the address itself (decoded from the dashed name).
+  function addressChoice(url) {
+    var host = new URL(url).hostname, label = host.split(".")[0];
+    var v4 = /^(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})$/.exec(label);
+    if (v4) {
+      var a = Number(v4[1]), b = Number(v4[2]), ip = v4.slice(1).join(".");
+      var lan = a === 10 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
+      var ts = a === 100 && b >= 64 && b < 128;
+      return { title: lan ? t.pick_lan : ts ? t.pick_ts : t.pick_net, sub: ip };
+    }
+    if (/^[0-9a-f-]+$/.test(label) && label.indexOf("-") >= 0 && !/^[a-z2-7]{12}$/.test(label)) {
+      return { title: t.pick_net, sub: label.replace(/--/, "::").replace(/-/g, ":") };
+    }
+    if (label === deviceIdOf(url)) return { title: t.pick_net, sub: host };
+    return { title: t.pick_other, sub: host };
+  }
+  function goSignIn(url, urls, proof, claim) {
+    var state = b64url(randomBytes(16));
+    expect(urls, state, claim);
+    // The fragment carries the proof and the state to the device; it never
+    // reaches a server.
+    location.assign(url + "q/code#p=" + proof + "&s=" + state);
+  }
+  // openDevice goes to the first of the device's addresses that answers
+  // from this browser. One address is opened straight away; when none of
+  // several answers, the user picks one. It resolves false when the user
+  // cancels (nothing was opened), true when the page is leaving.
+  async function openDevice(urls, proof, claim, progress) {
+    var url = urls[0];
+    if (urls.length > 1) {
+      if (progress) progress(t.finding);
+      url = "";
+      for (var i = 0; i < urls.length && !url; i++) if (await answers(urls[i])) url = urls[i];
+      if (!url) {
+        var n = await choose({ title: t.pick_title, text: t.pick_text, choices: urls.map(addressChoice) });
+        if (n < 0) return false;
+        url = urls[n];
+      }
+    }
+    if (progress) progress(t.opening);
+    goSignIn(url, urls, proof, claim);
+    return true;
   }
 
   // --------------------------------------------------------- devices
@@ -1060,10 +1187,13 @@
     try {
       var r = await api("GET", "/v1/codes/" + d.lookup);
       if (r.status === 200) {
-        var url = await decryptTarget(unhex(d.encKey), String(r.data.blob || ""));
+        var urls = await decryptTarget(unhex(d.encKey), String(r.data.blob || ""));
         $("wait-title").textContent = t.wait_found;
-        save(K.claim, null);
-        goSignIn(url, d.proof);
+        // The claim stays until the device's "#add=" comes back (or Start
+        // over): if this visit does not get through, the device posts the
+        // claim again and this tab tries once more.
+        stopPolling();
+        if (!(await openDevice(urls, d.proof, c.code, function (m) { $("wait-note").textContent = m; }))) startPolling();
         return;
       }
     } catch (e) { /* offline or a bad blob: keep waiting */ }
@@ -1076,6 +1206,9 @@
     pollTimer = setTimeout(poll, elapsed < 2 * 60 * 1000 ? 3000 : 5000);
   }
 
+  window.addEventListener("pageshow", function (ev) {
+    if (ev.persisted && addType && addType !== "cp0" && !pollTimer && currentClaim()) startPolling();
+  });
   onShow.add = function () {
     var c = currentClaim();
     if (c && !addType) chooseType(c.type, true);
@@ -1117,8 +1250,23 @@
     codeInput.value = raw.length > 4 ? raw.slice(0, 4) + "-" + raw.slice(4) : raw;
     if (!$("code-status").classList.contains("hidden")) say("code-status", "");
   });
+  // The device of the last code, kept in this tab's memory only, so a
+  // cancelled choice of address can be made again (the code's blob is
+  // gone from the service once read).
+  var lastTarget = null;
+  async function openTarget() {
+    $("code-pick").hidden = true;
+    var progress = function (m) { say("code-status", m); };
+    if (await openDevice(lastTarget.urls, lastTarget.proof, "", progress)) return true;
+    say("code-status", t.pick_none);
+    $("code-pick").hidden = false;
+    return false;
+  }
+  $("code-pick").addEventListener("click", function () { if (lastTarget) openTarget(); });
   $("code-form").addEventListener("submit", async function (ev) {
     ev.preventDefault();
+    lastTarget = null;
+    $("code-pick").hidden = true;
     var c = normalize(codeInput.value);
     if (!validCrockford(c, 8)) { say("code-status", t.short, true); return; }
     var button = $("code-go");
@@ -1131,10 +1279,9 @@
       try { r = await api("GET", "/v1/codes/" + d.lookup); } catch (e) { say("code-status", t.offline, true); return; }
       if (r.status === 429) { say("code-status", t.busy, true); return; }
       if (r.status !== 200) { say("code-status", t.bad, true); return; }
-      var url = await decryptTarget(d.encKey, String(r.data.blob || ""));
-      say("code-status", t.opening);
-      leaving = true;
-      goSignIn(url, d.proof);
+      var urls = await decryptTarget(d.encKey, String(r.data.blob || ""));
+      lastTarget = { urls: urls, proof: d.proof };
+      leaving = await openTarget();
     } catch (e) {
       say("code-status", t.bad, true);
     } finally {
@@ -1414,13 +1561,14 @@
       var host = new URL(d.url).host;
       var old = localDevices().filter(function (x) { return x.id === d.id; })[0];
       var changes = old && (old.token !== d.token || old.url !== cleanDevice(d).url);
-      // Consume the remembered visit either way, so it is never reused.
-      var wanted = takeExpected(d);
+      // A matching state uses up the remembered visit, so it is never reused.
+      var wanted = takeExpected(d, d.state);
       if (!wanted || changes) {
         var title = old ? fmt(t.dev_update_title, { name: old.name }) : t.dev_confirm_title;
         var yes = await ask({ title: title, text: fmt(t.dev_confirm_text, { name: d.name || d.id, host: host }), ok: old ? t.ok : t.add, cancel: t.not_now });
         if (!yes) return;
       }
+      returned(d.id, wanted);
       if (addDevice(d)) say("dev-status", fmt(t.dev_added, { name: d.name || d.id }));
       resumePendingLink();
       return;
