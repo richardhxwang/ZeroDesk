@@ -46,6 +46,10 @@ const (
 	httpsModeServer   = "server"
 	httpsModeDomain   = "domain"
 	httpsModeOff      = "off"
+	// httpsModeInvalid: settings.json exists but cannot be used. Nothing is
+	// contacted and nothing is removed until a mode is chosen again: a
+	// damaged file must not send a device that left the service back to it.
+	httpsModeInvalid = "invalid"
 
 	defaultCertServer = "https://cert.zerodesk.cc"
 	defaultDomain     = "zerodesk.cc"
@@ -64,6 +68,8 @@ type httpsSettings struct {
 	Mode   string `json:"mode"`
 	Domain string `json:"domain,omitempty"` // own domain
 	Server string `json:"server,omitempty"` // own issuing server
+
+	Problem string `json:"-"` // why the mode is httpsModeInvalid
 }
 
 // httpsIdentity is device.json: who this device is to the service (or, in
@@ -100,23 +106,37 @@ func saveJSON(path string, v any) error {
 	return writeJSONFile(path, v)
 }
 
+// loadHTTPSSettings reads settings.json. Only a device without the file
+// (a new install) gets the default mode; a file that cannot be read or
+// used gives httpsModeInvalid.
 func loadHTTPSSettings(dir string) httpsSettings {
-	var s httpsSettings
-	if !readJSON(filepath.Join(dir, "settings.json"), &s) {
-		s = httpsSettings{}
+	b, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return httpsSettings{Mode: httpsModeZeroDesk}
 	}
+	invalid := func(why string) httpsSettings {
+		return httpsSettings{Mode: httpsModeInvalid, Problem: "The secure address setting " + why + ". ZeroDesk contacts no service until a mode is chosen again."}
+	}
+	if err != nil {
+		return invalid("cannot be read (" + err.Error() + ")")
+	}
+	var s httpsSettings
+	if json.Unmarshal(b, &s) != nil {
+		return invalid("is damaged")
+	}
+	s.Problem = ""
 	switch s.Mode {
 	case httpsModeZeroDesk, httpsModeOff:
 	case httpsModeServer:
-		if s.Server == "" {
-			s.Mode = httpsModeZeroDesk
+		if _, err := validServerURL(s.Server); err != nil {
+			return invalid("has no usable issuing server")
 		}
 	case httpsModeDomain:
-		if s.Domain == "" {
-			s.Mode = httpsModeZeroDesk
+		if !validDomain(s.Domain) {
+			return invalid("has no usable domain")
 		}
 	default:
-		s.Mode = httpsModeZeroDesk
+		return invalid("names an unknown mode")
 	}
 	return s
 }
@@ -221,7 +241,7 @@ func preferredHost(rep httpsReport) string {
 func loadHTTPSView(dir string, now time.Time) httpsView {
 	set := loadHTTPSSettings(dir)
 	v := httpsView{Mode: set.Mode}
-	if set.Mode == httpsModeOff {
+	if set.Mode == httpsModeOff || set.Mode == httpsModeInvalid {
 		return v
 	}
 	var id httpsIdentity
@@ -461,6 +481,10 @@ func (m *httpsManager) step(ctx context.Context) time.Duration {
 	m.stepMu.Lock()
 	defer m.stepMu.Unlock()
 	set := m.reloadSettings()
+	if set.Mode == httpsModeInvalid {
+		m.setErr(errors.New(set.Problem))
+		return addrPollEvery
+	}
 	m.reconcile(ctx, set)
 	now := m.now()
 	if set.Mode == httpsModeOff {
@@ -827,6 +851,8 @@ func (m *httpsManager) status() httpsStatus {
 	switch {
 	case set.Mode == httpsModeOff:
 		st.State = "off"
+	case set.Mode == httpsModeInvalid:
+		st.State, st.Error = "error", set.Problem
 	case st.Ready:
 		st.State = "ready"
 	case st.Error != "":

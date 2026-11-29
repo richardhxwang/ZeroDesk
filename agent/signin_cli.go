@@ -167,7 +167,7 @@ func runSigninCodeMachine(out io.Writer, wait time.Duration, machine bool) int {
 	var v httpsView
 	for {
 		v = loadHTTPSView(dir, time.Now())
-		if v.Ready || v.Mode == httpsModeOff || !time.Now().Before(deadline) {
+		if v.Ready || v.Mode == httpsModeOff || v.Mode == httpsModeInvalid || !time.Now().Before(deadline) {
 			break
 		}
 		time.Sleep(2 * time.Second)
@@ -204,6 +204,8 @@ func runSigninCodeMachine(out io.Writer, wait time.Duration, machine bool) int {
 		} else {
 			fmt.Fprintf(os.Stderr, "zerodesk: sign-in code: %v\n", err)
 		}
+	} else if v.Mode == httpsModeInvalid {
+		fmt.Fprintln(os.Stderr, "zerodesk:", loadHTTPSSettings(dir).Problem)
 	} else if v.Mode != httpsModeOff && !v.Ready {
 		fmt.Fprintln(out, t.notReady)
 	}
