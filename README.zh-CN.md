@@ -30,13 +30,13 @@ ZeroDesk 运行在 M5Stack CardputerZero 上，也可以运行在任何一台 Li
 
 ### 一个桌面，多台设备
 
-在 **设置 → 设备** 里连接你的其他 ZeroDesk 设备，比如一台 CardputerZero 和一台 Linux 电脑。它们的窗口会和本机的窗口一起出现在你正在用的桌面上：菜单栏的 **设备** 菜单列出每台设备的访达、终端、设置和关于本机；如果是 CardputerZero，还有它的屏幕、Linux 桌面和 App Store。其他设备的窗口标题里带着设备名，程序坞里的图标带一个小屏幕角标。如果当前桌面所在的机器本身没有 CardputerZero 的屏幕，程序坞里的 Cardputer 和 App Store 图标会打开已连接的 CardputerZero 的对应窗口。
+在 **设置 → 设备** 里把你的 ZeroDesk 设备互相连接起来，比如一台 CardputerZero 和一台 Linux 电脑，就能在同一个桌面上并排使用它们。所有设备一视同仁：**设置 → 设备** 和菜单栏的 **设备** 菜单都把每台设备并列出来，带上它的窗口（访达、终端、设置、关于本机……；CardputerZero 还有它的屏幕、Linux 桌面和 App Store）。有多台设备时，每个窗口的标题都带着所属设备的名字，程序坞里的图标也带着所属设备的小图标。如果你打开的那台设备本身没有 CardputerZero 的屏幕或商店，程序坞里的 Cardputer 和 App Store 图标会打开已连接的 CardputerZero 的对应窗口。
 
 ![一个桌面上的两台设备：各自的终端和“设备”菜单](docs/media/devices.webp)
 
 ### Linux 电脑（预览版）
 
-在 Linux 电脑上，ZeroDesk 提供：访达里的本机文件、终端、电脑上已安装的桌面 App（在电脑的图形会话里打开，前提是有图形会话）、Linux 桌面窗口（需要 Wayland 会话和 wayvnc）、音乐、钢琴、语音备忘录（电脑有麦克风时），以及网络、外观、终端、已连接设备、日期与时间这些设置。CardputerZero 的屏幕、硬件窗口和 App Store 会在你连接一台 CardputerZero 后出现。
+在 Linux 电脑上，ZeroDesk 提供：访达里的本机文件、终端、电脑上已安装的桌面 App（在电脑的图形会话里打开，前提是有图形会话）、Linux 桌面窗口（需要 labwc、sway、Wayfire 这类 wlroots Wayland 会话，并装好 `wayvnc` 和 `wlr-randr`）、音乐、钢琴、语音备忘录（电脑有麦克风时），以及网络、外观、终端、已连接设备、日期与时间这些设置。CardputerZero 的屏幕、硬件窗口和 App Store 会在你连接一台 CardputerZero 后出现。
 
 ### App Store
 
@@ -128,7 +128,7 @@ Wi-Fi、网络、已连接的设备、电池、通用（已登录的浏览器、
 
 ### Linux 桌面
 
-在窗口里显示设备的图形化 Linux 桌面。在 Linux 电脑上需要 Wayland 会话和 `wayvnc`。
+在窗口里显示设备的图形化 Linux 桌面。在 Linux 电脑上需要 wlroots Wayland 会话（labwc、sway、Wayfire……），并装好 `wayvnc` 和 `wlr-randr`；暂不支持 GNOME 和 KDE Plasma 会话。
 
 ![Linux 桌面](docs/media/linux.webp)
 
@@ -149,6 +149,8 @@ Wi-Fi、网络、已连接的设备、电池、通用（已登录的浏览器、
 - 一个较新的浏览器：Chrome、Edge、Safari 或 Firefox。
 
 ## 安装
+
+### CardputerZero
 
 ZeroDesk 有两个版本，用同一份源代码构建：
 
@@ -175,6 +177,21 @@ ZeroDesk 有两个版本，用同一份源代码构建：
    ```
 
 ZeroDesk 装好后立即启动，以后设备每次开机也会自动启动。没有人连接时，它大约占用 6 MB 内存。设备启动器里的 ZeroDesk 入口会显示它是否在运行，以及要打开的地址。
+
+### Linux 电脑（预览版）
+
+在 **Releases** 页面下载对应发行版和处理器的安装包（大多数电脑选 `amd64`/`x86_64`，树莓派 4、5 和其他 ARM 板子选 `arm64`/`aarch64`），然后：
+
+| 发行版 | 命令 |
+|---|---|
+| Debian、Ubuntu、Raspberry Pi OS | `sudo apt install ./zerodesk-linux_<版本>-<修订号>_<架构>.deb` |
+| Fedora、RHEL、Rocky、Alma | `sudo dnf install ./zerodesk-linux-<版本>-<修订号>.<架构>.rpm` |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./zerodesk-linux-<版本>-<修订号>.<架构>.rpm` |
+| Arch Linux | `sudo pacman -U ./zerodesk-linux-<版本>-<修订号>-<架构>.pkg.tar.zst` |
+| Alpine | `sudo apk add --allow-untrusted ./zerodesk-linux_<版本>-r<修订号>_<架构>.apk` |
+| 其他使用 systemd 或 OpenRC 的系统 | 解压 `zerodesk-linux-<版本>-<修订号>-linux-<架构>.tar.gz`，运行 `sudo ./install.sh` |
+
+ZeroDesk 以一个普通用户账户运行，只显示这个账户能看到的内容。安装程序会选用执行 `sudo` 的那个账户（也可以在安装命令前加 `ZERODESK_USER=<用户名>` 指定），并在 8686 端口启动服务，开机后也会自动启动。已在 Debian 13、Ubuntu 22.04、Fedora、AlmaLinux 9、openSUSE Tumbleweed、Arch Linux 和 Alpine（x86-64）上测试过。
 
 ## 第一次连接
 
@@ -211,7 +228,7 @@ Linux 电脑没有自己的屏幕来确认验证码，所以不提供配对。
 
 ## 连接另一台设备
 
-1. 在要添加的那台设备上打开 **设置 → 设备**，复制 **本机访问口令**（或者在那台设备上读 `~/.config/zerodesk/token`）。
+1. 在要添加的那台设备上打开 **设置 → 设备**，复制它的 **访问口令**（或者在那台设备上读 `~/.config/zerodesk/token`）。
 2. 在你正在用的桌面上打开 **设置 → 设备**（或菜单栏的 **设备 → 连接设备…**），输入那台设备的地址（`cardputerzero.local`、IP 地址或 `名称:端口`，默认端口 8686）和口令，点 **连接**。
 3. 它的窗口就出现在 **设备** 菜单里了。在 设置 → 设备 里点一台设备会打开它的访达；用 ⋯ 按钮可以重命名或移除。
 
@@ -278,15 +295,19 @@ Linux 电脑没有自己的屏幕来确认验证码，所以不提供配对。
 
 ## 更新
 
-在 ZeroDesk 里打开 **App Store → 更新**，或者在设备上打开商店：两种方式都能像更新其他 App 一样更新 ZeroDesk。GitHub 版请下载新版 `.deb`，按同样的方法安装。你的设置、已登录的浏览器和 App 数据都会保留。
+在 CardputerZero 上，打开 ZeroDesk 的 **App Store → 更新**，或者在设备上打开商店：两种方式都能像更新其他 App 一样更新 ZeroDesk。GitHub 版和 Linux 电脑请下载新的安装包，按同样的方法安装。你的设置、已登录的浏览器、已连接的设备和 App 数据都会保留。
 
 ## 卸载
+
+CardputerZero：
 
 ```bash
 sudo apt remove zerodesk-cp0
 ```
 
-如果还想删除访问口令和 App 数据：`rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`。
+Linux 电脑：用包管理器卸载 `zerodesk-linux`（`sudo apt remove zerodesk-linux`、`sudo dnf remove zerodesk-linux`……）；用 `.tar.gz` 安装的，运行 `sudo /usr/local/lib/zerodesk/uninstall.sh`。
+
+如果还想删除访问口令、已连接的设备和 App 数据：`rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`。
 
 ## 开发者
 

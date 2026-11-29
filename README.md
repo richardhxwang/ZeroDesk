@@ -30,13 +30,13 @@ ZeroDesk runs on the M5Stack CardputerZero, or on any Linux computer (preview), 
 
 ### Several devices on one desktop
 
-Connect your other ZeroDesk devices in **Settings → Devices**, for example a CardputerZero and a Linux PC. Their windows open on the desktop you are using, next to its own: the **Devices** menu lists each device with its Finder, Terminal, Settings and About, and for a CardputerZero also its screen, Linux desktop and App Store. A window of another device has the device's name in its title, and its Dock icon carries a small screen badge. On a desktop whose own machine has no CardputerZero screen, the Cardputer and App Store icons in the Dock open those of the connected CardputerZero.
+Connect your ZeroDesk devices to each other in **Settings → Devices**, for example a CardputerZero and a Linux PC, and use them side by side in one desktop: every device is listed alike, in **Settings → Devices** and in the **Devices** menu, with its windows (Finder, Terminal, Settings, About…, and for a CardputerZero its screen, Linux desktop and App Store). With several devices, every window has its device's name in the title and its device's icon on its Dock icon. When the device whose address you opened has no CardputerZero screen or Store, the Cardputer and App Store icons in the Dock open those of a connected CardputerZero.
 
 ![Two devices on one desktop: a Terminal of each, and the Devices menu](docs/media/devices.webp)
 
 ### Linux computers (preview)
 
-On a Linux computer, ZeroDesk shows the machine's files in Finder, a Terminal, its installed desktop apps (each opens in the computer's graphical session, when there is one), the Linux desktop window (a Wayland session with wayvnc installed), Music, Piano and Voice Memos (when the computer has a microphone), and Settings for network, appearance, Terminal, connected devices and date and time. The CardputerZero's screen, hardware windows and App Store appear when you connect a CardputerZero.
+On a Linux computer, ZeroDesk shows the machine's files in Finder, a Terminal, its installed desktop apps (each opens in the computer's graphical session, when there is one), the Linux desktop window (a wlroots Wayland session such as labwc, sway or Wayfire, with `wayvnc` and `wlr-randr`), Music, Piano and Voice Memos (when the computer has a microphone), and Settings for network, appearance, Terminal, connected devices and date and time. The CardputerZero's screen, hardware windows and App Store appear when you connect a CardputerZero.
 
 ### App Store
 
@@ -128,7 +128,7 @@ The **Cardputer** window shows the device's own screen live, and you use it like
 
 ### Linux desktop
 
-The device's graphical Linux desktop in a window. On a Linux computer this needs a Wayland session and `wayvnc`.
+The device's graphical Linux desktop in a window. On a Linux computer this needs a wlroots Wayland session (labwc, sway, Wayfire…) with `wayvnc` and `wlr-randr` installed; GNOME and KDE Plasma sessions are not supported yet.
 
 ![Linux desktop](docs/media/linux.webp)
 
@@ -149,6 +149,8 @@ Apps you install on the CardputerZero (from its App Store or as `.deb` files) ap
 - A current browser: Chrome, Edge, Safari or Firefox.
 
 ## Install
+
+### CardputerZero
 
 ZeroDesk comes in two editions built from the same source:
 
@@ -175,6 +177,21 @@ ZeroDesk comes in two editions built from the same source:
    ```
 
 ZeroDesk starts right away and every time the device starts. It needs about 6 MB of memory while nobody is connected. Its entry in the device's launcher shows whether it is running and the address to open.
+
+### Linux computer (preview)
+
+Download the package for your distribution and processor (`amd64`/`x86_64` for most PCs, `arm64`/`aarch64` for a Raspberry Pi 4 or 5 and other ARM boards) from the **Releases** page, then:
+
+| Distribution | Command |
+|---|---|
+| Debian, Ubuntu, Raspberry Pi OS | `sudo apt install ./zerodesk-linux_<version>-<rev>_<arch>.deb` |
+| Fedora, RHEL, Rocky, Alma | `sudo dnf install ./zerodesk-linux-<version>-<rev>.<arch>.rpm` |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./zerodesk-linux-<version>-<rev>.<arch>.rpm` |
+| Arch Linux | `sudo pacman -U ./zerodesk-linux-<version>-<rev>-<arch>.pkg.tar.zst` |
+| Alpine | `sudo apk add --allow-untrusted ./zerodesk-linux_<version>-r<rev>_<arch>.apk` |
+| anything else with systemd or OpenRC | unpack `zerodesk-linux-<version>-<rev>-linux-<arch>.tar.gz` and run `sudo ./install.sh` |
+
+ZeroDesk runs as one regular user account and shows only what that account can see. The installer picks the account that ran `sudo` (or set `ZERODESK_USER=<name>` for the install command) and starts the service on port 8686; it starts again with the computer. Tested on Debian 13, Ubuntu 22.04, Fedora, AlmaLinux 9, openSUSE Tumbleweed, Arch Linux and Alpine (x86-64).
 
 ## First connection
 
@@ -211,7 +228,7 @@ A Linux computer has no screen of its own to confirm a code on, so it does not o
 
 ## Connect another device
 
-1. On the device you want to add, open **Settings → Devices** and copy **This device's access token** (or read `~/.config/zerodesk/token` there).
+1. On the device you want to add, open **Settings → Devices** and copy its **Access Token** (or read `~/.config/zerodesk/token` there).
 2. On the desktop you use, open **Settings → Devices** (or **Devices → Connect a Device…** in the menu bar), enter the other device's address (`cardputerzero.local`, an IP address, or `name:port`; port 8686 is assumed) and the token, and click **Connect**.
 3. Its windows are now in the **Devices** menu. Click a device in Settings → Devices to open its Finder; use the ⋯ button to rename or remove it.
 
@@ -278,15 +295,19 @@ The desktop you use reaches the other device itself, so the other device only ne
 
 ## Update
 
-Open **App Store → Updates** in ZeroDesk, or the Store on the device: both update ZeroDesk like any other app. For the GitHub edition, download the newer `.deb` and install it the same way. Your settings, connected browsers and app data are kept.
+On a CardputerZero, open **App Store → Updates** in ZeroDesk, or the Store on the device: both update ZeroDesk like any other app. For the GitHub edition, and on a Linux computer, download the newer package and install it the same way. Your settings, connected browsers, connected devices and app data are kept.
 
 ## Uninstall
+
+CardputerZero:
 
 ```bash
 sudo apt remove zerodesk-cp0
 ```
 
-To also remove the access token and app data: `rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`.
+Linux computer: remove the package `zerodesk-linux` with your package manager (`sudo apt remove zerodesk-linux`, `sudo dnf remove zerodesk-linux`, …), or run `sudo /usr/local/lib/zerodesk/uninstall.sh` after a `.tar.gz` install.
+
+To also remove the access token, connected devices and app data: `rm -rf ~/.config/zerodesk ~/.local/share/zerodesk`.
 
 ## For developers
 

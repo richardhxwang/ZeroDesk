@@ -16,6 +16,9 @@ description: |
 license: MIT
 depends:
   - libcap2-bin
+# the generic Linux package installs the same program for any computer; one per machine
+conflicts:
+  - zerodesk-linux
 contents:
   # the edition's binary, copied here by build-deb.sh
   - src: ./build/zerodesk-cp0
