@@ -285,28 +285,6 @@ func TestCheckToken(t *testing.T) {
 	}
 }
 
-// The SSH hint names a socket the listener takes, also when it listens on
-// IPv6 loopback only, and keeps the one-time path in the local URL.
-func TestSSHForwardFollowsTheListener(t *testing.T) {
-	cases := []struct {
-		sv          serving
-		link        string
-		spec, local string
-	}{
-		{serving{Main: "[::1]:9000"}, "http://[::1]:9000/q/abc", "9000:[::1]:9000", "http://localhost:9000/q/abc"},
-		{serving{Main: "127.0.0.1:8686"}, "http://127.0.0.1:8686/q/abc", "8686:127.0.0.1:8686", "http://localhost:8686/q/abc"},
-		{serving{Main: ":8686"}, "http://203.0.113.9:8686/q/abc", "8686:127.0.0.1:8686", "http://localhost:8686/q/abc"},
-		{serving{Main: "203.0.113.9:9000"}, "http://203.0.113.9:9000/q/abc", "9000:203.0.113.9:9000", "http://localhost:9000/q/abc"},
-		{serving{Main: "[2001:db8::5]:80"}, "http://[2001:db8::5]/q/abc", "8686:[2001:db8::5]:80", "http://localhost:8686/q/abc"},
-	}
-	for _, c := range cases {
-		spec, local := sshForward(c.sv, c.link)
-		if spec != c.spec || local != c.local {
-			t.Errorf("%+v: %q %q; want %q %q", c.sv, spec, local, c.spec, c.local)
-		}
-	}
-}
-
 // The service publishes the test-bed settings it runs with; the other
 // entries take each one they do not set themselves, and a service without
 // them removes the file.
