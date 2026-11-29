@@ -37,17 +37,24 @@ systemctl)
 		start) [ -z "$STUB_START_FAIL" ] || { echo "Job failed: $STUB_START_FAIL" >&2; exit 1; }
 			[ -n "$STUB_DIES" ] || echo active > "$state" ;;
 		disable) echo inactive > "$state" ;;
+		show) # MainPID: the service's process; STUB_FLAP: a new one each time
+			if [ "$(cat "$state" 2>/dev/null)" != active ]; then echo MainPID=0
+			elif [ -n "$STUB_FLAP" ]; then n=$(cat "$R/flap" 2>/dev/null || echo 100); echo $((n + 1)) > "$R/flap"; echo "MainPID=$n"
+			else echo MainPID=4242; fi ;;
 	esac; exit 0 ;;
 systemd-run) [ -z "$STUB_RUN_FAIL" ] || exit 1; exit 0 ;;
 rc-service)
 	case "$*" in
 		*status*) [ "$(cat "$state" 2>/dev/null)" = active ]; exit $? ;;
-		*start*) [ -n "$STUB_DIES" ] || echo active > "$state"; exit 0 ;;
+		*start*) [ -n "$STUB_DIES" ] || { echo active > "$state"; mkdir -p "$R/run/openrc/options/zerodesk"; echo 4242 > "$R/run/openrc/options/zerodesk/child_pid"; }; exit 0 ;;
 		*stop*) echo inactive > "$state"; exit 0 ;;
 	esac ;;
 hostname) echo testhost ;;
-pidof) [ "$(cat "$state" 2>/dev/null)" = active ] || exit 1
-	if [ -n "$STUB_FLAP" ]; then n=$(cat "$R/flap" 2>/dev/null || echo 100); echo $((n + 1)) > "$R/flap"; echo "$n"; else echo 4242; fi ;;
+pidof) echo 4242 ;; # not to be asked: any account can run a program called zerodesk
+sleep) # OpenRC's supervise-daemon respawning: a new child each second
+	if [ -n "$STUB_FLAP" ] && [ -f "$R/run/openrc/options/zerodesk/child_pid" ]; then
+		n=$(cat "$R/run/openrc/options/zerodesk/child_pid"); echo $((n + 1)) > "$R/run/openrc/options/zerodesk/child_pid"
+	fi ;;
 setsid) exit 0 ;;
 ufw) [ "$1" = status ] && { if [ -n "$STUB_UFW" ]; then echo "Status: active"; else echo "Status: inactive"; fi; }; exit 0 ;;
 firewall-cmd) [ "$1" = --state ] && { [ -n "$STUB_FIREWALLD" ] && echo running || echo "not running"; }; exit 0 ;;
@@ -164,6 +171,28 @@ newroot
 run "zd_restart_script \$R/s.sh && cat \$R/s.sh"
 check "restart script has no forced restart after its timeout" \
 	eval 'has "$R/out" "not restarting" && has "$R/out" "while busy" && hasnt "$R/out" "seq 60"'
+# the report after the restart: the service manager's PID, nothing executed
+# (pidof would find another account's "zerodesk" first here)
+for main in 777 4242; do
+	newroot
+	mkdir -p "$R/sb"
+	printf '#!/bin/sh\ntouch "$R/pwned"\n' > "$R/evil"; chmod +x "$R/evil"
+	printf '#!/bin/sh\necho "systemctl $*" >> "$R/calls"\n[ "$1" = show ] && echo MainPID=%s\nexit 0\n' "$main" > "$R/sb/systemctl"
+	printf '#!/bin/sh\necho 4242\n' > "$R/sb/pidof"
+	printf '#!/bin/sh\ncase "$1" in /proc/4242/exe) echo "$R/evil" ;; /proc/777/exe) echo /usr/bin/zerodesk ;; *) exit 1 ;; esac\n' > "$R/sb/readlink"
+	printf '#!/bin/sh\nexit 1\n' > "$R/sb/pgrep"
+	printf '#!/bin/sh\nexit 0\n' > "$R/sb/sleep"
+	chmod +x "$R"/sb/*
+	( . "$hooks"; zd_restart_script "$R/s.sh" )
+	PATH=$R/sb:$PATH sh "$R/s.sh" systemd /usr/bin/zerodesk > "$R/out" 2>&1
+	if [ "$main" = 777 ]; then
+		check "restart report: the service's own process (MainPID), runs the installed binary; nothing executed" \
+			eval '[ ! -e "$R/pwned" ] && has "$R/out" "running /usr/bin/zerodesk" && has "$R/calls" "show -p MainPID"'
+	else
+		check "restart report: the service runs another binary: said so, that binary not executed" \
+			eval '[ ! -e "$R/pwned" ] && has "$R/out" "runs $R/evil, not /usr/bin/zerodesk"'
+	fi
+done
 
 # --- 16: offline (chroot, image build) installs
 newroot
@@ -348,7 +377,7 @@ if [ "$(id -u)" = 0 ] && [ -d /proc/self/fd ] && [ -d /var/lib/dpkg ]; then
 	sh -c 'exec 9</var/lib/dpkg/lock; sleep 5' &
 	holder=$!
 	t0=$(date +%s)
-	PATH=$R/bin:$PATH sh "$R/s.sh" systemd >/dev/null 2>&1
+	PATH=$R/bin:$PATH sh "$R/s.sh" systemd /usr/bin/zerodesk >/dev/null 2>&1
 	wait "$holder" 2>/dev/null
 	t=$(awk '/try-restart/ { print $1; exit }' "$R/calls")
 	if [ -n "$t" ] && [ $((t - t0)) -ge 4 ] && [ ! -e "$R/s.sh" ]; then ok "restart script waited $((t - t0))s for the dpkg lock, then restarted"

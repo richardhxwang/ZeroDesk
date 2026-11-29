@@ -183,15 +183,42 @@ zd_disable() {
 	return 0
 }
 
-# zd_restart_script <file> <init>: waits until no package transaction is
-# running, then restarts ZeroDesk if it is running. It never restarts during
-# a transaction: after 6 hours of waiting it gives up and only logs.
+# zd_service_pid <init>: the PID of the service's main process as the
+# service manager knows it (empty when it is not running). Never by process
+# name: any account can run a program called zerodesk.
+zd_service_pid() {
+	p=""
+	if [ "$1" = openrc ]; then
+		# supervise-daemon records its child; else the process running ZD_BIN
+		f=$ZD_ROOT/run/openrc/options/zerodesk/child_pid
+		if [ -f "$f" ]; then
+			p=$(cat "$f" 2>/dev/null)
+		else
+			for d in "$ZD_ROOT"/proc/[0-9]*; do
+				case "$(readlink "$d/exe" 2>/dev/null)" in
+					"$ZD_BIN"|"$ZD_BIN (deleted)") p=${d##*/}; break ;;
+				esac
+			done
+		fi
+	else
+		p=$(systemctl show -p MainPID "$ZD_UNIT" 2>/dev/null | sed -n 's/^MainPID=//p')
+	fi
+	case "$p" in ''|0|*[!0-9]*) p="" ;; esac
+	echo "$p"
+}
+
+# zd_restart_script <file>: the script that waits until no package
+# transaction is running, then restarts ZeroDesk if it is running; run as
+# `sh <file> <init> <binary>`. It never restarts during a transaction: after
+# 6 hours of waiting it gives up and only logs. Afterwards it only reports
+# whether the service's process (from the service manager) runs <binary>;
+# it executes nothing it finds.
 zd_restart_script() {
 	cat > "$1" <<'ZDEOF' || return 1
 #!/bin/sh
 # Written by the zerodesk-linux package to restart ZeroDesk after an upgrade,
 # once the package transaction is over; removes itself.
-init=$1
+init=$1 bin=$2
 # A transaction holds one of these open (dpkg, rpm and apk lock with fcntl on
 # a file that stays; pacman's lock is the file itself).
 busy() {
@@ -230,9 +257,20 @@ else
 	systemctl try-restart zerodesk.service || say "restart after the upgrade failed; see: systemctl status zerodesk"
 fi
 sleep 2
-pid=$(pidof zerodesk 2>/dev/null | cut -d' ' -f1)
-exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
-[ -n "$exe" ] && say "restarted after the upgrade; running $exe ($("$exe" -version 2>/dev/null))"
+# the service's own process, from the service manager, not by name
+if [ "$init" = openrc ]; then
+	pid=$(cat /run/openrc/options/zerodesk/child_pid 2>/dev/null)
+else
+	pid=$(systemctl show -p MainPID zerodesk.service 2>/dev/null | sed -n 's/^MainPID=//p')
+fi
+case "$pid" in ''|0|*[!0-9]*) pid="" ;; esac
+exe=""
+[ -n "$pid" ] && exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
+if [ -n "$exe" ] && [ "$exe" = "$bin" ]; then
+	say "restarted after the upgrade; running $bin"
+elif [ -n "$exe" ]; then
+	say "restarted after the upgrade, but the service runs $exe, not $bin"
+fi
 rm -f "$0"
 ZDEOF
 }
@@ -251,11 +289,11 @@ zd_deferred_restart() {
 	fi
 	if [ "$init" = openrc ]; then
 		if command -v setsid >/dev/null 2>&1; then
-			setsid /bin/sh "$f" openrc </dev/null >/dev/null 2>&1 &
+			setsid /bin/sh "$f" openrc "$ZD_BIN" </dev/null >/dev/null 2>&1 &
 			return 0
 		fi
 	elif command -v systemd-run >/dev/null 2>&1 && \
-		systemd-run --quiet --collect --no-block --unit="zerodesk-restart-$$" /bin/sh "$f" systemd 2>/dev/null; then
+		systemd-run --quiet --collect --no-block --unit="zerodesk-restart-$$" /bin/sh "$f" systemd "$ZD_BIN" 2>/dev/null; then
 		# a service of its own, not a timer (timers fire up to a minute late);
 		# the steps are in a file: older systemd-run (v252, EL9) mangles a
 		# command line with ';' or '$' in it
@@ -320,7 +358,7 @@ zd_check_running() {
 		else
 			[ "$(systemctl is-active "$ZD_UNIT" 2>/dev/null)" = active ] || { prev=""; continue; }
 		fi
-		pid=$(pidof zerodesk 2>/dev/null | cut -d' ' -f1)
+		pid=$(zd_service_pid "$1")
 		if [ -z "$pid" ] || [ "$pid" != "$prev" ]; then prev=$pid; continue; fi
 		exe=$(readlink "$ZD_ROOT/proc/$pid/exe" 2>/dev/null)
 		[ -n "$exe" ] && [ "$exe" != "$ZD_BIN" ] && zd_log "warning: the running process is $exe, not $ZD_BIN"
