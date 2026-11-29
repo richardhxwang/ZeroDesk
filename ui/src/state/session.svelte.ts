@@ -34,8 +34,57 @@ export const session = $state({
 
 let timer: ReturnType<typeof setInterval> | undefined;
 
-/** Settled once a browser signed in over HTTP has stayed on this address (the tour waits for it). */
-export let https_move: Promise<void> = Promise.resolve();
+/** How the move to the HTTPS name ended (https.svelte.ts): pending while it
+ *  is still to be decided, then 'stay' or 'moving'. The tour waits for it. */
+export let https_move: Promise<'stay' | 'moving'> = Promise.resolve('stay');
+
+/** The tour's "seen" mark (Tour.svelte). localStorage is kept per origin,
+ *  so a hand-off between the plain and the secure address carries the mark
+ *  along in the URL fragment (a browser keeps it through the /q/ redirect):
+ *  a tour finished on one address does not show again on the other. */
+export const TOUR_SEEN_KEY = 'zerodesk:tour:v1';
+const TOUR_CARRIED = '#zd-tour-seen';
+
+/** The tour ended here just now (its mark may not be stored yet). */
+let tour_finished = false;
+let tour_over: (() => void) | null = null;
+let tour_wait: Promise<void> = Promise.resolve();
+
+/** The tour says when it runs (Tour.svelte); seen: it ended and counts as seen. */
+export function tour_running(on: boolean, seen = false) {
+	if (on && !tour_over) {
+		tour_wait = new Promise((r) => (tour_over = r));
+	} else if (!on) {
+		if (seen) tour_finished = true;
+		tour_over?.();
+		tour_over = null;
+	}
+}
+
+/** Settles when no tour is running: the move to the HTTPS name does not
+ *  replace the page in the middle of one (https.svelte.ts). */
+export const tour_ended = (): Promise<void> => tour_wait;
+
+/** url, with the tour's mark when it was finished or skipped here. */
+export function with_tour_state(url: string): string {
+	let seen = tour_finished;
+	try {
+		seen ||= JSON.parse(localStorage.getItem(TOUR_SEEN_KEY) ?? 'false') === true;
+	} catch {
+		/* no storage: nothing to carry */
+	}
+	return seen && !url.includes('#') ? url + TOUR_CARRIED : url;
+}
+
+// arrived with the mark: keep it here, before the tour reads it
+if (location.hash === TOUR_CARRIED) {
+	try {
+		localStorage.setItem(TOUR_SEEN_KEY, 'true');
+	} catch {
+		/* no storage: the tour may show once more */
+	}
+	history.replaceState(history.state, '', location.pathname + location.search);
+}
 
 async function refresh_sys() {
 	try {

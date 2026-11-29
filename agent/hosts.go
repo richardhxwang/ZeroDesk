@@ -290,10 +290,10 @@ func (s *server) guard(next http.Handler) http.Handler {
 		}
 		if !s.hosts.allowed(hostOnly(r.Host)) {
 			log.Printf("guard: refused Host %q from %s", r.Host, clientIP(r))
-			if strings.EqualFold(strings.TrimSuffix(hostOnly(r.Host), "."), lanNameHost) {
+			if shared := strings.TrimSuffix(strings.ToLower(hostOnly(r.Host)), "."); isSharedName(shared) {
 				// The browser still has this device's address for the shared
 				// name, which another device holds now (or nobody does).
-				http.Error(w, lanNameHost+" leads to another ZeroDesk now. This device is at http://"+s.hosts.name+".local"+portOf(r.Host)+"/", http.StatusMisdirectedRequest)
+				http.Error(w, shared+" leads to another ZeroDesk now. This device is at http://"+s.hosts.name+".local"+portOf(r.Host)+"/", http.StatusMisdirectedRequest)
 				return
 			}
 			http.Error(w, "ZeroDesk does not answer to this name. Add it in Settings › General › Names.", http.StatusMisdirectedRequest)

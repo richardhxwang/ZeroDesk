@@ -433,3 +433,63 @@ func TestCapabilitiesReportSharedName(t *testing.T) {
 		t.Fatalf("serving.Shared: %q", got)
 	}
 }
+
+// A shared name set with -lan-name gets the rules of zerodesk.local: no
+// session is accepted or started there, for pages and API calls alike, held
+// or not; zerodesk.local stays a shared name too.
+func TestCustomSharedNameCarriesNoSession(t *testing.T) {
+	if got := sharedLANName(" Desk.Local. ", "cardputerzero"); got != "desk.local" {
+		t.Fatalf("normalised name %q", got)
+	}
+	if sharedLANName("cardputerzero.local", "cardputerzero") != "" || sharedLANName("desk.lan", "x") != "" || sharedLANName("", "x") != "" {
+		t.Fatal("own, non-.local or empty name taken as shared")
+	}
+	lanName.mu.Lock()
+	lanName.shared = "desk.local"
+	lanName.mu.Unlock()
+	t.Cleanup(func() { lanName.mu.Lock(); lanName.shared = ""; lanName.mu.Unlock() })
+	s := newTestServer(t)
+	tok, _, err := s.sessions.create(nil, "pair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.guard(s.auth(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	call := func(method, path, host string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r.Host = host
+		r.Header.Set("Origin", "http://"+host)
+		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: tok})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	// not held: refused with this device's own address, like zerodesk.local
+	if w := call("GET", "/", "desk.local:8686"); w.Code != http.StatusMisdirectedRequest || !strings.Contains(w.Body.String(), "desk.local leads to another ZeroDesk") {
+		t.Fatalf("unheld custom name: %d %q", w.Code, w.Body.String())
+	}
+	lanName.set("desk.local", netip.MustParseAddr("192.0.2.10"))
+	t.Cleanup(func() { lanName.set("", netip.Addr{}) })
+	if c := call("GET", "/api/session", "127.0.0.1:8686").Code; c != 200 {
+		t.Fatalf("own address: %d", c)
+	}
+	for _, host := range []string{"desk.local:8686", "DESK.local.:8686", "zerodesk.local:8686"} {
+		for _, m := range []string{"GET", "POST"} {
+			if c := call(m, "/api/session", host).Code; c == 200 { // 401, or 421 where not held
+				t.Fatalf("%s session accepted at %s: %d", m, host, c)
+			}
+		}
+	}
+	// a page there goes on to the device's own address and drops the cookie
+	if w := call("GET", "/", "desk.local:8686"); w.Code != http.StatusTemporaryRedirect || !strings.Contains(w.Header().Get("Set-Cookie"), sessionCookie+"=;") {
+		t.Fatalf("page at the custom name: %d %q", w.Code, w.Header().Get("Set-Cookie"))
+	}
+	// no session is started there
+	for _, host := range []string{"desk.local:8686", "zerodesk.local"} {
+		r := httptest.NewRequest("POST", "/api/login", nil)
+		r.Host = host
+		w := httptest.NewRecorder()
+		if _, err := s.issueSession(w, r, "token", "", nil); !errors.Is(err, errSharedName) || w.Header().Get("Set-Cookie") != "" {
+			t.Fatalf("signed in at %s: %v %q", host, err, w.Header().Get("Set-Cookie"))
+		}
+	}
+}

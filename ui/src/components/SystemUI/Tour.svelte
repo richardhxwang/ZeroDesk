@@ -1,8 +1,10 @@
 <script module lang="ts">
 	import { persisted } from '🍎/state/persisted.svelte.ts';
+	import { TOUR_SEEN_KEY } from '🍎/state/session.svelte.ts';
 
-	/** The tour was finished or skipped in this browser (per device address, as localStorage is). */
-	const seen = persisted('zerodesk:tour:v1', false as boolean);
+	/** The tour was finished or skipped in this browser (per device address, as
+	 *  localStorage is; a hand-off to the device's other address carries it). */
+	const seen = persisted(TOUR_SEEN_KEY, false as boolean);
 </script>
 
 <script lang="ts">
@@ -21,23 +23,38 @@
 	import { menubar_state } from '🍎/state/menubar.svelte.ts';
 	import { power } from '🍎/state/power.svelte.ts';
 	import { preferences } from '🍎/state/preferences.svelte.ts';
-	import { https_move } from '🍎/state/session.svelte.ts';
+	import { https_move, tour_running } from '🍎/state/session.svelte.ts';
 
 	/** Wait this long after the desktop settles, so windows opened at sign-in are in place. */
 	const SETTLE_MS = 1200;
 	/** Start without the device list if it has not come by then. */
 	const DEVICES_WAIT_MS = 6000;
+	/** Start even if the move to the HTTPS name is still pending by then (a
+	 *  certificate that is slow to come): the move then waits for the tour. */
+	const MOVE_WAIT_MS = 150_000;
 	// a sheet, alert or panel of the desktop or of a window (never the tour's own popover)
 	const MODAL = '[role="dialog"]:not(.driver-popover), [role="alertdialog"], dialog[open]';
 
 	let tour: Driver | null = null;
 	/** unmounting (the phone layout took over): ending the tour then does not count as seen */
 	let leaving = false;
-	let staying = $state(false); // a browser signed in over HTTP stays on this address
+	// a browser signed in over HTTP stays on this address: decided once the
+	// move to the HTTPS name is no longer pending, so the tour is not cut off
+	// by it (the page moving on starts it at the new address, or carries a
+	// tour finished here along). A move that takes longer waits for the tour.
+	let staying = $state(false);
 	let devices_waited = $state(false);
 	let retry = $state(0);
 
-	https_move.catch(() => {}).finally(() => (staying = true));
+	let moved = false;
+	https_move.then(
+		(how) => {
+			moved = how === 'moving';
+			staying = !moved;
+		},
+		() => (staying = true),
+	);
+	const move_timer = setTimeout(() => (staying = !moved), MOVE_WAIT_MS);
 	const devices_timer = setTimeout(() => (devices_waited = true), DEVICES_WAIT_MS);
 
 	const blocked = $derived(
@@ -66,6 +83,7 @@
 		return () => {
 			window.removeEventListener('zerodesk-tour', replay);
 			clearTimeout(devices_timer);
+			clearTimeout(move_timer);
 			leaving = true;
 			tour?.destroy();
 		};
@@ -149,8 +167,10 @@
 			onDestroyed: () => {
 				tour = null;
 				if (!leaving) seen.value = true;
+				tour_running(false, !leaving);
 			},
 		});
+		tour_running(true);
 		tour.drive();
 	}
 </script>

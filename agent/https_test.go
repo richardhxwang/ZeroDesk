@@ -445,24 +445,138 @@ func TestHandoffKeyOnlyOnItsSecureAddress(t *testing.T) {
 	if !try("192-168-1-23.ABCDEFGHIJKL.zerodesk.cc:8686", true) {
 		t.Fatal("hand-off refused on its own address (any case)")
 	}
-	n := len(s.sessions.list())
-	// the new session does not end with the HTTP one
-	s.sessions.revoke(rec.ID)
-	if len(s.sessions.list()) != n-1 {
-		t.Fatal("the HTTPS session was signed out with the HTTP one")
+	if len(s.sessions.list()) != 2 {
+		t.Fatalf("sessions after the hand-off: %d", len(s.sessions.list()))
+	}
+	// the new session is signed out with the HTTP one
+	if ok, err := s.sessions.revoke(rec.ID); !ok || err != nil {
+		t.Fatalf("revoke: %v %v", ok, err)
+	}
+	if n := len(s.sessions.list()); n != 0 {
+		t.Fatalf("the HTTPS session outlived the HTTP one it came from: %d left", n)
 	}
 }
 
-// createAfter checks the prior session in the same step as the creation.
-func TestCreateAfterNeedsThePriorSession(t *testing.T) {
+// createHandoff checks the prior session in the same step as the creation.
+func TestCreateHandoffNeedsThePriorSession(t *testing.T) {
 	s := newTestServer(t)
 	_, rec, _ := s.sessions.create(nil, "token")
 	s.sessions.revoke(rec.ID)
-	if _, _, err := s.sessions.createAfter(nil, "handoff", rec.ID); !errors.Is(err, errNoParent) {
+	if _, _, err := s.sessions.createHandoff(nil, rec.ID); !errors.Is(err, errNoParent) {
 		t.Fatalf("created after a signed-out session: %v", err)
 	}
-	if _, _, err := s.sessions.createAfter(nil, "handoff", ""); err == nil {
+	if _, _, err := s.sessions.createHandoff(nil, ""); err == nil {
 		t.Fatal("created without a prior session")
+	}
+}
+
+// A hand-off session ends when the session it came from is signed out
+// (directly or with its own parent), not when that one lapses unused; the
+// browser's own sign-out ends both origins; Sign Out All from the moved
+// browser keeps it.
+func TestHandoffSessionEndsWithItsOrigin(t *testing.T) {
+	s := newTestServer(t)
+	t.Setenv("HOME", t.TempDir()) // Sign Out All replaces the access token there
+	os.MkdirAll(configDir(), 0o700)
+	now := time.Now()
+	s.sessions.now = func() time.Time { return now }
+	alive := func(tok string) bool { _, ok, _ := s.sessions.lookup(tok); return ok }
+
+	// signed out in Settings: the HTTPS session goes with the HTTP one,
+	// and so does a move back to HTTP made from the HTTPS one
+	_, plain, _ := s.sessions.create(nil, "pair")
+	secTok, sec, err := s.sessions.createHandoff(nil, plain.ID)
+	if err != nil || sec.ParentID != plain.ID || sec.Method != handoffMethod {
+		t.Fatalf("hand-off: %v %+v", err, sec)
+	}
+	backTok, _, err := s.sessions.createHandoff(nil, sec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.sessions.revoke(plain.ID); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if alive(secTok) || alive(backTok) {
+		t.Fatal("a hand-off outlived the session it came from")
+	}
+
+	// the parent lapses unused (the browser moved on): the hand-off lives on
+	_, plain, _ = s.sessions.create(nil, "pair")
+	now = now.Add(sessionTTL / 2)
+	secTok, _, _ = s.sessions.createHandoff(nil, plain.ID)
+	now = now.Add(sessionTTL/2 + time.Minute) // plain expired; the hand-off is in use
+	if !alive(secTok) {
+		t.Fatal("hand-off not alive before the sweep")
+	}
+	s.sessions.sweepExpired()
+	if !alive(secTok) {
+		t.Fatal("the hand-off lapsed with the unused session it came from")
+	}
+	// a Zagent session still ends with its parent however that ends
+	_, zp, _ := s.sessions.create(nil, "pair")
+	zTok, _, _ := s.sessions.createWith(nil, "zagent", zp.ID)
+	now = now.Add(sessionTTL + time.Minute)
+	s.sessions.sweepExpired()
+	if alive(zTok) {
+		t.Fatal("Zagent session outlived its expired parent")
+	}
+
+	// the browser signs itself out at the secure address: its plain
+	// session (the same browser) is signed out too
+	plainTok, plain, _ := s.sessions.create(nil, "pair")
+	secTok, sec, _ = s.sessions.createHandoff(nil, plain.ID)
+	_, other, _ := s.sessions.create(nil, "pair")
+	if err := s.sessions.revokeToken(secTok); err != nil {
+		t.Fatal(err)
+	}
+	if alive(secTok) || alive(plainTok) {
+		t.Fatal("sign-out at the secure address left the plain session signed in")
+	}
+	if !s.sessions.has(other.ID) {
+		t.Fatal("sign-out ended another browser")
+	}
+
+	// Sign Out All from the moved browser keeps it (and its own hand-offs)
+	_, plain, _ = s.sessions.create(nil, "pair")
+	secTok, sec, _ = s.sessions.createHandoff(nil, plain.ID)
+	zTok, _, _ = s.sessions.createWith(nil, "zagent", sec.ID)
+	r := httptest.NewRequest("POST", "/api/sessions/reset", nil)
+	r = r.WithContext(withSession(r.Context(), sec))
+	w := httptest.NewRecorder()
+	s.handleSessionsReset(w, r)
+	if w.Code != 200 {
+		t.Fatalf("reset: %d %s", w.Code, w.Body.String())
+	}
+	if !alive(secTok) || !alive(zTok) {
+		t.Fatal("Sign Out All signed out the browser that asked")
+	}
+	if s.sessions.has(plain.ID) || s.sessions.has(other.ID) || len(s.sessions.list()) != 2 {
+		t.Fatalf("Sign Out All left others: %+v", s.sessions.list())
+	}
+}
+
+// The /q/ path of a hand-off key signs the new session in tied to the old.
+func TestHandoffSignInIsTiedToItsOrigin(t *testing.T) {
+	s := newTestServer(t)
+	_, rec, _ := s.sessions.create(nil, "token")
+	const target = "192-168-1-23.abcdefghijkl.zerodesk.cc:8686"
+	k := s.handoffs.mint(rec.ID, "https", target, time.Now())
+	r := httptest.NewRequest("GET", "/q/"+k, nil)
+	r.Host = target
+	r.TLS = &tls.ConnectionState{}
+	w := httptest.NewRecorder()
+	if !s.signInWithHandoff(w, r, k) {
+		t.Fatal("hand-off refused")
+	}
+	var tok string
+	for _, c := range w.Result().Cookies() {
+		if c.Name == sessionCookie {
+			tok = c.Value
+		}
+	}
+	got, ok, _ := s.sessions.lookup(tok)
+	if !ok || got.ParentID != rec.ID {
+		t.Fatalf("hand-off session not tied to its origin: %+v", got)
 	}
 }
 
