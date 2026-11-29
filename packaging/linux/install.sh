@@ -75,11 +75,12 @@ while [ $# -gt 0 ]; do
 	case "$a" in
 		--*=*) k=${a%%=*}; v=${a#*=} ;;
 		--yes|-y|--no-firewall|--help|-h) k=$a; v="" ;;
-		--*)
+		--claim|--tailscale-authkey|--cloudflare-tunnel-token|--https|--domain|--cloudflare-dns-token|--cert-server|--user|--options-file)
 			k=$a
 			[ $# -gt 0 ] || die 2 bad_flags "$k needs a value"
 			v=$1; shift ;;
-		*) k=--user; v=$a ;;
+		-*) die 2 bad_flags "unknown option $a" ;;
+		*) k=--user; v=$a ;; # sudo ./install.sh [options] [user]
 	esac
 	case "$k" in
 		--claim) setopt claim "$v" ;;
@@ -93,7 +94,16 @@ while [ $# -gt 0 ]; do
 		--options-file) opts=$v ;; # from the piped bootstrap below (or zerodesk-firstboot.sh)
 		--no-firewall) nofw=1 ;;
 		--yes|-y) ;;
-		--help|-h) sed -n '2,45p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+		--help|-h)
+			if [ -f "$0" ]; then
+				sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'
+			else # piped: $0 is the shell, so the header above cannot be read
+				echo "Options: --https zerodesk|off|domain|server  --domain <zone>  --cloudflare-dns-token <token>"
+				echo "         --cert-server <https url>  --claim <code>  --tailscale-authkey <key>"
+				echo "         --cloudflare-tunnel-token <token>  --user <account>  --no-firewall  --yes"
+				echo "Details: https://zerodesk.cc/install/agent.md"
+			fi
+			exit 0 ;;
 		*) die 2 bad_flags "unknown option $k" ;;
 	esac
 done

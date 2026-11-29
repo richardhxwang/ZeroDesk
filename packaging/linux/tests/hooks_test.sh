@@ -304,6 +304,15 @@ check "install.sh: a flag without its value: exit 2, bad_flags, never prompts" e
 newroot
 ( cd "$R" && sh "$inst" --bogus=$SECRET_TS </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
 check "install.sh: unknown flag: exit 2, the value not shown" eval 'grep -q "^rc=2$" "$R/rc" && lines_are error "" "" unknown bad_flags && hasnt "$R/out" "$SECRET_TS"'
+newroot
+( cd "$R" && sh "$inst" --bogus </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "install.sh: unknown flag without a value: called unknown" eval 'grep -q "^rc=2$" "$R/rc" && lines_are error "" "" unknown bad_flags && has "$R/out" "unknown option --bogus"'
+newroot
+( cd "$R" && sh "$inst" -x </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "install.sh: a dash word is not taken as the account" eval 'grep -q "^rc=2$" "$R/rc" && lines_are error "" "" unknown bad_flags && has "$R/out" "unknown option -x"'
+newroot
+( cd "$R" && sh -s -- --help < "$inst" ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"
+check "install.sh piped: --help prints the options" eval 'grep -q "^rc=0$" "$R/rc" && has "$R/out" "--tailscale-authkey"'
 if [ "$(id -u)" != 0 ]; then
 	newroot
 	( cd "$R" && sh "$inst" --claim "$SECRET_CLAIM" </dev/null ) > "$R/out" 2>&1; echo "rc=$?" > "$R/rc"

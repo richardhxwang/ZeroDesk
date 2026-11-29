@@ -165,7 +165,7 @@ zd_set_user_help() {
 		zd_log "  [Service]  User=<user>  Group=<group>  Environment=HOME=<home>"
 		zd_log "then: systemctl daemon-reload && systemctl enable --now zerodesk"
 	fi
-	zd_log "(or reinstall with ZERODESK_USER=<user> in the environment)"
+	zd_log "(or install again with --user <user>; for a package: sudo ZERODESK_USER=<user> <package manager> install …)"
 }
 
 # zd_disable: leave the service off (an explicit account that cannot be used)
@@ -607,7 +607,7 @@ zd_setup() {
 	if [ -n "${ZERODESK_USER:-}" ]; then
 		why=$(zd_user_problem "$ZERODESK_USER")
 		if [ -n "$why" ]; then
-			zd_log "ERROR: ZERODESK_USER=$ZERODESK_USER cannot be used: $why."
+			zd_log "ERROR: the account '$ZERODESK_USER' cannot be used: $why."
 			zd_log "ZeroDesk is not configured and its service is left disabled; no other account is used instead."
 			zd_disable
 			zd_set_user_help
