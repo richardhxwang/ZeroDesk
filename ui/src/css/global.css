@@ -33,6 +33,16 @@ body {
 	box-sizing: border-box;
 }
 
+/* no character or two left alone on the last line of a paragraph (CJK
+   included); short centred texts use text-wrap: balance where they are */
+p,
+li,
+dd,
+figcaption,
+small {
+	text-wrap: pretty;
+}
+
 *:focus {
 	outline: none;
 }

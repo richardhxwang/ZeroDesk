@@ -325,7 +325,9 @@ export const zh: Record<MsgKey, string> = {
 
 	'login.title': '连接到 CardputerZero',
 	'login.title_linux': '登录 ZeroDesk',
-	'login.token_where_linux': '访问口令保存在本设备上运行 ZeroDesk 的账户主目录中，路径为 ~/.config/zerodesk/token。在本设备的终端中执行 cat ~/.config/zerodesk/token 即可查看。',
+	'login.token_where_linux': '访问口令保存在本设备上运行 ZeroDesk 的账户主目录中。在本设备的终端中执行以下命令即可查看：',
+	'login.copy': '复制',
+	'login.copied': '已复制',
 	'login.press_ok': '请在 Zero 的键盘上输入以上数字，然后按 OK',
 	'login.check_ok': '请核对 Zero 屏幕上的数字，一致后按 OK',
 	'login.upgraded_title': '请重新连接本设备',

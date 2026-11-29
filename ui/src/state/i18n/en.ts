@@ -323,7 +323,9 @@ export const en = {
 
 	'login.title': 'Connect to CardputerZero',
 	'login.title_linux': 'Sign in to ZeroDesk',
-	'login.token_where_linux': 'The access token is stored on this device in ~/.config/zerodesk/token, in the home folder of the account ZeroDesk runs as. To show it, run cat ~/.config/zerodesk/token in a terminal on this device.',
+	'login.token_where_linux': 'The access token is stored in the home folder of the account ZeroDesk runs as. To show it, run this in a terminal on this device:',
+	'login.copy': 'Copy',
+	'login.copied': 'Copied',
 	'login.press_ok': 'Type this code on your Zero, then press OK',
 	'login.check_ok': 'Check that your Zero shows the same code, then press OK',
 	'login.upgraded_title': 'Connect this device again',

@@ -2,6 +2,7 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import AppIcon from '🍎/components/SVG/AppIcon.svelte';
 	import { devpath } from '🍎/lib/base.ts';
+	import { copy_text } from '🍎/lib/clipboard.ts';
 	import { t } from '🍎/state/i18n.svelte.ts';
 	import { LANGS, preferences, type Lang } from '🍎/state/preferences.svelte.ts';
 	import { check_session, login, pair_cancel, pair_start, pair_status, session } from '🍎/state/session.svelte.ts';
@@ -23,6 +24,17 @@
 	let alive = true;
 
 	let token = $state('');
+	const TOKEN_CMD = 'cat ~/.config/zerodesk/token';
+	let cmd_copied = $state(false);
+	async function copy_cmd() {
+		try {
+			await copy_text(TOKEN_CMD);
+			cmd_copied = true;
+			setTimeout(() => (cmd_copied = false), 1600);
+		} catch (err) {
+			error = (err as Error).message;
+		}
+	}
 	let busy = $state(false);
 	let error = $state('');
 	let shake = $state(false);
@@ -242,6 +254,10 @@
 					<button class="link" onclick={to_pair}>{t('login.use_pair')}</button>
 				{:else if generic}
 					<p class="hint">{t('login.token_where_linux')}</p>
+					<div class="cmd">
+						<code>{TOKEN_CMD}</code>
+						<button type="button" class="copy" onclick={copy_cmd}>{cmd_copied ? t('login.copied') : t('login.copy')}</button>
+					</div>
 				{/if}
 			</div>
 		{/if}
@@ -254,7 +270,44 @@
 		font-size: 12px;
 		line-height: 1.45;
 		text-align: center;
+		text-wrap: balance;
 		color: var(--zd-text-secondary);
+	}
+
+	/* the command on its own line: selectable (the desktop turns selection
+	   off) and with its own copy button */
+	.cmd {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		max-width: 100%;
+		margin-top: 10px;
+		padding: 6px 6px 6px 14px;
+		border-radius: 10px;
+		background: var(--zd-hover);
+
+		code {
+			min-width: 0;
+			font: inherit;
+			font-size: 12px;
+			color: var(--zd-text);
+			overflow-wrap: anywhere;
+			user-select: all;
+			-webkit-user-select: all;
+		}
+
+		.copy {
+			flex: none;
+			height: 26px;
+			padding: 0 12px;
+			border: 0;
+			border-radius: 8px;
+			background: var(--zd-window-bg);
+			font: inherit;
+			font-size: 12px;
+			font-weight: 500;
+			color: var(--zd-text);
+		}
 	}
 
 	.screen {

@@ -21,6 +21,7 @@
 	} from '🍎/state/devices.svelte.ts';
 	import { t, type MsgKey } from '🍎/state/i18n.svelte.ts';
 	import type { ApiError } from '🍎/lib/api.ts';
+	import { copy_text } from '🍎/lib/clipboard.ts';
 	import FoundDevices from './FoundDevices.svelte';
 
 	// Settings › Devices: every device on this desktop, alike — the one that
@@ -153,26 +154,6 @@
 		} catch (err) {
 			error = (err as Error).message;
 		}
-	}
-
-	// navigator.clipboard exists only on secure pages; ZeroDesk on a local network is plain HTTP
-	async function copy_text(text: string) {
-		if (navigator.clipboard?.writeText) {
-			try {
-				return await navigator.clipboard.writeText(text);
-			} catch {
-				/* fall back below */
-			}
-		}
-		const area = document.createElement('textarea');
-		area.value = text;
-		area.setAttribute('readonly', '');
-		area.style.cssText = 'position:fixed;left:-9999px;top:0';
-		document.body.append(area);
-		area.select();
-		const ok = document.execCommand('copy');
-		area.remove();
-		if (!ok) throw new Error(t('devices.copy_failed'));
 	}
 
 	async function copy_own() {
