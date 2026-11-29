@@ -26,7 +26,13 @@ Up to 0.4, every browser signed in with the same device access token, kept in a 
 
 Open ZeroDesk and connect again: type the code shown in the browser on the CardputerZero, then press OK. Or use the access token. Scripts that send the access token in the `X-ZeroDesk-Token` header keep working.
 
-Since 0.5, a device can have an HTTPS address that browsers trust, also on a local network: by default a name under zerodesk.cc, or under your own domain, or from your own issuing server (Settings › General › Secure Address; see [the README](../../README.md#install) and [docs/PRIVACY.md](../PRIVACY.md)). Port 8686 then answers both HTTPS and HTTP. A browser signed in over HTTP moves to the HTTPS address with a one-time key once that address answers; if it does not (some routers block public names that point to local addresses), the page stays on HTTP. With **Off**, connections are plain HTTP: use ZeroDesk only on networks you trust.
+Since 0.5, a device can have an HTTPS address that browsers trust, also on a local network: by default a name under zerodesk.cc, or under your own domain, or from your own issuing server (Settings › General › Secure Address; see [the README](../../README.md#install) and [docs/PRIVACY.md](../PRIVACY.md)). Three things are separate here:
+
+- **What the device serves.** Once the device has its certificate, port 8686 answers both HTTPS and HTTP. With **Off** it has no certificate and answers HTTP only.
+- **What this browser tab uses.** A mode being on does not mean the tab uses HTTPS. A browser signed in over HTTP moves to the HTTPS address with a one-time key once that address answers from this browser; if it does not (some routers block public names that point to local addresses), the tab stays on HTTP, and reloading the page checks again. Only an `https://` address in the address bar is encrypted.
+- **A tunnel or proxy in between.** Behind Cloudflare Tunnel, or a reverse proxy that serves HTTPS, the browser's connection is encrypted up to Cloudflare or the proxy in every mode, **Off** included; Cloudflare or the proxy decrypts it and passes it on to the device.
+
+A plain HTTP connection can be read by anyone on the network between the browser and the device: use it only on networks you trust.
 
 ---
 
@@ -36,7 +42,7 @@ ZeroDesk 0.5 改变了浏览器的登录方式。之前登录过的浏览器需�
 
 ### 为什么
 
-0.4 及以前，所有浏览器都用同一个设备访问令牌登录，保存在 cookie 里：
+0.4 及以前，所有浏览器都用同一个设备访问口令登录，保存在 cookie 里：
 
 - 退出登录只删掉这个浏览器里的 cookie，设备本身并不知道，被复制走的 cookie 依然有效。
 - 配对时，只要在 CardputerZero 上按回车就算同意，不管是谁发起的请求。同一个 Wi-Fi 里的任何人都能发起请求，一次误按回车就会让对方拿到全部权限：终端、文件、管理员操作。
@@ -44,7 +50,7 @@ ZeroDesk 0.5 改变了浏览器的登录方式。之前登录过的浏览器需�
 
 ### 改了什么
 
-- **每个浏览器单独登录。** 在「设置 › 通用 › 已登录的浏览器」里可以看到全部，可以单独退出，也可以一次全部退出（同时更换访问令牌）。
+- **每个浏览器单独登录。** 在「设置 › 通用 › 已登录的浏览器」里可以看到全部，可以单独退出，也可以一次全部退出（同时更换访问口令）。
 - **配对需要输入连接码。** 浏览器上显示 4 位数字，在 CardputerZero 的键盘上输入后按 OK。也可以在「设置 › 通用 › 连接确认方式」中改为「按 OK」：设备屏幕上显示同样的 4 位数字，核对一致后按 OK。两种方式下，设备屏幕都会显示发起请求的浏览器和系统（如 Chrome · macOS），用 IPv4 连接时还会显示地址。提示旁边还有一个二维码，用手机扫码即可直接登录这台手机。同一时间只处理一个请求，同一地址反复发起会被限速。
 - **只应答 ZeroDesk 自己的名称**：设备的地址、`<名称>.local`，以及在「设置 › 通用 › 名称」里添加的名称（用于反向代理或自己的域名）。会改动设备的请求必须来自 ZeroDesk 自己的页面。
 - **退出登录会关闭这个浏览器打开的内容**，例如终端窗口和网页应用。
@@ -54,6 +60,12 @@ ZeroDesk 0.5 改变了浏览器的登录方式。之前登录过的浏览器需�
 
 ### 你需要做什么
 
-打开 ZeroDesk 重新连接：把浏览器上显示的连接码输入 CardputerZero，再按 OK；也可以改用访问令牌。用 `X-ZeroDesk-Token` 请求头发送访问令牌的脚本不受影响。
+打开 ZeroDesk 重新连接：把浏览器上显示的连接码输入 CardputerZero，再按 OK；也可以改用访问口令。用 `X-ZeroDesk-Token` 请求头发送访问口令的脚本不受影响。
 
-从 0.5 起，设备可以获得浏览器信任的 HTTPS 地址，局域网里也一样：默认是 zerodesk.cc 下的名字，也可以使用自有域名或自建签发服务器（设置 › 通用 › 安全地址；见 [README](../../README.zh-CN.md#安装) 和 [docs/PRIVACY.zh-CN.md](../PRIVACY.zh-CN.md)）。此后 8686 端口同时接受 HTTPS 和 HTTP。通过 HTTP 登录的浏览器会在 HTTPS 地址能够访问后，用一次性密钥转到该地址；无法访问时（有些路由器会拦截指向内网地址的公网域名），页面继续使用 HTTP。选择「关闭」时连接使用 HTTP，请只在你信任的网络里使用 ZeroDesk。
+从 0.5 起，设备可以获得浏览器信任的 HTTPS 地址，局域网里也一样：默认是 zerodesk.cc 下的名字，也可以使用自有域名或自建签发服务器（设置 › 通用 › 安全地址；见 [README](../../README.zh-CN.md#安装) 和 [docs/PRIVACY.zh-CN.md](../PRIVACY.zh-CN.md)）。这里有三件不同的事：
+
+- **设备提供什么。** 设备拿到证书后，8686 端口同时接受 HTTPS 和 HTTP。选择「关闭」时没有证书，只接受 HTTP。
+- **这个浏览器标签页使用什么。** 开启了某种方式，并不等于标签页正在使用 HTTPS。通过 HTTP 登录的浏览器，要等 HTTPS 地址能从这个浏览器访问后，才会用一次性密钥转到该地址；无法访问时（有些路由器会拦截指向内网地址的公网域名），标签页继续使用 HTTP，刷新页面会再检查一次。只有地址栏里是 `https://` 地址时，连接才是加密的。
+- **中间的隧道或代理。** 经由 Cloudflare Tunnel 或提供 HTTPS 的反向代理访问时，浏览器到 Cloudflare 或代理这一段在任何方式下都是加密的，包括「关闭」；Cloudflare 或代理解密后再转给设备。
+
+普通 HTTP 连接可以被浏览器和设备之间网络上的任何人读到，请只在你信任的网络里使用。
