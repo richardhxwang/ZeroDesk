@@ -293,8 +293,20 @@ func (ts *sshTunnels) hold(ctx context.Context, addr string) (base string, done 
 	if err != nil {
 		return "", done, &peerError{"bad_address", err}
 	}
+	tn, done := ts.acquire(t)
+	base, err = ts.ensureTunnel(ctx, tn)
+	if err != nil {
+		done()
+	}
+	return base, done, err
+}
+
+// acquire finds or adds the tunnel to t and counts one use of it until done
+// is called.
+func (ts *sshTunnels) acquire(t sshTarget) (*sshTunnel, func()) {
 	key := t.String()
 	ts.mu.Lock()
+	defer ts.mu.Unlock()
 	if ts.m == nil {
 		ts.m = map[string]*sshTunnel{}
 	}
@@ -305,7 +317,7 @@ func (ts *sshTunnels) hold(ctx context.Context, addr string) (base string, done 
 	}
 	tn.active++
 	var once sync.Once
-	done = func() {
+	return tn, func() {
 		once.Do(func() {
 			ts.mu.Lock()
 			tn.active--
@@ -313,18 +325,26 @@ func (ts *sshTunnels) hold(ctx context.Context, addr string) (base string, done 
 			ts.mu.Unlock()
 		})
 	}
-	ts.mu.Unlock()
-	base, err = ts.ensureTunnel(ctx, tn)
-	if err != nil {
-		done()
-	}
-	return base, done, err
+}
+
+// errSSHRemoved: the device was removed while its tunnel was asked for.
+var errSSHRemoved = errors.New("the device was removed")
+
+// managedLocked: tn is still the tunnel of its device and not stopped, so
+// a process started for it is one stop and stopAll can find (ts.mu held).
+// A request that got tn just before its device was removed holds an object
+// no longer in the set: nothing may start for it.
+func (ts *sshTunnels) managedLocked(tn *sshTunnel) bool {
+	return !tn.stopped && ts.m[tn.key] == tn
 }
 
 func (ts *sshTunnels) ensureTunnel(ctx context.Context, tn *sshTunnel) (string, error) {
 	t := tn.target
 	ts.mu.Lock()
-	tn.stopped = false
+	if !ts.managedLocked(tn) {
+		ts.mu.Unlock()
+		return "", &peerError{peerUnreachable, errSSHRemoved}
+	}
 	tn.lastUse = time.Now()
 	r := tn.cur
 	if r == nil || r.finished() {
@@ -408,12 +428,20 @@ func (ts *sshTunnels) spawn(tn *sshTunnel, r *sshRun) (cmd *exec.Cmd, exited cha
 	ts.mu.Lock()
 	r.local = local
 	r.cmd = cmd
+	// stop finds no process to end before this point: one removed
+	// meanwhile is ended here, not left running outside the set
+	removed := !ts.managedLocked(tn) || tn.cur != r
 	ts.mu.Unlock()
 	exited = make(chan struct{})
 	go func() {
 		_ = cmd.Wait()
 		close(exited)
 	}()
+	if removed {
+		killSSH(cmd)
+		<-exited
+		return nil, nil, nil, &peerError{peerUnreachable, errSSHRemoved}
+	}
 	return cmd, exited, stderr, nil
 }
 
@@ -542,17 +570,24 @@ func (ts *sshTunnels) stop(addr string) {
 		key = t.String()
 	}
 	ts.mu.Lock()
-	tn := ts.m[key]
-	delete(ts.m, key)
-	var cmd *exec.Cmd
-	if tn != nil {
-		tn.stopped = true
-		if tn.cur != nil && !tn.cur.finished() {
-			cmd = tn.cur.cmd
-		}
-	}
+	cmd := ts.stopLocked(key)
 	ts.mu.Unlock()
 	killSSH(cmd)
+}
+
+// stopLocked takes the tunnel to key out of the set and marks it stopped
+// (ts.mu held); it returns the ssh process to end, if one runs.
+func (ts *sshTunnels) stopLocked(key string) *exec.Cmd {
+	tn := ts.m[key]
+	delete(ts.m, key)
+	if tn == nil {
+		return nil
+	}
+	tn.stopped = true
+	if tn.cur != nil && !tn.cur.finished() {
+		return tn.cur.cmd
+	}
+	return nil
 }
 
 // stopAll ends every tunnel.

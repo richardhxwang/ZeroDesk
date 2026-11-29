@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -532,5 +534,96 @@ func TestSSHTunnelStaysUpUnderAnOpenWebSocket(t *testing.T) {
 	case <-r.done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the idle tunnel was not stopped")
+	}
+}
+
+// ---- removing a device while a request asks for its tunnel ----
+
+func killLeftover(t *testing.T, ts *sshTunnels, tn *sshTunnel) {
+	t.Cleanup(func() {
+		ts.mu.Lock()
+		var cmd *exec.Cmd
+		if tn.cur != nil {
+			cmd = tn.cur.cmd
+		}
+		ts.mu.Unlock()
+		killSSH(cmd)
+	})
+}
+
+// hold took the tunnel object and let go of the lock; the device is removed
+// before it goes on to start it. Nothing starts: that object is no longer
+// the device's, and an ssh started for it would be out of stopAll's reach.
+func TestSSHRemovedWhileHeldStartsNoTunnel(t *testing.T) {
+	_, _, log := sshGateway(t)
+	ts := newSSHTunnels()
+	t.Cleanup(ts.stopAll)
+	const addr = "ssh://pi@box.example"
+	tg, err := parseSSHTarget(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tn, done := ts.acquire(tg) // hold's part under the lock
+	defer done()
+	killLeftover(t, ts, tn)
+	ts.stop(addr) // the device is removed now
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	base, err := ts.ensureTunnel(ctx, tn) // hold goes on
+	if err == nil || !errors.Is(err, errSSHRemoved) {
+		t.Fatalf("a removed device's tunnel: %q, %v", base, err)
+	}
+	ts.mu.Lock()
+	cur, n := tn.cur, len(ts.m)
+	ts.mu.Unlock()
+	if cur != nil || n != 0 {
+		t.Fatalf("run %v, %d tunnels in the set", cur, n)
+	}
+	if runs := readLog(t, log); len(runs) != 0 {
+		t.Fatalf("ssh ran %d times for a removed device", len(runs))
+	}
+}
+
+// The device is removed after ssh was started but before its process was
+// recorded, so stop found nothing to end: the run ends it itself.
+func TestSSHRemovedWhileStartingEndsTheProcess(t *testing.T) {
+	_, _, log := sshGateway(t)
+	ts := newSSHTunnels()
+	t.Cleanup(ts.stopAll)
+	tg, err := parseSSHTarget("ssh://pi@box.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tn, done := ts.acquire(tg)
+	defer done()
+	killLeftover(t, ts, tn)
+	ts.mu.Lock()
+	r := ts.startLocked(tn)
+	// ssh runs (it logged its start); the run waits for the lock to record it
+	for end := time.Now().Add(10 * time.Second); len(readLog(t, log)) == 0; {
+		if time.Now().After(end) {
+			ts.mu.Unlock()
+			t.Fatal("ssh did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cmd := ts.stopLocked(tn.key)
+	ts.mu.Unlock()
+	if cmd != nil {
+		t.Fatal("the process was recorded before the lock was released")
+	}
+	select {
+	case <-r.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("ssh started for a removed device kept running")
+	}
+	ts.mu.Lock()
+	up, rerr, rcmd := r.up, r.err, r.cmd
+	ts.mu.Unlock()
+	if up || !errors.Is(rerr, errSSHRemoved) {
+		t.Fatalf("up %v, err %v", up, rerr)
+	}
+	if rcmd == nil || rcmd.ProcessState == nil {
+		t.Fatal("the ssh process was not waited for")
 	}
 }
