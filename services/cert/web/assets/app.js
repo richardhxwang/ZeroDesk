@@ -47,6 +47,7 @@
       pi_2: "Copy zerodesk.txt and vendor-data to the card's boot partition (bootfs).", pi_3: "Put the card in the Pi and switch it on.",
       pi_download: "Download zerodesk.txt", pi_vendor: "Download vendor-data",
       cp0_1: "Install ZeroDesk from its Store and open it.", cp0_2: "Enter the sign-in code on its screen.", cp0_go: "Enter the sign-in code",
+      cp0_own: "Switch it to this site: run this once in its terminal or over SSH.",
       wait_title: "Waiting for your device", wait_note: "This tab signs you in by itself. Keep it open.",
       wait_long: "Still waiting. The claim key works for 24 hours; come back to this page any time.",
       wait_again: "Check again", wait_found: "Found it. Signing in…", wait_expired: "This claim key has expired. Start again.",
@@ -130,6 +131,7 @@
       pi_2: "把 zerodesk.txt 和 vendor-data 两个文件复制到卡的 boot 分区（bootfs）。", pi_3: "把卡插进树莓派并开机。",
       pi_download: "下载 zerodesk.txt", pi_vendor: "下载 vendor-data",
       cp0_1: "从它的商店安装 ZeroDesk 并打开。", cp0_2: "输入它屏幕上的登录码。", cp0_go: "输入登录码",
+      cp0_own: "让它改用本站：在它的终端里或通过 SSH 运行一次以下命令。",
       wait_title: "正在等待你的设备", wait_note: "这个页面会自动帮你登录，请保持打开。",
       wait_long: "仍在等待。认领钥匙 24 小时内有效，可随时回到此页。",
       wait_again: "再检查", wait_found: "找到了，正在登录…", wait_expired: "认领钥匙已过期，请重新开始。",
@@ -212,6 +214,7 @@
       pi_2: "zerodesk.txt と vendor-data の 2 つのファイルをカードの boot パーティション（bootfs）にコピーします。", pi_3: "カードを Raspberry Pi に挿して電源を入れます。",
       pi_download: "zerodesk.txt をダウンロード", pi_vendor: "vendor-data をダウンロード",
       cp0_1: "ストアから ZeroDesk をインストールして開きます。", cp0_2: "画面のサインインコードを入力します。", cp0_go: "サインインコードを入力",
+      cp0_own: "このサイトを使うよう切り替えます。デバイスのターミナルか SSH で、次のコマンドを一度実行します。",
       wait_title: "デバイスを待っています", wait_note: "このタブが自動でサインインします。開いたままにしてください。",
       wait_long: "まだ待っています。登録キーは 24 時間有効です。いつでもこのページに戻れます。",
       wait_again: "もう一度確認", wait_found: "見つかりました。サインインしています…", wait_expired: "この登録キーは期限切れです。最初からやり直してください。",
@@ -330,6 +333,8 @@
 
   // --------------------------------------------------------------- bytes
   var enc = new TextEncoder();
+  // utf8Len counts bytes of UTF-8, as Go's len does.
+  function utf8Len(s) { return enc.encode(String(s)).length; }
   var dec = new TextDecoder();
   function hex(b) { var s = ""; for (var i = 0; i < b.length; i++) s += (b[i] < 16 ? "0" : "") + b[i].toString(16); return s; }
   function unhex(s) { var out = new Uint8Array(s.length / 2); for (var i = 0; i < out.length; i++) out[i] = parseInt(s.substr(i * 2, 2), 16); return out; }
@@ -934,11 +939,11 @@
     var jobs = [], skipped = 0;
     targets.forEach(function (a) {
       var peers = peersOf(a);
-      if (a.token.length > LINK_MAX_TOKEN) { skipped += peers.length; return; }
+      if (utf8Len(a.token) > LINK_MAX_TOKEN) { skipped += peers.length; return; }
       var batch = [];
       var flush = function () { if (batch.length) jobs.push({ target: a.id, peers: batch.map(function (p) { return p.id; }) }); batch = []; };
       peers.forEach(function (p) {
-        if (p.token.length > LINK_MAX_TOKEN || linkBytes(a, [p]) > LINK_MAX_JSON) { skipped++; return; }
+        if (utf8Len(p.token) > LINK_MAX_TOKEN || linkBytes(a, [p]) > LINK_MAX_JSON) { skipped++; return; }
         var next = batch.concat([p]);
         if (next.length > LINK_MAX_PEERS || linkBytes(a, next) > LINK_MAX_JSON) { flush(); batch = [p]; } else batch = next;
       });
@@ -1054,6 +1059,7 @@
   // every device set up from here must be told to use it.
   var DEPLOY_DOMAIN = (document.querySelector('meta[name="zd-domain"]') || {}).content || "zerodesk.cc";
   var OWN_SERVER = DEPLOY_DOMAIN !== "zerodesk.cc";
+  // (Both are single-line inputs: the browser drops line breaks from them.)
   function options() { return { ts: $("opt-ts").value.trim(), cf: $("opt-cf").value.trim() }; }
   function installCommand(claim) {
     var cmd = "curl -fsSL https://" + location.host + "/install | sudo sh -s -- --claim " + group(claim.code);
@@ -1063,6 +1069,8 @@
     if (o.cf) cmd += " --cloudflare-tunnel-token " + shellQuote(o.cf);
     return cmd;
   }
+  function cp0Command() { return "sudo zerodesk-cp0 -https server -cert-server " + shellQuote(location.origin); }
+  $("copy-cp0").addEventListener("click", function () { copyText(cp0Command(), this); });
   function piFile(claim) {
     var lines = ["# ZeroDesk first boot. Read once, then deleted.", "claim=" + group(claim.code)];
     if (OWN_SERVER) lines.push("https=server", "cert_server=" + location.origin);
@@ -1071,12 +1079,97 @@
     if (o.cf) lines.push("cloudflare_tunnel_token=" + o.cf);
     return lines.join("\n") + "\n";
   }
+  // The formats the device itself accepts. Tailscale: validTSKey in
+  // agent/tailscale.go (an auth key, or an OAuth client secret with its
+  // ?ephemeral=…&preauthorized=… options). Cloudflare Tunnel: parseCFToken
+  // in agent/cftunnel.go, base64 (standard or URL alphabet, padded or not)
+  // of a JSON object with an account tag "a", a secret "s" and a tunnel id
+  // "t" that is a UUID. Both count bytes, as Go does; Go's JSON matches
+  // field names without regard to case (and "ſ" as "s"), and the last of
+  // repeated names wins. testdata/token-vectors.json holds the samples.
+  var TS_KEY = /^tskey-[A-Za-z0-9_\-]+(\?[A-Za-z0-9_=&\-]*)?$/;
+  function validTSKey(k) { var n = utf8Len(k); return n >= 16 && n <= 512 && TS_KEY.test(k); }
+  function goBase64(str, urlAlphabet, padded) {
+    str = str.replace(/[\r\n]/g, "");
+    var body = str;
+    if (padded) {
+      var m = /^([^=]*)(=*)$/.exec(str);
+      if (!m || str.length % 4 || m[2].length !== [0, -1, 2, 1][m[1].length % 4]) return null;
+      body = m[1];
+    } else if (str.indexOf("=") >= 0 || str.length % 4 === 1) {
+      return null;
+    }
+    if (!(urlAlphabet ? /^[A-Za-z0-9_-]*$/ : /^[A-Za-z0-9+\/]*$/).test(body)) return null;
+    if (urlAlphabet) body = body.replace(/-/g, "+").replace(/_/g, "/");
+    while (body.length % 4) body += "=";
+    var bin = atob(body), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  var GO_SPACE = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
+  var CF_UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+  // membersOf lists the members of the JSON object text as written, in
+  // order and with repeated names: Go applies each in turn, so the last of
+  // "t" and "T" wins, while JSON.parse keeps one value per exact name at
+  // the first one's place. text is JSON that JSON.parse took as an object.
+  function membersOf(text) {
+    var out = [], i = 0;
+    function ws() { while (/[ \t\n\r]/.test(text.charAt(i))) i++; }
+    function str() {
+      var start = i++;
+      while (text.charAt(i) !== '"') i += text.charAt(i) === "\\" ? 2 : 1;
+      return JSON.parse(text.slice(start, ++i));
+    }
+    function value() {
+      var start = i, depth = 0;
+      for (;;) {
+        var ch = text.charAt(i);
+        if (ch === '"') { str(); continue; }
+        if (depth === 0 && (ch === "," || ch === "}")) break;
+        if (ch === "{" || ch === "[") depth++;
+        else if (ch === "}" || ch === "]") depth--;
+        i++;
+      }
+      return JSON.parse(text.slice(start, i));
+    }
+    ws(); i++; ws();
+    while (text.charAt(i) === '"') {
+      var name = str();
+      ws(); i++;
+      out.push([name, value()]);
+      if (text.charAt(i) === ",") { i++; ws(); }
+    }
+    return out;
+  }
+  function validCFToken(tok) {
+    tok = String(tok).replace(GO_SPACE, ""); // strings.TrimSpace
+    var n = utf8Len(tok);
+    if (n < 40 || n > 4096) return false;
+    var raw = null;
+    [[false, true], [false, false], [true, true], [true, false]].some(function (e) { return (raw = goBase64(tok, e[0], e[1])) !== null; });
+    if (!raw) return false;
+    // Go's JSON reader does not skip a byte order mark; TextDecoder would.
+    var text, obj;
+    try { text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(raw); obj = JSON.parse(text); } catch (e) { return false; }
+    if (obj === null) return false; // Go: null leaves every field empty
+    if (typeof obj !== "object" || Array.isArray(obj)) return false;
+    var f = { a: "", t: "", s: "" }, bad = false;
+    membersOf(text).forEach(function (m) {
+      var name = m[0] === "\u017f" ? "s" : m[0].length === 1 ? m[0].toLowerCase() : "";
+      if (!Object.prototype.hasOwnProperty.call(f, name)) return;
+      if (m[1] === null) return;
+      if (typeof m[1] !== "string") { bad = true; return; }
+      f[name] = m[1];
+    });
+    return !bad && f.a !== "" && f.s !== "" && CF_UUID.test(f.t);
+  }
+  window.zerodeskTokenCheck = function (kind, value) { return kind === "ts" ? validTSKey(value) : validCFToken(value); };
   // Each filled-in option is checked on its own; nothing is dropped
   // silently: a wrong one blocks the command, the prompt and the file.
   function optionProblems() {
     var o = options(), out = [];
-    var tsBad = !!o.ts && !/^tskey-[A-Za-z0-9_-]+$/.test(o.ts);
-    var cfBad = !!o.cf && !/^[A-Za-z0-9._=+\/-]{20,4096}$/.test(o.cf);
+    var tsBad = !!o.ts && !validTSKey(o.ts);
+    var cfBad = !!o.cf && !validCFToken(o.cf);
     $("opt-ts").setAttribute("aria-invalid", String(tsBad));
     $("opt-cf").setAttribute("aria-invalid", String(cfBad));
     if (tsBad) out.push(t.opt_bad_ts);
@@ -1144,7 +1237,13 @@
     var linuxPanel = document.querySelector('[data-for="linux"]');
     if (type === "pi" && opts.parentNode !== piPanel) piPanel.insertBefore(opts, piPanel.lastElementChild);
     if (type === "linux" && opts.parentNode !== linuxPanel) linuxPanel.appendChild(opts);
-    if (type === "cp0") { stopPolling(); $("add-wait").hidden = true; setStep(2); return; }
+    if (type === "cp0") {
+      // A CardputerZero from its Store uses zerodesk.cc; for this site it
+      // must be switched over before its sign-in code can work here.
+      $("cp0-own").hidden = !OWN_SERVER;
+      $("cp0-cmd").textContent = cp0Command();
+      stopPolling(); $("add-wait").hidden = true; setStep(2); return;
+    }
     renderCommand();
     $("add-wait").hidden = false;
     setStep(3);

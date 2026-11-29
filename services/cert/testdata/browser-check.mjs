@@ -19,6 +19,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH || 'playwright-cor
 const here = dirname(fileURLToPath(import.meta.url));
 const codeVectors = JSON.parse(readFileSync(join(here, 'code-vectors.json'), 'utf8'));
 const vaultVectors = JSON.parse(readFileSync(join(here, 'vault-vectors.json'), 'utf8'));
+const tokenVectors = JSON.parse(readFileSync(join(here, 'token-vectors.json'), 'utf8'));
+const cfToken = tokenVectors.cloudflare.find((v) => v.valid && v.name.startsWith('standard base64')).value;
+const tsOptions = tokenVectors.tailscale.find((v) => v.valid && v.value.includes('?')).value;
 const base = process.argv[2] || 'http://localhost:18740';
 const shots = process.argv[3] || '';
 
@@ -138,6 +141,12 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
   check(vv.blob === vaultVectors.vault.blob, 'vault blob (AES-GCM with vault id as AAD)');
   check(vv.wrap_key === vaultVectors.wrap.wrap_key && vv.wrapped === vaultVectors.wrap.wrapped, 'passkey wrap (HKDF of PRF output)');
   check(vv.linked === vaultVectors.account.key, 'link blob opens (X25519 + HKDF + AES-GCM)');
+  // Tunnel tokens and auth keys: the page takes exactly what a device takes.
+  const tokenCases = [...tokenVectors.cloudflare.map((v) => ['cf', v]), ...tokenVectors.tailscale.map((v) => ['ts', v])];
+  const wrong = [];
+  for (const [kind, v] of tokenCases) if ((await page.evaluate(([k, x]) => window.zerodeskTokenCheck(k, x), [kind, v.value])) !== v.valid) wrong.push(kind + ': ' + v.name);
+  check(tokenCases.length > 30 && tokenCases.some(([, v]) => v.valid) && tokenCases.some(([, v]) => !v.valid) && wrong.length === 0,
+    `token formats as the device parses them (${tokenCases.length} samples)` + (wrong.length ? ': ' + wrong.join('; ') : ''));
   check(errors.length === 0, 'no CSP violations or page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await ctx.close();
 }
@@ -345,11 +354,24 @@ const device = (id, name) => ({ v: 1, id, name, url: `https://192-168-1-2.${id}.
   await page.fill('#opt-cf', 'short');
   check(await page.isDisabled('#pi-download'), 'Pi: a wrong Cloudflare token blocks the download');
   check(await page.isVisible('#opt-status') && (await page.textContent('#opt-status')).includes("doesn't look right"), 'Pi: says which option is wrong');
+  // Looks like a token, but a device cannot read it: refused here too.
   await page.fill('#opt-cf', 'eyJ' + 'a'.repeat(40));
-  await page.fill('#opt-ts', 'tskey-auth-exampleONLY');
+  check(await page.isDisabled('#pi-download'), 'Pi: a token a device cannot decode blocks the download');
+  await page.fill('#opt-cf', cfToken);
+  await page.fill('#opt-ts', tsOptions);
   const txt2 = await download();
-  check(txt2.includes('\ncloudflare_tunnel_token=eyJ') && txt2.includes('\ntailscale_authkey=tskey-auth-exampleONLY\n'), 'Pi: valid options are in the file');
+  check(txt2.includes('\ncloudflare_tunnel_token=' + cfToken + '\n') && txt2.includes('\ntailscale_authkey=' + tsOptions + '\n'), 'Pi: a real tunnel token and a key with options are in the file');
+  // A CardputerZero from its Store uses zerodesk.cc: this page says how to switch it here first.
+  await page.click('[data-type="cp0"]');
+  check(await page.isVisible('#cp0-own') && (await page.textContent('#cp0-cmd')) === `sudo zerodesk-cp0 -https server -cert-server '${base}'`, 'self-hosted: CardputerZero is switched to this site before its code');
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+  check((await copied(page, '#copy-cp0')) === `sudo zerodesk-cp0 -https server -cert-server '${base}'`, 'self-hosted: the CardputerZero command copies');
   await ctx.close();
+  const { ctx: c2, page: p2 } = await newPage();
+  await p2.goto(base + '/add');
+  await p2.click('[data-type="cp0"]');
+  check(!(await p2.isVisible('#cp0-own')), 'zerodesk.cc: no switch step for CardputerZero');
+  await c2.close();
 }
 
 // 4b. "#connect=" from a device's Found on this network › Connect.
