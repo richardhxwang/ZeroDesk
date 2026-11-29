@@ -257,18 +257,23 @@ type sshTunnel struct {
 	restarts bool // a restart is scheduled
 }
 
-// idle: nothing open through it, and nothing asked for it in sshIdleStop
+// idle: nothing open through it, and nothing asked for it in stop
 // (ts.mu held).
-func (tn *sshTunnel) idle() bool {
-	return tn.active == 0 && time.Since(tn.lastUse) > sshIdleStop
+func (tn *sshTunnel) idle(stop time.Duration) bool {
+	return tn.active == 0 && time.Since(tn.lastUse) > stop
 }
 
 type sshTunnels struct {
 	mu sync.Mutex
 	m  map[string]*sshTunnel
+	// idle timing, read once when the set is made (tests shorten the
+	// package values; tunnels already running keep their own)
+	idleStop, idleCheck time.Duration
 }
 
-func newSSHTunnels() *sshTunnels { return &sshTunnels{m: map[string]*sshTunnel{}} }
+func newSSHTunnels() *sshTunnels {
+	return &sshTunnels{m: map[string]*sshTunnel{}, idleStop: sshIdleStop, idleCheck: sshIdleCheck}
+}
 
 // ensure returns the local base URL (http://127.0.0.1:<port>) of the tunnel
 // to addr, starting it if it is not running. The tunnel keeps starting when
@@ -482,8 +487,8 @@ func (ts *sshTunnels) run(tn *sshTunnel, r *sshRun) {
 	close(r.ready)
 	log.Printf("ssh: %s: tunnel up on %s", tn.key, r.local)
 
-	// stop when nobody used it for sshIdleStop; otherwise wait for ssh to end
-	tick := time.NewTicker(sshIdleCheck)
+	// stop when nobody used it for idleStop; otherwise wait for ssh to end
+	tick := time.NewTicker(ts.idleCheck)
 	defer tick.Stop()
 	for {
 		select {
@@ -494,7 +499,7 @@ func (ts *sshTunnels) run(tn *sshTunnel, r *sshRun) {
 			return
 		case <-tick.C:
 			ts.mu.Lock()
-			idle := tn.idle()
+			idle := tn.idle(ts.idleStop)
 			ts.mu.Unlock()
 			if idle {
 				killSSH(cmd)
@@ -507,7 +512,7 @@ func (ts *sshTunnels) run(tn *sshTunnel, r *sshRun) {
 func (ts *sshTunnels) afterExit(tn *sshTunnel, r *sshRun, why string) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	if tn.cur != r || tn.stopped || tn.idle() {
+	if tn.cur != r || tn.stopped || tn.idle(ts.idleStop) {
 		return
 	}
 	if time.Since(tn.upSince) < 10*time.Second {
