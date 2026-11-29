@@ -20,12 +20,22 @@
       dev_local: "Saved in this browser only.", dev_local_link: "Keep them on every browser",
       dev_synced: "Saved with your account key.", dev_synced_link: "Account",
       dev_saving: "Saving to your account…", dev_unsynced: "Not saved to your account yet.", dev_retry: "Try again",
-      dev_nostore: "This browser can't save anything. Your devices are gone when you close this tab.",
+      dev_nostore: "This browser can't write to its storage. Changes to this list are kept only until this tab is reloaded or closed.",
       dev_vault_gone: "Your saved devices were deleted from your account. This list is now kept in this browser only.",
+      dev_recover_title: "Keep these devices?",
+      dev_recover_text: "This browser has devices your account doesn't have, or has differently: {names}. They were added or changed here while offline, or removed in another browser.",
+      dev_recover_keep: "Keep them", dev_recover_keep_sub: "Saved to your account as this browser has them",
+      dev_recover_drop: "Remove them", dev_recover_drop_sub: "Your account's list stays as it is",
+      dev_open_none: "Not opened. Choose Open to try again.",
+      forget_failed: "This browser's storage could not be cleared. Clear this site's data in the browser's settings.",
       dev_update_title: "Update {name}?",
       dev_link_title: "Connect {peer} to {name}?", dev_link_text: "{name} will be able to open {peer}.", dev_link_go: "Connect",
-      dev_link_missing_title: "Add the other device first",
-      dev_link_missing_text: "It isn't in Your devices on this browser. Enter the sign-in code shown on it; once it's added, the two connect.",
+      dev_link_self_title: "Add the device you came from first",
+      dev_link_self_text: "The device you came from isn't in Your devices on this browser. Enter the sign-in code shown on it; once it's added, the two connect.",
+      dev_link_peer_title: "Add the device it found first",
+      dev_link_peer_text: "The device it found isn't in Your devices on this browser. Enter the sign-in code shown on it; once it's added, the two connect.",
+      dev_link_both_title: "Add both devices first",
+      dev_link_both_text: "Neither device is in Your devices on this browser. Enter the sign-in code shown on one of them; once it's added, this page asks for the other.",
       dev_link_missing_go: "Enter its sign-in code",
       dev_added: "Added {name}.", dev_confirm_title: "Add this device?", dev_confirm_text: "{name} at {host}",
       dev_remove_title: "Remove {name}?", dev_remove_text: "It stays on the device; only this list forgets it.",
@@ -74,6 +84,7 @@
       acc_show_title: "Your account key",
       acc_show_note: "Save it in your password manager or print it. It's shown once, and nobody can recover it.",
       acc_saved: "I've saved it", acc_signed: "Your devices are saved with your account key.",
+      acc_nostore: "This browser can't write to its storage. You stay signed in only until this tab is reloaded or closed.",
       acc_add_passkey: "Add a passkey", acc_passkey_added: "Passkey added.",
       acc_passkey_noprf: "This passkey can't hold your key. Use the account key instead.",
       acc_passkey_fail: "The passkey didn't work.", acc_passkey_unsupported: "This browser doesn't support passkeys.",
@@ -104,12 +115,22 @@
       dev_local: "只保存在这个浏览器里。", dev_local_link: "在所有浏览器上使用",
       dev_synced: "已用账户密钥保存。", dev_synced_link: "账户",
       dev_saving: "正在保存到账户…", dev_unsynced: "尚未保存到账户。", dev_retry: "重试",
-      dev_nostore: "这个浏览器无法保存数据，关闭此页面后设备列表就会消失。",
+      dev_nostore: "这个浏览器无法写入存储，对此列表的更改只保留到此页面刷新或关闭为止。",
       dev_vault_gone: "账户中保存的设备已被删除，此列表现在只保存在这个浏览器里。",
+      dev_recover_title: "保留这些设备？",
+      dev_recover_text: "这个浏览器里有账户中没有或与账户不同的设备：{names}。它们可能是离线时在此添加或更改的，也可能已在另一个浏览器中移除。",
+      dev_recover_keep: "保留", dev_recover_keep_sub: "按这个浏览器中的内容保存到账户",
+      dev_recover_drop: "移除", dev_recover_drop_sub: "账户中的列表保持不变",
+      dev_open_none: "未打开设备。再次选择“打开”即可重试。",
+      forget_failed: "无法清除这个浏览器存储的数据，请在浏览器设置中清除本站数据。",
       dev_update_title: "更新 {name}？",
       dev_link_title: "把 {peer} 连接到 {name}？", dev_link_text: "{name} 将可以打开 {peer}。", dev_link_go: "连接",
-      dev_link_missing_title: "请先添加另一台设备",
-      dev_link_missing_text: "这个浏览器的“你的设备”里还没有它。输入它显示的登录码，添加后两台设备就会连接。",
+      dev_link_self_title: "请先添加发起连接的设备",
+      dev_link_self_text: "这个浏览器的“你的设备”里还没有发起连接的设备。输入它显示的登录码，添加后两台设备就会连接。",
+      dev_link_peer_title: "请先添加它发现的设备",
+      dev_link_peer_text: "这个浏览器的“你的设备”里还没有它发现的设备。输入它显示的登录码，添加后两台设备就会连接。",
+      dev_link_both_title: "请先添加这两台设备",
+      dev_link_both_text: "这个浏览器的“你的设备”里两台设备都还没有。先输入其中一台显示的登录码，添加后本页会接着请你添加另一台。",
       dev_link_missing_go: "输入它的登录码",
       dev_added: "已添加 {name}。", dev_confirm_title: "添加这台设备？", dev_confirm_text: "{name}，地址 {host}",
       dev_remove_title: "移除 {name}？", dev_remove_text: "设备本身不受影响，只是这个列表不再记住它。",
@@ -157,6 +178,7 @@
       acc_show_title: "你的账户密钥",
       acc_show_note: "请保存到密码管理器或打印出来。只显示这一次，任何人都无法找回。",
       acc_saved: "我已保存", acc_signed: "你的设备已用账户密钥保存。",
+      acc_nostore: "这个浏览器无法写入存储，登录状态只保留到此页面刷新或关闭为止。",
       acc_add_passkey: "添加通行密钥", acc_passkey_added: "已添加通行密钥。",
       acc_passkey_noprf: "这个通行密钥无法保存你的密钥，请改用账户密钥。",
       acc_passkey_fail: "通行密钥未成功。", acc_passkey_unsupported: "这个浏览器不支持通行密钥。",
@@ -187,12 +209,22 @@
       dev_local: "このブラウザにだけ保存されています。", dev_local_link: "すべてのブラウザで使う",
       dev_synced: "アカウントキーで保存されています。", dev_synced_link: "アカウント",
       dev_saving: "アカウントに保存しています…", dev_unsynced: "まだアカウントに保存されていません。", dev_retry: "再試行",
-      dev_nostore: "このブラウザは何も保存できません。このタブを閉じるとデバイスの一覧は消えます。",
+      dev_nostore: "このブラウザはストレージに書き込めません。この一覧への変更は、このタブを再読み込みするか閉じるまでしか残りません。",
       dev_vault_gone: "アカウントに保存したデバイスは削除されました。この一覧はこのブラウザにだけ残ります。",
+      dev_recover_title: "これらのデバイスを残しますか？",
+      dev_recover_text: "このブラウザには、アカウントにないデバイス、またはアカウントと内容が異なるデバイスがあります：{names}。オフライン中にここで追加・変更したか、別のブラウザで削除した可能性があります。",
+      dev_recover_keep: "残す", dev_recover_keep_sub: "このブラウザの内容でアカウントに保存します",
+      dev_recover_drop: "削除", dev_recover_drop_sub: "アカウントの一覧はそのままです",
+      dev_open_none: "開きませんでした。もう一度「開く」を選ぶと再試行します。",
+      forget_failed: "このブラウザの保存データを消去できませんでした。ブラウザの設定でこのサイトのデータを消去してください。",
       dev_update_title: "{name} を更新しますか？",
       dev_link_title: "{peer} を {name} に接続しますか？", dev_link_text: "{name} から {peer} を開けるようになります。", dev_link_go: "接続",
-      dev_link_missing_title: "先にもう一方のデバイスを追加してください",
-      dev_link_missing_text: "このブラウザの「あなたのデバイス」にまだありません。そのデバイスに表示されたサインインコードを入力すると、追加されて 2 台が接続されます。",
+      dev_link_self_title: "先に接続を始めたデバイスを追加してください",
+      dev_link_self_text: "このブラウザの「あなたのデバイス」に、接続を始めたデバイスがまだありません。そのデバイスに表示されたサインインコードを入力すると、追加されて 2 台が接続されます。",
+      dev_link_peer_title: "先に見つかったデバイスを追加してください",
+      dev_link_peer_text: "このブラウザの「あなたのデバイス」に、見つかったデバイスがまだありません。そのデバイスに表示されたサインインコードを入力すると、追加されて 2 台が接続されます。",
+      dev_link_both_title: "先に 2 台とも追加してください",
+      dev_link_both_text: "このブラウザの「あなたのデバイス」に、どちらのデバイスもまだありません。まず一方に表示されたサインインコードを入力してください。追加されると、続けてもう一方の追加をご案内します。",
       dev_link_missing_go: "サインインコードを入力",
       dev_added: "{name} を追加しました。", dev_confirm_title: "このデバイスを追加しますか？", dev_confirm_text: "{name}（{host}）",
       dev_remove_title: "{name} を削除しますか？", dev_remove_text: "デバイス自体はそのままで、この一覧から外れるだけです。",
@@ -241,6 +273,7 @@
       acc_show_title: "あなたのアカウントキー",
       acc_show_note: "パスワードマネージャーに保存するか印刷してください。表示は一度だけで、誰も復元できません。",
       acc_saved: "保存しました", acc_signed: "デバイスはアカウントキーで保存されています。",
+      acc_nostore: "このブラウザはストレージに書き込めません。サインインは、このタブを再読み込みするか閉じるまでしか続きません。",
       acc_add_passkey: "パスキーを追加", acc_passkey_added: "パスキーを追加しました。",
       acc_passkey_noprf: "このパスキーではキーを保存できません。アカウントキーを使ってください。",
       acc_passkey_fail: "パスキーを使えませんでした。", acc_passkey_unsupported: "このブラウザはパスキーに対応していません。",
@@ -289,11 +322,23 @@
   // ------------------------------------------------------------- storage
   // localStorage keys. Values are this browser's own; the service never
   // receives them in clear.
-  var K = { vault: "zd.vault", account: "zd.account", version: "zd.version", claim: "zd.claim", guide: "zd.guide.add", pending: "zd.pending" };
+  var K = {
+    vault: "zd.vault", account: "zd.account", version: "zd.version", claim: "zd.claim", guide: "zd.guide.add", pending: "zd.pending",
+    format: "zd.format", recover: "zd.recover"
+  };
   // When localStorage is disabled or full, everything continues in memory
   // for this tab (and the page says so), instead of losing each write.
+  // Memory lasts until the page is reloaded or closed.
   var mem = {};
   var storageBroken = false;
+  // stored: keys that may be in localStorage (found there at load, or
+  // written since). A deletion that cannot be confirmed matters only for
+  // these. forgetFailed: one could not be confirmed; the page says so.
+  var stored = {};
+  var forgetFailed = false;
+  Object.keys(K).forEach(function (n) {
+    try { if (localStorage.getItem(K[n]) !== null) stored[K[n]] = true; } catch (e) { stored[K[n]] = true; }
+  });
   function breakStorage() {
     if (storageBroken) return;
     storageBroken = true;
@@ -315,13 +360,31 @@
   }
   function save(key, value) {
     var str = value === null || value === undefined ? null : JSON.stringify(value);
+    if (str === null) { forget(key); return; }
     if (!storageBroken) {
-      try {
-        if (str === null) localStorage.removeItem(key); else localStorage.setItem(key, str);
-        return;
-      } catch (e) { breakStorage(); }
+      try { localStorage.setItem(key, str); stored[key] = true; return; } catch (e) { breakStorage(); }
     }
     mem[key] = str;
+  }
+  // forget deletes key from localStorage itself, also after a write failed
+  // and the page went on in memory: the copy on disk would come back on
+  // the next load. It checks that the key is gone; when that cannot be
+  // confirmed, the key reads as gone for the rest of this page's life and
+  // forgetFailed is set, for the page to tell the user.
+  function forget(key) {
+    var gone = false;
+    try { localStorage.removeItem(key); gone = localStorage.getItem(key) === null; } catch (e) { gone = false; }
+    if (!gone && !stored[key]) gone = true; // nothing of ours was ever there
+    if (gone) delete stored[key];
+    else { breakStorage(); forgetFailed = true; }
+    if (storageBroken) mem[key] = null;
+    return gone;
+  }
+  // onDisk: key's value here is the one in localStorage, so a reload
+  // keeps it.
+  function onDisk(key) {
+    if (!storageBroken) return true;
+    try { return localStorage.getItem(key) === rawGet(key); } catch (e) { return false; }
   }
   try { localStorage.setItem("zd.probe", "1"); localStorage.removeItem("zd.probe"); } catch (e) { breakStorage(); }
   function session(key, value) {
@@ -472,8 +535,23 @@
         typeof d.token === "string" && d.token.length > 0 && d.token.length < 4096;
     } catch (e) { return false; }
   }
+  // addressesOf returns a device's addresses in the order to try them: url
+  // first, then the others it reported ("urls"). Only names of the same
+  // device are kept (the same <id>.<domain>, any port), so a device's token
+  // never goes to another host.
+  function addressesOf(d) {
+    var first = new URL(d.url).href, base = deviceBase(first), out = [first];
+    (Array.isArray(d.urls) ? d.urls : []).forEach(function (u) {
+      try { u = deviceURL(u); } catch (e) { return; }
+      if (base && deviceBase(u) === base && out.length < MAX_ADDRESSES && out.indexOf(u) < 0) out.push(u);
+    });
+    return out;
+  }
   function cleanDevice(d) {
-    return { id: d.id, name: String(d.name || d.id).slice(0, 80), url: new URL(d.url).href, token: d.token, public: !!d.public };
+    var c = { id: d.id, name: String(d.name || d.id).slice(0, 80), url: new URL(d.url).href, token: d.token, public: !!d.public };
+    var urls = addressesOf(d);
+    if (urls.length > 1) c.urls = urls;
+    return c;
   }
   function mergeDevices(a, b) {
     // b wins for the same id; order: a first, then new ones from b.
@@ -531,7 +609,11 @@
     if (load(K.account, null)) { syncState = "saving"; renderDevices(); }
     var run = syncing.then(function () { return doSync(opts || {}); });
     syncing = run.then(function () {}, function () {});
+    // Each sync that settles is announced, for testdata/browser-check.mjs.
+    var announce = function (r) { window.dispatchEvent(new CustomEvent("zd-sync", { detail: String(r) })); };
+    run.then(announce, function () { announce("error"); });
     run.then(function (r) {
+      if (r === "ok") offerRecovery();
       if (seq !== syncSeq) return;
       syncState = r === "failed" ? "failed" : "saved";
       renderDevices();
@@ -550,8 +632,13 @@
     var doc = JSON.parse(dec.decode(plain));
     return { devices: Array.isArray(doc.devices) ? doc.devices : [], updated: r.data.updated, found: true };
   }
-  async function writeRemote(v, devices, prev) {
+  // writeRemote encrypts devices and puts them in the vault, unless live()
+  // has turned false by the time the encryption is done (a sign-out, a
+  // deletion or another account meanwhile): then it sends nothing and
+  // resolves null.
+  async function writeRemote(v, devices, prev, live) {
     var blob = b64url(await seal(v.key, enc.encode(JSON.stringify({ v: 1, devices: devices })), enc.encode(v.id)));
+    if (!live()) return null;
     return api("PUT", "/v1/vaults/" + v.id, { blob: blob, prev_updated: prev }, vaultHeaders(v));
   }
   // Returns "none" (no account), "ok", "stale" (superseded), "gone" (the
@@ -574,8 +661,8 @@
         commitSync(merged, remote.updated, snap);
         return "ok";
       }
-      var w = await writeRemote(v, merged, remote.found ? remote.updated : 0);
-      if (!live()) return "stale";
+      var w = await writeRemote(v, merged, remote.found ? remote.updated : 0, live);
+      if (!w || !live()) return "stale";
       if (w.status === 200) { commitSync(merged, w.data.updated, snap); return "ok"; }
       if (w.status === 404 && !opts.create) { vaultGone(); return "gone"; }
       if (w.status !== 409) throw new Error("vault write " + w.status);
@@ -594,16 +681,78 @@
     setLocalDevices(applyPending(merged, p));
     save(K.version, version);
   }
+  // signOutLocally forgets the account here. It reports false when some
+  // of it could not be confirmed gone from this browser's storage.
   function signOutLocally(keepDevices) {
     generation++;
-    save(K.account, null); save(K.version, null); save(K.pending, null);
+    forgetFailed = false;
+    if (keepDevices) {
+      // The list stays in this browser only, with any copy kept for the
+      // user to decide on (see migrate).
+      var r = load(K.recover, null);
+      if (r && Array.isArray(r.devices)) setLocalDevices(mergeDevices(localDevices(), r.devices));
+    }
+    save(K.account, null); save(K.version, null); save(K.pending, null); save(K.format, null); save(K.recover, null);
     if (!keepDevices) save(K.vault, null);
     syncState = "saved";
+    return !forgetFailed;
   }
   function vaultGone() {
-    signOutLocally(true);
+    var ok = signOutLocally(true);
     renderAccount(); renderDevices();
-    say("dev-status", t.dev_vault_gone, true);
+    say("dev-status", ok ? t.dev_vault_gone : t.dev_vault_gone + " " + t.forget_failed, true);
+  }
+
+  // Browsers signed in with an older version kept only the list (zd.vault),
+  // without zd.pending: a device added there while offline is in the list
+  // and nowhere else, and so is a device removed in another browser since.
+  // The two cannot be told apart. Before the first sync replaces the list
+  // with the vault's, a copy is kept (zd.recover); after it, the user
+  // decides about the devices only that copy has. zd.format marks a
+  // browser that keeps zd.pending.
+  var FORMAT = 2;
+  function migrate() {
+    if (!load(K.account, null) || load(K.format, 0) >= FORMAT) return;
+    var list = localDevices();
+    if (list.length && !load(K.recover, null)) save(K.recover, { v: 1, devices: list });
+    save(K.format, FORMAT);
+  }
+  // recoverable: the kept devices that the list does not have as they are.
+  function recoverable() {
+    var r = load(K.recover, null);
+    if (!r || !Array.isArray(r.devices)) return [];
+    var have = {};
+    localDevices().forEach(function (d) { have[d.id] = JSON.stringify(cleanDevice(d)); });
+    return r.devices.filter(validDevice).map(cleanDevice).filter(function (d) { return have[d.id] !== JSON.stringify(d); });
+  }
+  var offering = false, recoveryLater = false;
+  async function offerRecovery() {
+    if (offering || recoveryLater || !load(K.account, null) || !load(K.recover, null)) return;
+    var extra = recoverable();
+    if (!extra.length) { save(K.recover, null); return; }
+    offering = true;
+    var n;
+    try {
+      n = await choose({
+        title: t.dev_recover_title,
+        text: fmt(t.dev_recover_text, { names: extra.map(function (d) { return d.name; }).join(", ") }),
+        choices: [{ title: t.dev_recover_keep, sub: t.dev_recover_keep_sub }, { title: t.dev_recover_drop, sub: t.dev_recover_drop_sub }]
+      });
+    } finally { offering = false; }
+    if (!load(K.account, null)) return; // signed out meanwhile: the copy went into the list
+    if (n === 0) {
+      var p = pending();
+      extra.forEach(function (d) { p.put[d.id] = d; p.del = p.del.filter(function (id) { return id !== d.id; }); });
+      setPending(p);
+      setLocalDevices(applyPending(localDevices(), p));
+      save(K.recover, null);
+      renderDevices();
+      sync();
+    } else if (n === 1) {
+      save(K.recover, null);
+    } else {
+      recoveryLater = true; // the copy stays; the next visit asks again
+    }
   }
 
   function addDevice(d) {
@@ -633,7 +782,15 @@
 
   // ------------------------------------------------------------- dialog
   var dialog = $("dialog");
-  function ask(opts) {
+  // One question at a time: a second one waits until the first is answered.
+  var dialogQueue = Promise.resolve();
+  function queued(fn) {
+    var run = dialogQueue.then(fn);
+    dialogQueue = run.then(function () {}, function () {});
+    return run;
+  }
+  function ask(opts) { return queued(function () { return askNow(opts); }); }
+  function askNow(opts) {
     return new Promise(function (resolve) {
       $("dialog-title").textContent = opts.title || "";
       $("dialog-text").textContent = opts.text || "";
@@ -655,7 +812,8 @@
   $("dialog-key-copy").addEventListener("click", function () { copyText($("dialog-key-text").textContent, this); });
   // choose: the same dialog with one button per choice ({title, sub});
   // resolves with the index picked, or -1.
-  function choose(opts) {
+  function choose(opts) { return queued(function () { return chooseNow(opts); }); }
+  function chooseNow(opts) {
     return new Promise(function (resolve) {
       $("dialog-title").textContent = opts.title || "";
       $("dialog-text").textContent = opts.text || "";
@@ -771,12 +929,19 @@
     for (var i = 0; i < Math.min(2, labels.length); i++) if (/^[a-z2-7]{12}$/.test(labels[i])) return labels[i];
     return "";
   }
+  // deviceBase is "<id>.<domain>" of a device's name, "" when it has none.
+  function deviceBase(url) {
+    var labels = new URL(url).hostname.split(".");
+    for (var i = 0; i < Math.min(2, labels.length); i++) if (/^[a-z2-7]{12}$/.test(labels[i])) return labels.slice(i).join(".");
+    return "";
+  }
   function liveExpected() {
     return (session("zd.expect") || []).filter(function (e) { return e && e.state && Array.isArray(e.origins) && Date.now() - e.at < EXPECT_FOR; });
   }
-  function expect(urls, state, claim) {
+  // used: the address this browser opened, which answered from here.
+  function expect(urls, state, claim, used) {
     var list = liveExpected();
-    list.push({ origins: urls.map(function (u) { return new URL(u).origin; }), id: deviceIdOf(urls[0]), state: state, claim: claim || "", at: Date.now() });
+    list.push({ origins: urls.map(function (u) { return new URL(u).origin; }), id: deviceIdOf(urls[0]), state: state, claim: claim || "", used: used ? new URL(used).origin : "", at: Date.now() });
     session("zd.expect", list.slice(-8));
   }
   // takeExpected returns the remembered visit the "#add=" for d with this
@@ -853,7 +1018,7 @@
   }
   function goSignIn(url, urls, proof, claim) {
     var state = b64url(randomBytes(16));
-    expect(urls, state, claim);
+    expect(urls, state, claim, url);
     // The fragment carries the proof and the state to the device; it never
     // reaches a server.
     location.assign(url + "q/code#p=" + proof + "&s=" + state);
@@ -863,20 +1028,21 @@
   // several answers, the user picks one. It resolves false when the user
   // cancels (nothing was opened), true when the page is leaving.
   async function openDevice(urls, proof, claim, progress) {
-    var url = urls[0];
-    if (urls.length > 1) {
-      if (progress) progress(t.finding);
-      url = "";
-      for (var i = 0; i < urls.length && !url; i++) if (await answers(urls[i])) url = urls[i];
-      if (!url) {
-        var n = await choose({ title: t.pick_title, text: t.pick_text, choices: urls.map(addressChoice) });
-        if (n < 0) return false;
-        url = urls[n];
-      }
-    }
+    var url = await pickAddress(urls, progress);
+    if (!url) return false;
     if (progress) progress(t.opening);
     goSignIn(url, urls, proof, claim);
     return true;
+  }
+  // pickAddress returns the first of urls that answers from this browser;
+  // when none of several does, the one the user picks, or "" when they
+  // cancel. A single address is returned as it is.
+  async function pickAddress(urls, progress) {
+    if (urls.length < 2) return urls[0];
+    if (progress) progress(t.finding);
+    for (var i = 0; i < urls.length; i++) if (await answers(urls[i])) return urls[i];
+    var n = await choose({ title: t.pick_title, text: t.pick_text, choices: urls.map(addressChoice) });
+    return n < 0 ? "" : urls[n];
   }
 
   // --------------------------------------------------------- devices
@@ -896,7 +1062,7 @@
       openBtn.href = d.url;
       openBtn.addEventListener("click", function (ev) {
         ev.preventDefault();
-        location.assign(d.url + "q/code#t=" + encodeURIComponent(d.token));
+        openSaved(d);
       });
       var rm = document.createElement("button"); rm.type = "button"; rm.className = "text-link"; rm.textContent = t.dev_remove;
       rm.addEventListener("click", function () {
@@ -912,7 +1078,7 @@
     $("dev-connect").hidden = list.length < 2;
     $("dev-connect-note").hidden = list.length < 2;
     var signed = !!load(K.account, null);
-    var state = !signed ? "local" : syncState === "saving" ? "saving" : syncState === "failed" || hasPending() ? "failed" : "saved";
+    var state = storeState();
     var text = { local: t.dev_local, saving: t.dev_saving, failed: t.dev_unsynced, saved: t.dev_synced }[state];
     $("dev-store-text").textContent = storageBroken ? t.dev_nostore : text;
     $("dev-store-link").textContent = signed ? t.dev_synced_link : t.dev_local_link;
@@ -920,16 +1086,54 @@
     $("dev-store-retry").hidden = state !== "failed";
     $("dev-store").hidden = list.length === 0 && !signed && !storageBroken;
     $("dev-store").setAttribute("data-state", storageBroken ? "nostore" : state);
+    renderAccountSync();
+  }
+  // storeState: where this browser's list stands, the same on Your devices
+  // and Account: "local" (no account), "saving", "failed" (a sync failed or
+  // a change is not in the vault yet) or "saved".
+  function storeState() {
+    if (!load(K.account, null)) return "local";
+    if (syncState === "saving") return "saving";
+    return syncState === "failed" || hasPending() ? "failed" : "saved";
+  }
+  function renderAccountSync() {
+    var state = storeState();
+    var text = { local: "", saving: t.dev_saving, failed: t.dev_unsynced, saved: t.acc_signed }[state];
+    // The key itself held in memory only (written after storage broke): a
+    // reload signs this browser out. A key still on disk stays.
+    var memOnly = state !== "local" && !onDisk(K.account);
+    $("acc-sync-text").textContent = memOnly ? t.acc_nostore : text;
+    $("acc-retry").hidden = state !== "failed";
+    $("acc-sync").setAttribute("data-state", memOnly ? "nostore" : state);
+  }
+  // openSaved opens a saved device at the first of its addresses that
+  // answers from here (the one that worked when it was added comes first).
+  var opening = false;
+  async function openSaved(d) {
+    if (opening) return;
+    opening = true;
+    try {
+      var url = await pickAddress(addressesOf(d), function (m) { say("dev-status", m); });
+      if (!url) { say("dev-status", t.dev_open_none, true); return; }
+      say("dev-status", t.opening);
+      location.assign(url + "q/code#t=" + encodeURIComponent(d.token));
+    } finally { opening = false; }
   }
   $("dev-store-retry").addEventListener("click", function () { sync(); });
+  $("acc-retry").addEventListener("click", function () { sync(); });
   onShow.devices = renderDevices;
 
   // Connect them: visit each device with the others as peers. A device
   // takes at most 16 peers per link and at most 16 KiB of JSON, and
   // tokens of at most 256 characters (agent/https_api.go), so the peers
   // go in batches; each batch is one visit and its results are kept.
+  // The device counts bytes of UTF-8 (Go's len), so this page does too.
   var LINK_MAX_PEERS = 16, LINK_MAX_JSON = 16000, LINK_MAX_TOKEN = 256;
-  function peerEntry(d) { return { id: d.id, name: d.name, url: d.url, token: d.token, public: !!d.public }; }
+  function peerEntry(d) {
+    var e = { id: d.id, name: d.name, url: d.url, token: d.token, public: !!d.public };
+    if (d.urls) e.urls = d.urls;
+    return e;
+  }
   function linkJSON(a, peers) {
     return JSON.stringify({ v: 1, token: a.token, peers: peers.map(peerEntry), return: location.origin + "/" });
   }
@@ -1003,8 +1207,10 @@
 
   // A device's Settings › Devices › Found on this network › Connect, opened
   // from here, sends "#connect=" with its own id and the found device's.
-  // This browser holds both tokens; with either missing, the user adds
-  // that device first with its sign-in code, and the link follows.
+  // This browser holds both tokens; for each one missing, the user adds
+  // that device with its sign-in code, one at a time, and the link follows.
+  // The page names the missing one by its part: the device the user came
+  // from, or the device it found.
   var PENDING_LINK_FOR = 30 * 60 * 1000;
   async function connectPair(aId, peerId) {
     var list = localDevices();
@@ -1012,7 +1218,10 @@
     var b = list.filter(function (d) { return d.id === peerId; })[0];
     if (!a || !b) {
       session("zd.link", { id: aId, peer: peerId, at: Date.now() });
-      var go = await ask({ title: t.dev_link_missing_title, text: t.dev_link_missing_text, ok: t.dev_link_missing_go, cancel: t.not_now });
+      var q = !a && !b ? { title: t.dev_link_both_title, text: t.dev_link_both_text }
+        : !a ? { title: t.dev_link_self_title, text: t.dev_link_self_text }
+        : { title: t.dev_link_peer_title, text: t.dev_link_peer_text };
+      var go = await ask({ title: q.title, text: q.text, ok: t.dev_link_missing_go, cancel: t.not_now });
       if (go) show("code", true);
       return;
     }
@@ -1021,11 +1230,12 @@
     if (!(await ask({ title: fmt(t.dev_link_title, { name: a.name, peer: b.name }), text: fmt(t.dev_link_text, { name: a.name, peer: b.name }), ok: t.dev_link_go, cancel: t.not_now }))) return;
     startLinks(planLinks([a], function () { return [b]; }));
   }
-  function resumePendingLink() {
+  // resumePendingLink continues a pending "#connect=" once one of its two
+  // devices has been added: it links them, or asks for the other one.
+  function resumePendingLink(added) {
     var p = session("zd.link");
     if (!p || Date.now() - p.at > PENDING_LINK_FOR) { session("zd.link", null); return; }
-    var ids = localDevices().map(function (d) { return d.id; });
-    if (ids.indexOf(p.id) >= 0 && ids.indexOf(p.peer) >= 0) connectPair(p.id, p.peer);
+    if (added === p.id || added === p.peer) connectPair(p.id, p.peer);
   }
 
   // ------------------------------------------------------ add a device
@@ -1399,6 +1609,7 @@
     var pk = !!(window.PublicKeyCredential && navigator.credentials);
     $("acc-passkey").hidden = !pk;
     $("acc-add-passkey").hidden = !pk;
+    renderAccountSync();
   }
   onShow.account = function () {
     renderAccount();
@@ -1411,7 +1622,7 @@
     if (requireExisting && !remote.found) return "empty";
     // This browser's list goes into the account: the user asked for it.
     generation++;
-    save(K.account, normalize(key)); save(K.version, null);
+    save(K.account, normalize(key)); save(K.version, null); save(K.format, FORMAT);
     markAllPending();
     var r;
     try { r = await sync(); } catch (e) { return "failed"; }
@@ -1422,13 +1633,13 @@
     var key = crockford(randomBytes(15));
     try {
       generation++;
-      save(K.account, key); save(K.version, null);
+      save(K.account, key); save(K.version, null); save(K.format, FORMAT);
       markAllPending();
       if ((await sync({ create: true })) !== "ok" || !load(K.version, 0)) throw new Error("not saved");
     } catch (e) {
-      signOutLocally(true);
+      var gone = signOutLocally(true);
       renderDevices();
-      say("acc-status", t.error, true);
+      say("acc-status", gone ? t.error : t.error + " " + t.forget_failed, true);
       return;
     }
     renderAccount();
@@ -1454,8 +1665,9 @@
   $("acc-signout").addEventListener("click", async function () {
     var unsaved = hasPending() || syncState !== "saved";
     if (!(await ask({ title: t.acc_signout_title, text: unsaved ? t.acc_signout_unsynced : t.acc_signout_text, ok: t.acc_signout }))) return;
-    signOutLocally(false);
+    var gone = signOutLocally(false);
     renderAccount(); renderDevices();
+    if (!gone) say("acc-status", t.forget_failed, true);
   });
   $("acc-delete").addEventListener("click", async function () {
     if (!(await ask({ title: t.acc_delete_title, text: fmt(t.acc_delete_text, { site: location.host }), ok: t.acc_delete_go }))) return;
@@ -1466,9 +1678,9 @@
     var r;
     try { r = await api("DELETE", "/v1/vaults/" + v.id, undefined, vaultHeaders(v)); } catch (e) { r = { status: 0 }; }
     if (r.status !== 204 && r.status !== 404) { say("acc-status", t.error, true); sync(); return; }
-    signOutLocally(false);
+    var gone = signOutLocally(false);
     renderAccount(); renderDevices();
-    say("acc-status", t.acc_deleted);
+    say("acc-status", gone ? t.acc_deleted : t.acc_deleted + " " + t.forget_failed, !gone);
   });
 
   // Passkeys with PRF. The PRF output never leaves this browser: it is
@@ -1659,7 +1871,9 @@
       if (!d || d.v !== 1 || !validDevice(d)) return;
       var host = new URL(d.url).host;
       var old = localDevices().filter(function (x) { return x.id === d.id; })[0];
-      var changes = old && (old.token !== d.token || old.url !== cleanDevice(d).url);
+      // A new token, or names of another host, asks first; the same
+      // device's addresses in another order or set do not.
+      var changes = old && (old.token !== d.token || (deviceBase(old.url) || old.url) !== (deviceBase(d.url) || cleanDevice(d).url));
       // A matching state uses up the remembered visit, so it is never reused.
       var wanted = takeExpected(d, d.state);
       if (!wanted || changes) {
@@ -1668,8 +1882,30 @@
         if (!yes) return;
       }
       returned(d.id, wanted);
-      if (addDevice(d)) say("dev-status", fmt(t.dev_added, { name: d.name || d.id }));
-      resumePendingLink();
+      // The address this browser reached it at goes first.
+      var addrs = addressesOf(d);
+      var used = wanted && wanted.used ? addrs.filter(function (u) { return new URL(u).origin === wanted.used; })[0] : "";
+      if (used) addrs = [used].concat(addrs.filter(function (u) { return u !== used; }));
+      var keep = Object.assign({}, d, { url: addrs[0], urls: addrs });
+      if (addDevice(keep)) say("dev-status", fmt(t.dev_added, { name: d.name || d.id }));
+      resumePendingLink(d.id);
+      return;
+    }
+    if (h.indexOf("#done=") === 0) {
+      // The device's receipt that a sign-in this tab started has finished,
+      // when the user chose not to add it to Your devices: the claim key is
+      // used up, and the browser goes back to the device. It carries no
+      // token. Only a receipt for a visit this tab remembers counts.
+      history.replaceState(null, "", location.pathname);
+      var r;
+      try { r = JSON.parse(dec.decode(unb64url(h.slice(6)))); } catch (e) { return; }
+      var ru;
+      try { ru = deviceURL(r.url); } catch (e) { return; }
+      if (!r || r.v !== 1 || !/^[a-z2-7]{12}$/.test(String(r.id))) return;
+      var hit = takeExpected({ id: r.id, url: ru }, r.state);
+      if (!hit) return;
+      returned(r.id, hit);
+      location.replace((hit.used || new URL(ru).origin) + "/");
       return;
     }
     if (h.indexOf("#linked=") === 0) {
@@ -1690,6 +1926,7 @@
   }
 
   // ------------------------------------------------------------- start
+  migrate();
   show(ROUTES[location.pathname] || "devices", false);
   handleIncoming();
   // A device can also send the fragment to a zerodesk.cc tab already open.
