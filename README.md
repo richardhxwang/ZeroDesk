@@ -307,7 +307,7 @@ Later, on the same network, open `http://zerodesk.local:8686` or the device's IP
 
 A claim key does nothing in this mode: the device stores one given with `--claim`, but never posts it, so a zerodesk.cc page waiting for it keeps waiting. Leave `--claim` out, and sign in with the link above.
 
-This suits devices on your local network. On a cloud server the link crosses the internet unencrypted, and the terminal suggests an SSH tunnel through the address and port ZeroDesk listens on, for example: on your computer run `ssh -L 8686:127.0.0.1:8686 root@203.0.113.10`, keep it running, and open `http://localhost:8686/q/…` (the same link with `localhost:8686` as the address). Copy the command the terminal prints: it names the address ZeroDesk listens on (for example `[::1]` when it listens only there), and for a port below 1024 it uses port 8686 on your computer.
+This suits devices on your local network. On a cloud server the link crosses the internet unencrypted, and the terminal suggests an SSH tunnel through the address and port ZeroDesk listens on, for example: on your computer run `ssh -o ExitOnForwardFailure=yes -L '127.0.0.1:8686:127.0.0.1:8686' root@203.0.113.10`, keep it running, and open `http://127.0.0.1:8686/q/…` (the same link with `127.0.0.1:8686` as the address). Copy the command the terminal prints: it names the address ZeroDesk listens on (for example `[::1]` when it listens only there), the quotes keep zsh from misreading it, and for a port below 1024 it uses port 8686 on your computer. If ssh exits because the local port is already in use, do not open the link: another tunnel may be holding that port. Use the second command the terminal prints, which uses another local port, and open the link it gives.
 
 #### Your own domain
 
