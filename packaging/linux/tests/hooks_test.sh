@@ -700,43 +700,146 @@ else
 	echo "skip - cloudflared install at install time (cloudflared is on this machine's PATH)"
 fi
 
-# --- r5-8, r5-9: Raspberry Pi first boot
+# --- r5-8, r5-9, r6-5, r6-6: Raspberry Pi first boot
 fb=$here/../../raspberrypi/zerodesk-firstboot.sh
-fbrel() { # fbrel <exit status>: a release whose install.sh prints sign-in lines
+# grep and sed that write their arguments down: no value may be one
+mkdir -p "$tmp/bin-fb"
+for c in grep sed; do
+	real=$(command -v $c)
+	printf '#!/bin/sh\necho "%s $*" >> "$R/argv"\nexec %s "$@"\n' "$c" "$real" > "$tmp/bin-fb/$c"; chmod +x "$tmp/bin-fb/$c"
+done
+fbrel() { # fbrel <exit status> <stored keys> [interrupted]: a release whose install.sh prints sign-in lines and writes its result
 	mkdir -p "$R/fbrel"
+	case "$1" in 0) st=ok er="" ;; 5) st=error er=service_failed ;; 7) st=error er=signin_failed ;; 9) st=error er=tunnel_failed ;; *) st=error er=other ;; esac
 	cat > "$R/fbrel/install.sh" <<FBEOF
 #!/bin/sh
-echo "\$*" > "$R/fb-args"; cat "\$3" > "$R/fb-opts"; ls -l "\$3" | cut -c1-10 > "$R/fb-mode"
-echo "zerodesk: runs as 'bob'"
+echo "\$*" >> "$R/fb-args"; echo run >> "$R/fb-runs"
+res=""
+while [ \$# -gt 0 ]; do
+	case "\$1" in
+		--options-file) cat "\$2" > "$R/fb-opts"; ls -l "\$2" | cut -c1-10 > "$R/fb-mode"; shift ;;
+		--result-file) res=\$2; shift ;;
+	esac
+	shift
+done
+echo "zerodesk: runs as 'bob'" >&2
+echo "zerodesk: a link that slipped through: https://x.example/q/SECRETlinkKEYstderr" >&2
+echo "something else WXYZ-2345" >&2
 echo "在电脑浏览器中打开 zerodesk.cc，输入登录码 WXYZ-2345"
 echo "Or open this one-time sign-in link (10 minutes, works once): https://10-0-0-7.abcdefghijkl.zerodesk.cc:8686/q/SECRETlinkKEYabcdefghij"
-printf 'ZERODESK_STATUS=ok\nZERODESK_SIGNIN_URL=https://10-0-0-7.abcdefghijkl.zerodesk.cc:8686/q/SECRETlinkKEYabcdefghij\nZERODESK_CODE=WXYZ-2345\nZERODESK_REACHABLE=yes\nZERODESK_ERROR=\n'
+[ "$3" = interrupted ] || printf 'ZERODESK_STATUS=$st\nZERODESK_SIGNIN_URL=https://10-0-0-7.abcdefghijkl.zerodesk.cc:8686/q/SECRETlinkKEYabcdefghij\nZERODESK_CODE=WXYZ-2345\nZERODESK_REACHABLE=yes\nZERODESK_ERROR=$er\n'
+[ -z "\$res" ] || printf 'ZERODESK_STATUS=$st\nZERODESK_REACHABLE=yes\nZERODESK_ERROR=$er\nZERODESK_STORED=$2\n' > "\$res"
 exit $1
 FBEOF
 }
-fbrun() { # fbrun <release url>
-	( PATH=$stubs:$PATH ZD_BOOT_TXT=$R/boot/zerodesk.txt ZD_FIRSTBOOT_LOG=$R/fb.log ZD_FIRSTBOOT_STATE=$R/fbstate \
-	  ZD_FIRSTBOOT_TRIES=1 ZD_RELEASE_URL=$1 sh "$fb"; echo "rc=$?" ) > "$R/out" 2>&1
+fbrun() { # fbrun <release url> [<first-boot script>]
+	( PATH=$tmp/bin-fb:$stubs:$PATH ZD_BOOT_TXT=$R/boot/zerodesk.txt ZD_FIRSTBOOT_LOG=$R/fb.log ZD_FIRSTBOOT_STATE=${FBSTATE:-$R/fbstate} \
+	  ZD_FIRSTBOOT_TRIES=1 ZD_FIRSTBOOT_BIN=$R/agent ZD_RELEASE_URL=$1 sh "${2:-$fb}"; echo "rc=$?" ) > "$R/out" 2>&1
+}
+fbagent() { # fbagent <exit status>: the installed agent, for -install-cloudflared
+	printf '#!/bin/sh\necho "agent $*" >> "$R/calls"\necho "zerodesk: cloudflared: installed or not"\nexit %s\n' "$1" > "$R/agent"; chmod +x "$R/agent"
+}
+nosecrets() { # nothing that signs in, in the log or on a grep/sed command line
+	hasnt "$R/fb.log" SECRETlinkKEY && hasnt "$R/fb.log" WXYZ-2345 && hasnt "$R/fb.log" "$SECRET_CLAIM" &&
+		hasnt "$R/argv" WXYZ-2345 && hasnt "$R/argv" SECRETlinkKEY && hasnt "$R/argv" "$SECRET_CLAIM"
 }
 newroot
 mkdir -p "$R/boot"; printf 'claim=%s\r\nuser=bob\r\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
-fbrel 0; fbrun "file://$R/fbrel"
-check "first boot: installs with the values (user= as --user, the rest in a 0600 file)" \
-	eval 'rc_is 0 && has "$R/fb-args" "--user bob" && has "$R/fb-opts" "claim=$SECRET_CLAIM" && hasnt "$R/fb-opts" "user=" && [ "$(cat "$R/fb-mode")" = "-rw-------" ]'
-check "first boot: the log has no sign-in link or code; zerodesk.txt and the kept values gone after success" \
-	eval 'hasnt "$R/fb.log" SECRETlinkKEY && hasnt "$R/fb.log" WXYZ-2345 && hasnt "$R/fb.log" "$SECRET_CLAIM" && has "$R/fb.log" "runs as" && [ ! -e "$R/boot/zerodesk.txt" ] && [ ! -e "$R/fbstate" ]'
+fbrel 0 "claim"; fbrun "file://$R/fbrel"
+check "first boot: installs with the values (user= as --user, the rest in a 0600 file), asks for a result file" \
+	eval 'rc_is 0 && has "$R/fb-args" "--user bob" && has "$R/fb-args" "--result-file" && has "$R/fb-args" "--start" && has "$R/fb-opts" "claim=$SECRET_CLAIM" && hasnt "$R/fb-opts" "user=" && [ "$(cat "$R/fb-mode")" = "-rw-------" ]'
+check "first boot: the log has install.sh's own messages and the allowed result fields only; zerodesk.txt and the kept values gone after success" \
+	eval 'nosecrets && has "$R/fb.log" "runs as" && has "$R/fb.log" "status=ok error=none reachable=yes" && has "$R/fb.log" "/q/(removed)" && [ ! -e "$R/boot/zerodesk.txt" ] && [ ! -e "$R/fbstate" ]'
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+fbrel 7 "claim" interrupted; fbrun "file://$R/fbrel"
+check "first boot: install.sh printed the code but stopped before its machine lines: neither the code nor the link reaches the log or a command line" \
+	eval 'rc_is 7 && nosecrets && has "$R/fb.log" "error=signin_failed" && [ ! -e "$R/fbstate" ]'
 newroot
 mkdir -p "$R/boot"; printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
 fbrun "file://$R/nothing-here"
 check "first boot without network: zerodesk.txt gone from the card, the values kept in root's folder (0700)" \
 	eval 'rc_is 1 && [ ! -e "$R/boot/zerodesk.txt" ] && has "$R/fbstate/options" "claim=$SECRET_CLAIM" && [ "$(ls -ld "$R/fbstate" | cut -c1-10)" = "drwx------" ] && has "$R/out" "run it again"'
-fbrel 0; fbrun "file://$R/fbrel"
+fbrel 0 "claim"; fbrun "file://$R/fbrel"
 check "first boot run again: picks up the kept values, installs, then deletes them" \
 	eval 'rc_is 0 && has "$R/fb-opts" "claim=$SECRET_CLAIM" && has "$R/out" "kept in" && [ ! -e "$R/fbstate" ]'
+# a run again does only what is left (r6-6)
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\ntailscale_authkey=%s\n' "$SECRET_CLAIM" "$SECRET_TS" > "$R/boot/zerodesk.txt"
+fbrel 5 "claim"; fbrun "file://$R/fbrel"
+check "first boot, the service fails after the claim was stored: the claim is taken out of what is kept, the rest stays" \
+	eval 'rc_is 5 && hasnt "$R/fbstate/options" "claim=" && has "$R/fbstate/options" "tailscale_authkey=$SECRET_TS"'
+: > "$R/fb-opts"; fbrel 0 "tailscale_authkey"; fbrun "file://$R/fbrel"
+check "first boot run again after that: install.sh starts the service, without the claim (never armed again)" \
+	eval 'rc_is 0 && hasnt "$R/fb-opts" "claim=" && has "$R/fb-opts" "tailscale_authkey=" && has "$R/fb-args" "--start" && [ ! -e "$R/fbstate" ]'
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\ncloudflare_tunnel_token=%s\n' "$SECRET_CLAIM" "$SECRET_CF" > "$R/boot/zerodesk.txt"
+fbrel 9 "claim cloudflare_tunnel_token"; fbrun "file://$R/fbrel"
+check "first boot, all but cloudflared done (9): the stage is recorded, the stored values are not kept" \
+	eval 'rc_is 9 && [ "$(cat "$R/fbstate/stage")" = cloudflared ] && hasnt "$R/fbstate/options" "claim=" && hasnt "$R/fbstate/options" "cloudflare_tunnel_token=" && [ "$(grep -c . "$R/fb-runs")" = 1 ]'
+fbagent 1; fbrun "file://$R/fbrel"
+check "first boot run again, cloudflared fails again: only the agent's cloudflared install is tried, install.sh not run, the claim not stored" \
+	eval 'rc_is 9 && has "$R/calls" "agent -install-cloudflared" && [ "$(grep -c . "$R/fb-runs")" = 1 ] && [ -e "$R/fbstate/stage" ] && has "$R/fb.log" "cloudflared: installed or not"'
+fbagent 0; fbrun "file://$R/fbrel"
+check "first boot run again, cloudflared installs: done, nothing kept, install.sh still run only once" \
+	eval 'rc_is 0 && [ "$(grep -c . "$R/fb-runs")" = 1 ] && [ ! -e "$R/fbstate" ]'
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\nhttps=off\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+mkdir -p "$R/fbrel"; printf '#!/bin/sh\necho run >> "%s/fb-runs"\nkill -9 $$\n' "$R" > "$R/fbrel/install.sh"
+fbrun "file://$R/fbrel"
+check "first boot, install.sh killed half-way (no result): kept, marked as stopped part-way" eval '! rc_is 0 && [ -e "$R/fbstate/inflight" ] && has "$R/fbstate/options" "claim="'
+fbrel 0 "https"; fbrun "file://$R/fbrel"
+check "first boot run again after that: the claim (maybe stored and used) is not passed again; said so" \
+	eval 'rc_is 0 && hasnt "$R/fb-opts" "claim=" && has "$R/fb-opts" "https=off" && has "$R/fb.log" "not stored again"'
 newroot
 mkdir -p "$R/boot"; printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
-fbrel 5; fbrun "file://$R/fbrel"
-check "first boot, install fails: the values stay for running it again" eval 'rc_is 5 && has "$R/fbstate/options" "claim=$SECRET_CLAIM"'
+fbrel 5 "claim"; fbrun "file://$R/fbrel"
+printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+: > "$R/fb-opts"; fbrel 0 "claim"; fbrun "file://$R/fbrel"
+check "first boot: a new zerodesk.txt starts over (its claim is passed)" eval 'rc_is 0 && has "$R/fb-opts" "claim=$SECRET_CLAIM"'
+newroot
+mkdir -p "$R/boot"; printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+fbrel 5 "claim"; fbrun "file://$R/fbrel"
+check "first boot, install fails: what is left stays for running it again" eval 'rc_is 5 && [ -f "$R/fbstate/options" ] && has "$R/out" "run it again"'
+
+# --- r6-5: what vendor-data runs: the first-boot script is on the card, so
+# a first boot with no network at all leaves a script to run again
+vd=$here/../../raspberrypi/vendor-data
+check "vendor-data is what make-vendor-data.sh makes from zerodesk-firstboot.sh, and the site serves the same bytes" \
+	eval 'sh "$here/../../raspberrypi/make-vendor-data.sh" | cmp -s - "$vd" && cmp -s "$vd" "$here/../../../services/cert/web/vendor-data"'
+vd_path=$(sed -n 's/^  - path: //p' "$vd" | sed -n 1p)
+vd_once=$(sed -n 's/^  - path: //p' "$vd" | sed -n 2p)
+newroot
+# cloud-init's write_files: the blocks under content: |, six spaces in
+vd_block() { awk -v n="$1" '/^    content: \|$/ { c++; f = (c == n); next } f && /^(  - |[^ ])/ { exit } f { sub(/^      /, ""); print }' "$vd"; }
+vd_block 1 > "$R/vd-script"; vd_block 2 > "$R/vd-once"
+check "vendor-data: carries zerodesk-firstboot.sh byte for byte, and cloud-init's per-once script runs that very file (nothing downloaded first, no runcmd)" \
+	eval '[ "$vd_path" = /var/lib/zerodesk-firstboot/zerodesk-firstboot.sh ] && cmp -s "$R/vd-script" "$fb" && [ "$vd_once" = /var/lib/cloud/scripts/per-once/zerodesk-firstboot ] && [ "$(cat "$R/vd-once")" = "$(printf "#!/bin/sh\nexec sh %s" "$vd_path")" ] && hasnt "$vd" "^runcmd:" && hasnt "$vd" "^bootcmd:" && [ "$(grep -c "^    permissions: .0700.$" "$vd")" = 2 ]'
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; then
+	check "vendor-data: cloud-init's YAML gives the same script, paths and launcher" \
+		python3 -c 'import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+w = d["write_files"]
+ok = (set(d) == {"write_files"} and len(w) == 2 and w[0]["content"] == open(sys.argv[2]).read()
+      and w[1]["path"] == "/var/lib/cloud/scripts/per-once/zerodesk-firstboot"
+      and w[1]["content"] == "#!/bin/sh\nexec sh " + w[0]["path"] + "\n")
+sys.exit(0 if ok else 1)' "$vd" "$fb"
+else
+	echo "skip - vendor-data through a YAML parser (needs python3 with PyYAML)"
+fi
+# write_files puts both in place; cloud-init runs the per-once script
+# (its path moved under $R), offline
+mkdir -p "$R$(dirname "$vd_path")" "$R$(dirname "$vd_once")"; cp "$R/vd-script" "$R$vd_path"; chmod 0700 "$R$vd_path"
+sed -e "s#exec sh /#exec sh $R/#" "$R/vd-once" > "$R$vd_once"; chmod 0700 "$R$vd_once"
+mkdir -p "$R/boot"; printf 'claim=%s\n' "$SECRET_CLAIM" > "$R/boot/zerodesk.txt"
+FBSTATE=$R$(dirname "$vd_path"); fbrun "file://$R/no-network" "$R$vd_once"
+again=$(sed -n 's/.*run it again later: sudo sh //p' "$R/out" | tail -n 1)
+check "vendor-data, first boot fully offline: the command it says to run again exists, root's only" \
+	eval 'rc_is 1 && [ "$again" = "$R$vd_path" ] && [ -f "$again" ] && [ "$(ls -ld "$FBSTATE" | cut -c1-10)" = "drwx------" ] && has "$FBSTATE/options" "claim=$SECRET_CLAIM"'
+fbrel 0 "claim"; fbrun "file://$R/fbrel" "$again"
+check "vendor-data, that command once the network is up: installs with the kept values, then nothing is left" \
+	eval '[ "$again" = "$R$vd_path" ] && rc_is 0 && has "$R/fb-opts" "claim=$SECRET_CLAIM" && [ ! -e "$FBSTATE" ]'
+FBSTATE=""
 
 # --- 13 (live): the generated restart script waits for a held dpkg lock
 if [ "$(id -u)" = 0 ] && [ -d /proc/self/fd ] && [ -d /var/lib/dpkg ]; then
