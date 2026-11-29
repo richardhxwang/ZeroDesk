@@ -33,8 +33,8 @@ All answers are JSON; every error is `{"error":"…"}`.
 | `DELETE /v1/devices/{id}` | Bearer | Removes the device and every record under `<id>.<domain>`. `204`. |
 | `POST /v1/codes` | none | Body `{"lookup","blob","ttl"}`. Stores an opaque sign-in blob. `201 {"expires_in"}`. 20 per source address per hour. |
 | `GET /v1/codes/{lookup}` | none | `200 {"blob"}` once, then `404`. 900 per source address per hour. |
-| `GET/PUT/DELETE /v1/vaults/{id}` | `Vault <auth>` | The encrypted device list. `PUT {blob, prev_updated}` with optimistic concurrency (`409` on conflict); at most 64 KiB. |
-| `POST /v1/passkeys/register/{begin,finish}` | `Vault <auth>` | Adds a passkey that holds the account key, wrapped with the passkey's PRF output. |
+| `GET/PUT/DELETE /v1/vaults/{id}` | `Vault <auth>` | The encrypted device list. `PUT {blob, prev_updated}` with optimistic concurrency (`409` on conflict); `prev_updated: 0` creates; at most 64 KiB. A missing vault, a wrong auth and a malformed id answer the same `404` on every method. |
+| `POST /v1/passkeys/register/{begin,finish}` | `Vault <auth>` | Adds a passkey that holds the account key, wrapped with the passkey's PRF output. At most 10 per vault (`409`). |
 | `POST /v1/passkeys/login/{begin,finish}` | none | `{vault_id, wrapped}` after a valid assertion. |
 | `POST /v1/relay`, `PUT/GET /v1/relay/{slot}` | none | One ciphertext (≤ 2 KiB) from a signed-in browser to a new one; 10 minutes, deleted on read. |
 | `GET /healthz` | none | `200 {"status":"ok"}`; `503` when the DNS token is missing. |
@@ -54,23 +54,35 @@ the device-side design notes. Details of this implementation:
   entries; duplicates are merged. `names` is keyed by the canonical form
   of each address (`2001:db8::1`, not `2001:0DB8::1`).
 - **Apex record:** `<id>.<domain>` points at the source address only when
-  that address is in the reported list. `reachable` is present only then,
+  that address is in the reported list and is a public address (not
+  private, shared 100.64/10 or ULA: a self-hosted service on a LAN or
+  tailnet sees those). `reachable` is present only then,
   and only when `port` was sent: one TLS handshake attempt to
   `<source>:<port>` with a 3 s limit. A TLS alert also counts as
   reachable; nothing is logged.
 - **CSR:** its names (DNS SANs and the subject CN) must be a non-empty
-  subset of `*.<id>.<domain>` and `<id>.<domain>`, in lower case. No IP,
-  email or URI names. Keys: ECDSA P-256, or RSA 2048 to 4096 bits (Let's
+  subset of `*.<id>.<domain>` and `<id>.<domain>`, in lower case. The raw
+  subjectAltName extension may hold only dNSName entries (no IP, email,
+  URI, otherName, registeredID or any other type). Keys: ECDSA P-256, or RSA 2048 to 4096 bits (Let's
   Encrypt refuses larger RSA keys).
 - **Reissue rule:** refused with `429` while the newest certificate is
   less than 7 days old and has more than 30 days left. `retry_after` is in
   seconds, and the `Retry-After` header carries the same value. A second
   request for the same device while one is running also gets `429`
   (`retry_after` 60).
+- **Re-delivery:** the newest chain is kept. A request with the same
+  public key and the same names (SANs and CN, sorted) gets that chain
+  again with `200`, without asking the CA, as long as it came from the
+  current `CERT_ACME_DIRECTORY` and has more than 30 days left. So a
+  device whose answer was lost is not locked out for 7 days; its new CSR
+  bytes do not matter.
 - **Time limit:** a certificate request is cut off after 90 s
   (`CERT_ISSUE_TIMEOUT`) with a `502`, because Cloudflare's proxy gives up
-  at 100 s. A certificate that arrives after that is discarded and does
-  not count against the reissue rule. Issuance normally takes 25 to 30 s.
+  at 100 s. A certificate that arrives after that does not count against
+  the reissue rule; it is kept for re-delivery to the same key and counts
+  once handed out. A request that gives up (time limit, or the device
+  disconnects) while still waiting for one of the 4 ACME slots is never
+  sent to the CA. Issuance normally takes 25 to 30 s.
 - **Cleanup:** devices not seen for 180 days are removed, hourly, with
   every record under their id. When the DNS API fails, the device stays
   for the next run.
@@ -176,7 +188,9 @@ The service stores, per device:
 - the id;
 - SHA-256 of its secret;
 - created and last-seen dates, at day precision;
-- the time and expiry of its newest certificate;
+- the time and expiry of its newest certificate, and that certificate
+  chain (public, as in the Certificate Transparency logs) with the CA
+  directory it came from;
 - the A/AAAA records it wrote.
 
 There are no accounts, emails, names or hostnames.
@@ -215,12 +229,18 @@ issuer. They cover:
 - that authentication failures look the same;
 - rate limits;
 - exact record replacement and the apex rule;
-- the reissue rule, issuer failure and timeout;
+- the reissue rule, re-delivery to the same key, issuer failure and
+  timeout, and queued jobs dropped when their request gives up;
+- raw subjectAltName checks (otherName, registeredID);
+- address updates racing a delete, and private sources never public;
 - cleanup;
 - code relay and expiry;
 - that logs hold no addresses or secrets;
 - the page's CSP and assets;
-- vault auth, versions, size, idle deletion and rate limits;
+- vault auth, versions, size, idle deletion (also against a read
+  during cleanup) and rate limits;
+- the 10-passkey limit under concurrent registrations;
+- the deployment's domain in the page;
 - the relay, and the passkey endpoints' auth and single-use sessions.
 
 `testdata/code-vectors.json` holds the sign-in code derivation vectors
@@ -232,7 +252,16 @@ running service:
 - both vector files, computed with WebCrypto;
 - a typed code, and a claim from "Add a device" that the waiting tab
   completes by itself, with nothing secret sent to the service;
-- `#add=` from an expected and an unexpected device;
+- the copy actions, with every request recorded from the first
+  navigation;
+- `#add=` from an expected and an unexpected device, and a second one
+  from the same device;
+- a self-hosted deployment's install command and `zerodesk.txt`, and
+  option validation for the Raspberry Pi file;
+- `#connect=` with both tokens and with one missing, and "Connect them"
+  with 18 devices in batches;
+- vault sync: sign-out during a read, a removal and a deletion made in
+  another browser, a failed save, and storage that cannot be written;
 - an account key, a passkey with PRF on a virtual authenticator (and that
   no PRF output is sent), the link relay between two browsers, sign-out
   and deletion;
