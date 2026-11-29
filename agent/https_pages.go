@@ -8,12 +8,14 @@ import (
 	"strings"
 )
 
-// The two small pages zerodesk.cc opens on a device. Both read their data
-// from the URL fragment, clear it at once (history.replaceState), and hand
-// it to this device only:
+// The two small pages zerodesk.cc (or the user's own issuing server) opens
+// on a device. Both read their data from the URL fragment, clear it at
+// once (history.replaceState), and hand it to this device only:
 //   - /q/code#p=<proof>&s=<state>: code or claim sign-in (POST
 //     /api/code-signin), then "Add to Your devices", on by default; the
-//     one-time state goes back to zerodesk.cc in the #add= fragment.
+//     one-time state goes back to the site in the #add= fragment, or, with
+//     the switch off, in the #done= receipt (https_api.go). The site the
+//     page names is the one the device uses (site in the sign-in answer).
 //   - /q/code#t=<token>: open the device from zerodesk.cc's vault (POST /api/login).
 //   - /q/connect#c=<…>: "Connect them" (POST /api/link), then back to zerodesk.cc.
 
@@ -34,9 +36,9 @@ button.go,a.go{display:block;text-align:center;text-decoration:none;font:inherit
 
 // qPageText is the pages' text in en, zh and ja.
 const qPageText = `var T={
-en:{busy:"Signing in…",ok:"Signed in",add:"Add to Your devices",addNote:"zerodesk.cc keeps it in this browser. With an account key, an encrypted copy is also saved on zerodesk.cc.",go:"Continue",bad:"This sign-in link has expired or was already used.",open:"Open ZeroDesk",linking:"Connecting devices…",linked:"Devices connected",linkBad:"These devices could not be connected."},
-zh:{busy:"正在登录…",ok:"已登录",add:"添加到我的设备",addNote:"zerodesk.cc 会把它保存在本浏览器中；创建账户密钥后，还会在 zerodesk.cc 上保存一份加密副本。",go:"继续",bad:"此登录链接已过期或已使用。",open:"打开 ZeroDesk",linking:"正在连接设备…",linked:"设备已连接",linkBad:"无法连接这些设备。"},
-ja:{busy:"サインインしています…",ok:"サインインしました",add:"マイデバイスに追加",addNote:"zerodesk.cc はこのブラウザに保存します。アカウントキーを作成すると、暗号化したコピーも zerodesk.cc に保存されます。",go:"続ける",bad:"このサインインリンクは期限切れか、すでに使用されています。",open:"ZeroDesk を開く",linking:"デバイスを接続しています…",linked:"デバイスを接続しました",linkBad:"これらのデバイスを接続できませんでした。"}};
+en:{busy:"Signing in…",ok:"Signed in",add:"Add to Your devices",addNote:"{site} keeps this device's name, addresses and access token in this browser's storage, unencrypted. With an account key, which is kept in this browser too, this browser encrypts a copy before it is saved on {site}; the key itself is not sent there.",go:"Continue",bad:"This sign-in link has expired or was already used.",open:"Open ZeroDesk",linking:"Connecting devices…",linked:"Devices connected",linkBad:"These devices could not be connected."},
+zh:{busy:"正在登录…",ok:"已登录",add:"添加到我的设备",addNote:"{site} 会将本设备的名称、地址和访问口令以未加密形式保存在本浏览器的存储中。创建账户密钥后（账户密钥同样保存在本浏览器中），本浏览器会先加密一份副本，再保存到 {site}；账户密钥本身不会发送到 {site}。",go:"继续",bad:"此登录链接已过期或已使用。",open:"打开 ZeroDesk",linking:"正在连接设备…",linked:"设备已连接",linkBad:"无法连接这些设备。"},
+ja:{busy:"サインインしています…",ok:"サインインしました",add:"マイデバイスに追加",addNote:"{site} は、このデバイスの名前・アドレス・アクセストークンを暗号化せずにこのブラウザのストレージに保存します。アカウントキー（これもこのブラウザに保存されます）がある場合は、このブラウザがコピーを暗号化してから {site} に保存します。アカウントキー自体は {site} に送信されません。",go:"続ける",bad:"このサインインリンクは期限切れか、すでに使用されています。",open:"ZeroDesk を開く",linking:"デバイスを接続しています…",linked:"デバイスを接続しました",linkBad:"これらのデバイスを接続できませんでした。"}};
 var L=(navigator.language||"en").toLowerCase(),t=T[L.slice(0,2)]||T.en;
 document.documentElement.lang=L.slice(0,2);
 document.querySelectorAll("[data-t]").forEach(function(e){e.textContent=t[e.getAttribute("data-t")]});
@@ -48,7 +50,7 @@ function post(u,b){return fetch(u,{method:"POST",headers:{"Content-Type":"applic
 const qCodeHTML = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>ZeroDesk</title><style>` + qPageStyle + `</style></head><body><main>
 <section id="s-busy"><h1 data-t="busy"></h1></section>
 <section id="s-ok" hidden><h1 data-t="ok"></h1>
-<div class="row" id="add-row" hidden><span><span data-t="add"></span><p data-t="addNote"></p></span><button class="sw" id="add" role="switch" aria-checked="true"></button></div>
+<div class="row" id="add-row" hidden><span><span data-t="add"></span><p id="add-note"></p></span><button class="sw" id="add" role="switch" aria-checked="true"></button></div>
 <button class="go" id="go" data-t="go"></button></section>
 <section id="s-bad" hidden><h1 data-t="bad"></h1><a class="go" href="/" data-t="open"></a></section>
 </main><script>` + qPageText + `
@@ -56,10 +58,10 @@ var h=new URLSearchParams(location.hash.slice(1));history.replaceState(null,"",l
 var p=h.get("p"),tok=h.get("t"),st=h.get("s")||"";
 $("add").onclick=function(){var a=$("add");a.setAttribute("aria-checked",a.getAttribute("aria-checked")==="true"?"false":"true")};
 $("go").onclick=function(){
-  if($("add-row").hidden||$("add").getAttribute("aria-checked")!=="true"){location.replace("/");return}
-  post("/api/zerodesk-cc/add",{state:st}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(d){location.assign(d.url)},function(){location.replace("/")})};
+  if($("add-row").hidden){location.replace("/");return}
+  post("/api/zerodesk-cc/add",{state:st,save:$("add").getAttribute("aria-checked")==="true"}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(d){if(d.url)location.assign(d.url);else location.replace("/")},function(){location.replace("/")})};
 if(tok){post("/api/login",{token:tok}).then(function(r){if(r.ok){fromCC();location.replace("/")}else show("s-bad")},function(){show("s-bad")})}
-else if(p){post("/api/code-signin",{proof:p}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(d){fromCC();$("add-row").hidden=!d.can_add;show("s-ok")},function(){show("s-bad")})}
+else if(p){post("/api/code-signin",{proof:p}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(d){fromCC();var site=String(d.site||"");$("add-note").textContent=t.addNote.split("{site}").join(site);$("add-row").hidden=!d.can_add||!site;show("s-ok")},function(){show("s-bad")})}
 else show("s-bad");
 </script></body></html>`
 

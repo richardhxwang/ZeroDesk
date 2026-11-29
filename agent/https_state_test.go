@@ -129,7 +129,7 @@ func TestAddToDevicesIsPostOnly(t *testing.T) {
 func TestQCodePageHandsTheStateBack(t *testing.T) {
 	for _, want := range []string{
 		`st=h.get("s")||""`,
-		`post("/api/zerodesk-cc/add",{state:st})`,
+		`post("/api/zerodesk-cc/add",{state:st,save:`,
 	} {
 		if !strings.Contains(qCodeHTML, want) {
 			t.Errorf("q/code page lacks %s", want)
